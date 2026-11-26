@@ -1,0 +1,142 @@
+# 实施文档 2. 数据模型与 Admin
+
+> **本份学什么**：Django Model 的字段类型与约束（`CharField`/`DecimalField`/`ForeignKey`/
+> `UniqueConstraint`/`CheckConstraint`）、`on_delete` 策略（`PROTECT` vs `CASCADE` vs `SET_NULL`）、
+> Meta 类的 `ordering`/`indexes`/`verbose_name`、`makemigrations` 与 `migrate` 的完整流程、
+> `ModelAdmin` 的 `list_display`/`list_filter`/`search_fields`。
+>
+> 前置知识：了解关系型数据库的基本概念即可。
+
+> 状态：待实施 | 对应设计：架构 §三（数据模型）
+>
+> 所有表建完、Admin 可录入后再做后续页面。模型一旦建好，字段名与约束就是后续接口的唯一依据。
+
+---
+
+## 步 1：创建 app 并注册
+
+**后端**：
+1. `uv run python manage.py startapp portfolio apps/portfolio`
+2. 在 `config/settings.py` 的 `INSTALLED_APPS` 中追加 `'apps.portfolio'`
+
+**前端**：无。
+
+**验证**：Django 启动不报错。
+
+---
+
+## 步 2：Asset
+
+**后端**：
+1. 按架构 §3.2 建 `Asset` 模型：`code CHAR(8) UNIQUE NOT NULL`；`name CHAR(128)`；`type` 枚举（stock/mix/bond/index/qdii/fof/money/other）；`currency` 枚举（CNY/USD，默认 CNY）；`market` 枚举（CN/US，默认 CN）；`is_listed BOOL`；`manager`、`risk_level` 可空；`status` 枚举（normal/liquidated/suspended）；审计字段
+2. 约束：`code` 唯一、`code` 与 `name` 非空
+
+**前端**：无。
+
+**验证**：在 Admin 或 shell 中新建一只基金（如 000001），查询正常。
+
+---
+
+## 步 3：AssetPrice
+
+**后端**：
+1. 按架构 §3.3：`asset FK PROTECT`；`date DATE`；`kind` 枚举（nav/close/iopv）；`price DECIMAL(12,4)`；`source` 枚举（auto/manual，默认 auto）；审计字段
+2. 约束：`(asset, date, kind)` 唯一
+3. 索引：唯一索引即查询索引
+
+**前端**：无。
+
+**验证**：插入两条同日同 asset 同 kind 的价格被唯一约束拒绝。
+
+---
+
+## 步 4：FxRate
+
+**后端**：
+1. 按架构 §3.4：`date`；`base/quote` 各 3 字符；`rate DECIMAL(18,6)`；`source` 枚举；审计字段
+2. 约束：`(base, quote, date)` 唯一
+
+**前端**：无。
+
+**验证**：插入 USD/CNY 的某日汇率，查询正常。
+
+---
+
+## 步 5：Channel
+
+**后端**：
+1. 按架构 §3.5：`user FK CASCADE`；`name CHAR(64)`；`type` 枚举（third_party/bank/broker/direct）；`is_default BOOL`；`is_archived BOOL`；审计字段
+2. 约束：每人最多一个默认渠道（`UniqueConstraint(fields=["user"], condition=Q(is_default=True))`）
+
+**前端**：无。
+
+**验证**：同一用户设置两个默认渠道被约束拒绝。
+
+---
+
+## 步 6：Transaction
+
+**后端**：
+1. 按架构 §3.6 建全部字段：`user`、`asset`、`channel`、`sip_plan`（可空 SET_NULL）、`venue`（exchange/otc）、`transfer_group`（可空）、`trade_date`、`confirm_date`（可空）、`amount`、`fx_rate`、`shares`、`nav`（可空）、`fee`、`realized_gain`（可空）、`status`（pending/confirmed/voided）、`source`（manual/sip）、`client_request_id`（可空）、`notes`
+2. 类型枚举：opening_balance / buy / sell / cash_dividend / reinvest_dividend / share_adjustment / transfer_out / transfer_in
+3. 约束：`amount >= 0`、`fee >= 0`；`shares >= 0` 仅 adjustment/transfer_out 可负
+4. 唯一：`(user, asset, channel, venue)` × 未撤销的 opening_balance；`(user, client_request_id, type)` × client_request_id 非空
+5. 索引：`(user, trade_date)`、`(user, asset, trade_date)`、`(user, status)`、`transfer_group`
+6. 金额 18,2 / 份额 18,4 / 汇率 18,6 / nav 12,4
+
+**前端**：无。
+
+**验证**：插入各类型交易，约束全部生效；插入两条同类初始持仓被拒。
+
+---
+
+## 步 7：SIPPlan
+
+**后端**：
+1. 按架构 §3.7：`user/asset/channel FK`；`amount DECIMAL`；`frequency`（daily/weekly/biweekly/monthly）；`deduction_day`（可空）；`on_non_trading`（postpone/skip，默认 postpone）；`start_date`；`end_type`（unlimited/by_count/by_date）；`end_count/end_date` 可空；`status`（active/paused/ended）；审计字段
+2. 索引：`(user, status)`
+
+**前端**：无。
+
+**验证**：新建每日定投（deduction_day 为空），正常存储。
+
+---
+
+## 步 8：DailySnapshot、UserSettings、TradingHoliday
+
+**后端**：
+1. `DailySnapshot`：`user FK`；`date`；7 个 CNY 金额字段 + `daily_gain_pct`、`missing_price`、`missing_fx`、`daily_gain_reason`；约束 `(user, date)` 唯一
+2. `UserSettings`：`user OneToOne`；`price_sync_enabled BOOL`、`fx_sync_enabled BOOL`、`price_synced_at/fx_synced_at` 可空、`last_sync_failures JSON` 可空
+3. `TradingHoliday`：`date UNIQUE`、`name`，用于需要手动覆盖的节假日
+
+**前端**：无。
+
+**验证**：三张表可建可查。
+
+---
+
+## 步 9：Admin 注册
+
+**后端**：
+1. `apps/portfolio/admin.py`：注册全部模型，每张表 `list_display` 包含关键字段，`list_filter` 按用户/资产/状态/类型，`search_fields` 按名称/代码
+2. 交易列表默认按 `trade_date` 倒序
+3. Asset 的 `type`/`currency`/`market` 用下拉
+
+**前端**：无。
+
+**验证**：登录 Django Admin，可在后台操作所有模型，无需手写 SQL。
+
+---
+
+## 步 10：迁移
+
+**后端**：
+1. `uv run python manage.py makemigrations portfolio`
+2. 检查迁移文件内容：只产生一条初始迁移，与 `accounts` 的迁移文件不冲突
+3. `uv run python manage.py migrate`
+
+**前端**：无。
+
+**验证**：`migrate` 无报错，`docker compose exec db psql` 可看到全部业务表。
+
+---
