@@ -282,7 +282,7 @@ export type PositionsResponse = Paginated<Position> & { totals: PositionTotals }
 | `/settings` | 设置 | 渠道、数据源、数据、外观 |
 | `/assets/:code` | 资产详情 | 下钻页 |
 
-- 桌面顶部导航五个入口（吸顶、当前页下划线）；移动端顶栏保留 Logo 与用户，入口沉到底部五 tab
+- 桌面顶部导航五个入口（吸顶、当前页下划线）；移动端顶栏保留 Logo 与用户，底部四 tab（分析二期再加）
 - 导航与内容区不再有 160px 的侧栏占位，`.app-main` 不需要左边距
 - 资产详情左上角返回按钮，返回时恢复来源页的筛选与滚动位置（用 `router.back()` + 页面缓存，或把筛选写进 query）
 - 进入详情时保留来源标识，从交易页进来时返回交易页而不是总览
