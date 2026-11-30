@@ -1,11 +1,14 @@
 {
   // 本项目的 lint 由 ruff 负责、类型由 mypy 负责。
+  // Pylance 只做补全 / 跳转，类型提示交给 mypy 扩展
+  // （ms-python.mypy-type-checker：读同一个 pyproject.toml，结论与 make lint 一致）。
   // Pylint 对 Django 的动态成员（objects / 关系字段）会持续误报
   // E1101 no-member，且三条配置并行维护成本高于收益——
   // ruff 的 PL 系列已覆盖 Pylint 的大部分规则。
   "recommendations": [
     "ms-python.python",
     "ms-python.vscode-pylance",
+    "ms-python.mypy-type-checker",
     "charliermarsh.ruff"
   ],
   "unwantedRecommendations": ["ms-python.pylint"]
