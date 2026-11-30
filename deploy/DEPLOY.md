@@ -210,7 +210,61 @@ make restore FILE=fund_pooling-20260101-030000.dump
 | SELinux 机器启动失败 | bind mount 加 `:z`：`"${PGDATA_HOST_PATH}:/var/lib/postgresql/data:z"` |
 | 构建时 OOM | 服务器内存不足，加 swap 或改用镜像仓库模式 |
 
-## 10. 安全清单（上线前逐项确认）
+## 10. Cloudflare Tunnel 部署（无公网 IP / 家庭宽带）
+
+家里电脑拿不到公网 IP，或者不想在路由器上开放端口时，用 Cloudflare Tunnel
+把 `127.0.0.1:8000` 暴露到公网。隧道由本机**主动出站**建立，不需要端口转发，
+也不会暴露家庭公网 IP。
+
+前提：
+
+- 域名已托管在 Cloudflare（免费套餐即可）
+- `brew install cloudflare/cloudflare/cloudflared`
+- `.env` 按 `deploy/env.production.example` 填，`DJANGO_ALLOWED_HOSTS` 与
+  `CSRF_TRUSTED_ORIGINS` 使用同一个域名
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create fund-pooling
+cloudflared tunnel route dns fund-pooling fund.example.com
+
+cat > ~/.cloudflared/config.yml <<'EOF'
+tunnel: <隧道 ID>
+credentials-file: /Users/<用户名>/.cloudflared/<隧道 ID>.json
+
+ingress:
+  - hostname: fund.example.com
+    service: http://127.0.0.1:8000
+  - service: http_status:404      # 未匹配的请求一律 404，不暴露其它服务
+
+# 大陆家宽对 QUIC/UDP 的 QoS 较严，强制 HTTP/2 over TCP 更稳
+protocol: http2
+EOF
+
+chmod 600 ~/.cloudflared/*.json
+
+# 生产编排：web 只监听 127.0.0.1，db 不暴露端口
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d
+cloudflared tunnel run fund-pooling
+```
+
+开机自启：`sudo cloudflared service install`（会读取 `~/.cloudflared/config.yml`）。
+
+要点：
+
+- **不要用 `*.trycloudflare.com` 临时隧道承载正式数据**：它不需要账号、没有认证，
+  URL 泄露即全站公开
+- web 必须只监听 `127.0.0.1`。`apps.core.middleware.RealIPMiddleware` 只在请求
+  来自回环地址时才采信 `CF-Connecting-IP` / `X-Forwarded-For`，否则限流可被伪造 IP 绕过
+- 强烈建议用 Cloudflare Access（Zero Trust 免费版，50 用户）罩住后台：
+  `Access → Applications → Add → Path: fund.example.com/admin`
+  → `Policy: Allow → Emails: 你的邮箱`，暴力破解直接失效
+- 免费套餐不允许把它当视频 / 大文件分发 CDN（自助订阅条款 2.8）
+- TLS 在 Cloudflare 边缘终结，敏感数据对 Cloudflare 可见；需要端到端加密时
+  要在应用层自行加密
+- 家里断电 / 断网 / 电脑睡眠即下线，重要业务仍建议至少准备一台备用
+
+## 11. 安全清单（上线前逐项确认）
 
 - [ ] `DJANGO_SECRET_KEY`、`POSTGRES_PASSWORD` 已换成随机强值（不是 `change-me`）
 - [ ] `.env` 权限 600，且不在 git 里
@@ -220,3 +274,10 @@ make restore FILE=fund_pooling-20260101-030000.dump
 - [ ] 防火墙只开放 22 / 80 / 443
 - [ ] 已配置异地备份与恢复演练
 - [ ] 定期 `docker compose ... pull` 更新基础镜像（postgres / python / node 补丁）
+- [ ] `DJANGO_SECURE_COOKIES=true`（`DEBUG=false` 时默认生效），HTTPS 下 Cookie 带 `Secure`
+- [ ] `FORWARDED_ALLOW_IPS` / `TRUSTED_PROXY_IPS` 保持回环地址，**不要设成 `*`**
+      （否则任何直连客户端都能伪造 `REMOTE_ADDR`，绕过限流并污染日志）
+- [ ] 登录限流生效：连续错误密码超过阈值应返回 429
+- [ ] `/api/system/` 匿名访问返回 403（仅管理员可见）
+- [ ] 后台 `/admin/` 已用 Cloudflare Access 或 IP 白名单保护
+- [ ] 未使用 `*.trycloudflare.com` 临时隧道承载正式数据
