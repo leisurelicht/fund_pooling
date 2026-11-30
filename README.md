@@ -61,7 +61,7 @@ fund_pooling/
 │   ├── apps/core/             # 业务 app：健康检查、系统信息、SPA 兜底
 │   ├── gunicorn.conf.py
 │   ├── manage.py
-│   ├── pyproject.toml         # Python 依赖（uv）
+│   ├── pyproject.toml         # Python 依赖（uv）+ ruff / mypy 配置
 │   ├── uv.lock                # 依赖锁定
 │   └── .python-version        # 3.13
 ├── frontend/
@@ -86,6 +86,9 @@ fund_pooling/
 │   ├── env.production.example  # 生产 .env 模板（复制到仓库根为 .env）
 │   ├── Caddyfile               # Caddy 反代模板（自动 HTTPS）
 │   └── nginx.conf              # Nginx 反代模板（配合 certbot）
+├── .vscode/
+│   ├── settings.json          # Pylance 只做补全，类型提示交给 mypy 扩展
+│   └── extensions.json        # 推荐扩展（Python / Pylance / mypy / ruff）
 ├── database/                  # 本地 PostgreSQL 数据（gitignore，绝不提交）
 ├── .env                       # 本机实际配置（gitignore，已生成）
 ├── .env.example               # 配置模板
@@ -269,7 +272,7 @@ npm run build      # 产出 dist/
 | `make shell` | 容器内 Django shell |
 | `make superuser` | 创建后台管理员 |
 | `make test` | 后端测试（容器内） |
-| `make lint` / `make format` | ruff + 前端类型检查 / 格式化 |
+| `make lint` / `make format` | ruff + mypy + 前端类型检查 / 格式化 |
 | `make backup` | `pg_dump` 到备份目录（自动清理过期备份） |
 | `make backup-list` | 列出备份文件 |
 | `make restore FILE=fund_pooling-xxx.dump` | 从备份恢复 |
@@ -345,11 +348,53 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 
 ## 10. 测试与检查
 
+### 10.1 工具链职责
+
+下表四个工具各管一件事，不重叠、不互相替代（`make lint` 串起前三个）：
+
+| 工具 | 负责 | 入口 |
+| --- | --- | --- |
+| **ruff** | 代码风格、导入排序、未使用导入/变量、未定义名，以及 B / PL 系列的部分逻辑缺陷 | `make lint`、`make format` |
+| **mypy**（+ django-stubs 插件） | **类型正确性唯一权威**：参数与返回值、泛型参数、`None` 收窄，以及 Django ORM / Admin / 表单的动态成员（`objects`、外键、反向关系） | `make lint`、编辑器内联提示 |
+| **vue-tsc** | 前端 TypeScript 类型检查 | `make lint` |
+| **Django test** | 运行时行为（鉴权、限流、CSRF、社交登录、邮箱约束） | `make test` |
+
+编辑器侧的分工：
+
+| 工具 | 负责 | 关键配置 |
+| --- | --- | --- |
+| **Pylance** | 补全、跳转、重命名、自动 import；**不做类型检查** | `.vscode/settings.json` 的 `python.analysis.typeCheckingMode = "off"` |
+| **Mypy Type Checker**（扩展） | 内联类型提示，结论与 `make lint` 完全一致 | 从 `backend/` 运行，读 `backend/pyproject.toml` |
+
+> **为什么不让 Pylance 做类型检查？**
+> 它不执行 mypy 的 django-stubs 插件，而 Django 的大量成员由元类在运行时注入。
+> Pylance 只能把它们当作「不存在的属性」，于是持续误报；要消除误报，要么全局关掉
+> `reportAttributeAccessIssue`（等于放弃它最有用的那条检查），要么到处写
+> 忽略注释。两种代价都不划算——类型正确性交给真正理解 Django 的 mypy。
+
+### 10.2 常用命令
+
 ```bash
-make test                      # Django 测试（容器内，需 db 运行）
-cd backend && uv run ruff check . && uv run ruff format --check .
+make test                    # Django 测试（容器内，需 db 运行）
+make lint                    # ruff + mypy + 前端 vue-tsc
+make format                  # ruff format
+
+# 等价的直接调用
+cd backend && uv run ruff check . && uv run mypy .
 cd frontend && npm run type-check
 ```
+
+### 10.3 报错该不该修
+
+出现报错时先看来源，处理方式不同：
+
+| 来源 | 处理 |
+| --- | --- |
+| ruff | 必须修——`make lint` 会红 |
+| mypy（编辑器内联或 `make lint`） | 必须修——这是类型问题的唯一权威结论 |
+| Pylance 的补全建议 / 导入提示 | 参考即可，不影响门禁 |
+
+新增代码的最低要求：**`make lint` 与 `make test` 都通过**。
 
 ## 11. 常见问题
 
