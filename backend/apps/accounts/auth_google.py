@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 import jwt
 from django.conf import settings
@@ -30,7 +31,7 @@ class GoogleUserInfo:
     family_name: str | None = None
 
 
-def _as_bool(value) -> bool:
+def _as_bool(value: Any) -> bool:
     """Google 的 email_verified 可能是 bool 也可能是字符串 'true'。"""
     if isinstance(value, str):
         return value.strip().lower() == "true"

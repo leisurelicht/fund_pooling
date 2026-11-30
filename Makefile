@@ -66,7 +66,7 @@ superuser: ## 创建 Django 后台管理员
 test: ## 运行后端测试（Django test runner）
 	$(COMPOSE) exec web python manage.py test
 
-lint: ## 后端 ruff + mypy + 前端类型检查
+lint: ## 后端 ruff + mypy，前端类型检查（类型正确性以 mypy 为准）
 	cd $(BACKEND) && uv run ruff check .
 	cd $(BACKEND) && uv run mypy .
 	cd $(FRONTEND) && npm run type-check

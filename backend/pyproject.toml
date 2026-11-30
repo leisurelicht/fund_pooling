@@ -45,6 +45,10 @@ plugins = ["mypy_django_plugin.main"]
 # Django 自动生成的迁移文件不做类型检查
 exclude = ["/migrations/"]
 check_untyped_defs = true
+# 所有函数都必须标注参数与返回类型
+disallow_untyped_defs = true
+# 泛型必须带类型参数（避免 UserChangeForm 这类基类漏写类型参数）
+disallow_any_generics = true
 no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true

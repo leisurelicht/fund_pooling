@@ -11,13 +11,20 @@ from django.contrib.admin.exceptions import NotRegistered
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import UserChangeForm, UserCreationForm
 from django.contrib.auth.models import User
+from django.db import models
+from django.http import HttpRequest
 
 from apps.accounts.models import Profile, SocialAccount
+
+# 说明：django-stubs 把 UserChangeForm / ModelAdmin / Inline 声明成泛型，但 Django
+# 运行时并没有为这些类实现 __class_getitem__（只有 UserCreationForm 显式支持），
+# 直接写 UserChangeForm[User] 会在 import 期抛 TypeError。
+# 因此保持裸基类，用 type: ignore[type-arg] 关掉「泛型缺少类型参数」检查。
 
 _EMAIL_HELP = "必填：数据库层有 auth_user_email_required 非空约束"
 
 
-class EmailRequiredUserCreationForm(UserCreationForm):
+class EmailRequiredUserCreationForm(UserCreationForm[User]):
     """``auth.User.email`` 在模型层是可选的，这里补上必填校验。"""
 
     email = forms.EmailField(required=True, help_text=_EMAIL_HELP)
@@ -29,7 +36,7 @@ class EmailRequiredUserCreationForm(UserCreationForm):
         fields = ("username", "email")
 
 
-class EmailRequiredUserChangeForm(UserChangeForm):
+class EmailRequiredUserChangeForm(UserChangeForm):  # type: ignore[type-arg]
     """编辑用户时同样不允许把邮箱清空。"""
 
     email = forms.EmailField(required=True, help_text=_EMAIL_HELP)
@@ -41,7 +48,7 @@ class EmailRequiredUserChangeForm(UserChangeForm):
         fields = "__all__"
 
 
-class SocialAccountInline(admin.TabularInline):
+class SocialAccountInline(admin.TabularInline):  # type: ignore[type-arg]
     """在用户详情页直接查看该用户的第三方绑定。"""
 
     model = SocialAccount
@@ -49,12 +56,12 @@ class SocialAccountInline(admin.TabularInline):
     fields = ("provider", "provider_uid", "created_at")
     readonly_fields = ("provider", "provider_uid", "created_at")
 
-    def has_add_permission(self, request, obj=None):
+    def has_add_permission(self, request: HttpRequest, obj: models.Model | None = None) -> bool:
         """绑定由登录流程创建，内联里只能看和删。"""
         return False
 
 
-class ProfileInline(admin.StackedInline):
+class ProfileInline(admin.StackedInline):  # type: ignore[type-arg]
     """在用户详情页直接编辑档案，未创建时可直接补充。"""
 
     model = Profile
@@ -71,7 +78,7 @@ except NotRegistered:  # pragma: no cover — 仅在 auth 未注册时触发
 
 
 @admin.register(User)
-class EmailRequiredUserAdmin(UserAdmin):
+class EmailRequiredUserAdmin(UserAdmin):  # type: ignore[type-arg]
     """沿用默认 UserAdmin，只把两个表单换成「邮箱必填」版本。"""
 
     form = EmailRequiredUserChangeForm
@@ -89,7 +96,7 @@ class EmailRequiredUserAdmin(UserAdmin):
 
 
 @admin.register(SocialAccount)
-class SocialAccountAdmin(admin.ModelAdmin):
+class SocialAccountAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     """第三方账号绑定关系。
 
     只提供「查看 / 删除」：绑定记录由登录流程创建，手工新增容易造出
@@ -105,13 +112,13 @@ class SocialAccountAdmin(admin.ModelAdmin):
     ordering = ("-created_at",)
     list_per_page = 50
 
-    def has_add_permission(self, request):
+    def has_add_permission(self, request: HttpRequest) -> bool:
         """绑定只能由登录流程创建，后台不提供新增。"""
         return False
 
 
 @admin.register(Profile)
-class ProfileAdmin(admin.ModelAdmin):
+class ProfileAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     """用户档案（预留：显示名、头像、界面语言）。"""
 
     list_display = ("id", "user", "display_name", "locale", "updated_at")

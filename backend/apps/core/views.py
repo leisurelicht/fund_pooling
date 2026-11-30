@@ -11,19 +11,20 @@ import django
 from django.conf import settings
 from django.db import connection
 from django.db.utils import DatabaseError
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.views import View
 from django.views.csrf import csrf_failure as default_csrf_failure
 from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 logger = logging.getLogger(__name__)
 
 
-def csrf_failure(request, reason: str = ""):
+def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
     """API 请求的 CSRF 失败返回 JSON，其余（如 Admin）沿用 Django 默认页面。"""
     if request.path.startswith("/api/"):
         return JsonResponse(
@@ -39,7 +40,7 @@ class ApiRootView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
-    def get(self, request):
+    def get(self, request: Request) -> Response:
         """返回服务版本与主要接口地址。"""
         return Response(
             {
@@ -67,7 +68,7 @@ class HealthView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
-    def get(self, _request):
+    def get(self, _request: Request) -> Response:
         """探测数据库并返回服务健康状态。"""
         started = time.perf_counter()
         database_ok = True
@@ -109,7 +110,7 @@ class SystemInfoView(APIView):
 
     permission_classes = [IsAdminUser]
 
-    def get(self, _request):
+    def get(self, _request: Request) -> Response:
         """返回 Python / Django / 数据库等运行环境信息。"""
         return Response(
             {
@@ -130,7 +131,7 @@ class SystemInfoView(APIView):
 class SpaView(View):
     """未命中任何 API 的前端路由，统一返回 Vue SPA 的 index.html。"""
 
-    def get(self, request):
+    def get(self, request: HttpRequest) -> HttpResponse:
         """返回前端入口，并确保客户端拿到 CSRF Cookie。"""
         # 让 SPA 拿到 CSRF token（登录 / 登出等 POST 请求需要 X-CSRFToken 头）
         get_token(request)

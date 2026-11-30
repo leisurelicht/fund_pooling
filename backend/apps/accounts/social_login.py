@@ -6,16 +6,17 @@ Apple / Google 等 provider 只负责验证 id_token 并给出 `(uid, email, nam
 """
 
 import logging
+from typing import Any
 
-from django.contrib.auth import get_user_model
 from django.contrib.auth import login as django_login
+from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
+from rest_framework.request import Request
 
 from apps.accounts.models import SocialAccount
 
 logger = logging.getLogger(__name__)
 
-User = get_user_model()
 
 # Django 默认 User.username 的 max_length 是 150，留出 `_N` 后缀的余量
 _USERNAME_MAX_LENGTH = 140
@@ -31,7 +32,7 @@ class SocialLoginError(Exception):
         self.status_code = status_code
 
 
-def _find_bound_user(provider: str, uid: str):
+def _find_bound_user(provider: str, uid: str) -> User | None:
     """按 provider + uid 查已绑定的本地用户，不存在返回 None。"""
     social = (
         SocialAccount.objects.filter(provider=provider, provider_uid=uid)
@@ -41,7 +42,7 @@ def _find_bound_user(provider: str, uid: str):
     return social.user if social is not None else None
 
 
-def _create_user(*, provider: str, uid: str, email: str, full_name: dict):
+def _create_user(*, provider: str, uid: str, email: str, full_name: dict[str, Any]) -> User:
     """按 provider 返回的资料创建本地用户（无可用密码，只能走第三方登录）。
 
     ``email`` 必填：数据库层有 ``auth_user_email_required`` 约束。
@@ -65,7 +66,7 @@ def _create_user(*, provider: str, uid: str, email: str, full_name: dict):
     return User.objects.create_user(username=username, email=email)
 
 
-def _bind(provider: str, uid: str, user, extra_data: dict) -> None:
+def _bind(provider: str, uid: str, user: User, extra_data: dict[str, Any]) -> None:
     """在独立事务中写入绑定记录，唯一约束冲突时回滚该事务。"""
     with transaction.atomic():
         SocialAccount.objects.create(
@@ -76,7 +77,9 @@ def _bind(provider: str, uid: str, user, extra_data: dict) -> None:
         )
 
 
-def _create_user_and_binding(*, provider: str, uid: str, email: str, extra_data: dict):
+def _create_user_and_binding(
+    *, provider: str, uid: str, email: str, extra_data: dict[str, Any]
+) -> User:
     """在同一事务内创建用户与绑定，任一约束冲突则整体回滚（不留孤儿账号）。"""
     with transaction.atomic():
         user = _create_user(provider=provider, uid=uid, email=email, full_name=extra_data["name"])
@@ -89,7 +92,7 @@ def _create_user_and_binding(*, provider: str, uid: str, email: str, extra_data:
     return user
 
 
-def _match_by_email(provider_label: str, email: str | None, email_verified: bool):
+def _match_by_email(provider_label: str, email: str | None, email_verified: bool) -> User | None:
     """仅在邮箱已被 provider 核验时按邮箱匹配已有账号。
 
     未核验的邮箱若也用于自动关联，等于允许冒用他人邮箱接管账号，因此直接跳过。
@@ -106,7 +109,7 @@ def _match_by_email(provider_label: str, email: str | None, email_verified: bool
         ) from None
 
 
-def _fill_missing_email(provider: str, user, email: str | None) -> None:
+def _fill_missing_email(provider: str, user: User, email: str | None) -> None:
     """已绑定用户的邮箱为空时补写；该邮箱已被别的账号占用则跳过。"""
     if not email or user.email:
         return
@@ -119,7 +122,7 @@ def _fill_missing_email(provider: str, user, email: str | None) -> None:
         user.refresh_from_db(fields=["email"])
 
 
-def _attach_binding(provider: str, uid: str, user, extra_data: dict):
+def _attach_binding(provider: str, uid: str, user: User, extra_data: dict[str, Any]) -> User:
     """给已有账号补建绑定；并发绑定冲突时回退到已绑定账号。"""
     try:
         _bind(provider, uid, user, extra_data)
@@ -130,8 +133,12 @@ def _attach_binding(provider: str, uid: str, user, extra_data: dict):
 
 
 def _create_account(
-    provider: str, uid: str, email: str | None, extra_data: dict, provider_label: str
-):
+    provider: str,
+    uid: str,
+    email: str | None,
+    extra_data: dict[str, Any],
+    provider_label: str,
+) -> User:
     """新建账号并绑定，处理三种失败：无邮箱、并发抢先、邮箱被占用。"""
     if not email:
         # email 必填（数据库约束），provider 没给就没法建号
@@ -159,15 +166,15 @@ def _create_account(
 
 # PLR0913：参数均为关键字参数、每个 provider 只有一个调用点，拆成对象反而增加噪音
 def login_with_social_account(  # noqa: PLR0913
-    request,
+    request: Request,
     *,
     provider: str,
     uid: str,
     provider_label: str,
     email: str | None = None,
     email_verified: bool = False,
-    full_name: dict | None = None,
-):
+    full_name: dict[str, Any] | None = None,
+) -> User:
     """按第三方账号登录 / 注册 / 关联本地账号，并写入 Django session。
 
     Args:
@@ -203,5 +210,5 @@ def login_with_social_account(  # noqa: PLR0913
             else _attach_binding(provider, uid, user, extra_data)
         )
 
-    django_login(request, user)
+    django_login(request._request, user)
     return user
