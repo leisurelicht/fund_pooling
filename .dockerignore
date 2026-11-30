@@ -29,3 +29,5 @@ frontend/dist
 .vscode
 .idea
 .DS_Store
+# VS Code 本地历史：含 `.env` 的历史快照（真实密钥），绝不能进构建上下文
+.history
