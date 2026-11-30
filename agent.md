@@ -57,7 +57,7 @@ fund_pooling/
 - 两个容器：`postgres:17-alpine` + 自建 web 镜像（三阶段构建）
 - `entrypoint.sh` 等数据库就绪后自动 migrate
 - **改 `.env` 后用 `make reload`（重建容器、不重建镜像）；`make restart` 只重启进程，不会重读 `.env`**
-- `docker compose -f docker-compose.yml -f docker-compose.prod.yml` 叠加生产覆盖
+- `docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml` 叠加生产覆盖
 
 ## 文档规范
 

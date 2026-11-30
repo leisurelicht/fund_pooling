@@ -20,7 +20,8 @@
 | 文件 | 用途 |
 | --- | --- |
 | `docker-compose.yml` | 基础编排（本地开发 / 单机部署共用） |
-| `docker-compose.prod.yml` | 生产覆盖：只监听 127.0.0.1、不暴露数据库端口、资源限额 |
+| `deploy/docker-compose.prod.yml` | 生产覆盖：只监听 127.0.0.1、不暴露数据库端口、资源限额 |
+| `deploy/env.production.example` | 生产 `.env` 模板（含 Cookie / 限流等安全项） |
 | `deploy/deploy.sh` | 一键部署脚本（备份 → 构建/拉取 → 启动 → 健康检查） |
 | `deploy/Caddyfile` | Caddy 反代模板（自动 HTTPS） |
 | `deploy/nginx.conf` | Nginx 反代模板（配合 certbot） |
@@ -155,7 +156,7 @@ sudo certbot --nginx -d 你的域名
 ## 6. 验证清单
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 curl -fsS http://127.0.0.1:8000/api/health/          # {"status":"ok", "database":{"status":"ok"...}}
 curl -fsS https://你的域名/api/health/
 ```

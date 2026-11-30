@@ -17,7 +17,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 ENV_FILE=".env"
-COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.prod.yml)
+COMPOSE=(docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml)
 
 MODE="auto"
 DO_GIT=0
@@ -58,7 +58,7 @@ envval() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | sed 's/"//g' || true; }
 # 前置检查
 # ---------------------------------------------------------------------------
 [ -f "$ENV_FILE" ] || die "缺少 .env，请先 cp .env.example .env 并填写（参考 deploy/DEPLOY.md）"
-[ -f docker-compose.prod.yml ] || die "缺少 docker-compose.prod.yml"
+[ -f deploy/docker-compose.prod.yml ] || die "缺少 deploy/docker-compose.prod.yml"
 
 WEB_PORT="$(envval WEB_PORT)"
 WEB_PORT="${WEB_PORT:-8000}"

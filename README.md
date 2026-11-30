@@ -79,12 +79,13 @@ fund_pooling/
 │   ├── package-lock.json
 │   └── vite.config.ts         # 开发代理 /api /admin /static → Django
 ├── docker-compose.yml         # db + web 编排（开发 / 单机共用）
-├── docker-compose.prod.yml    # 生产覆盖：仅监听 127.0.0.1、不暴露 5432、资源限额
 ├── deploy/
-│   ├── DEPLOY.md              # 单机部署指南（步骤 / 排错 / 安全清单）
-│   ├── deploy.sh              # 一键部署：备份 → 构建/拉取 → 启动 → 健康检查
-│   ├── Caddyfile              # Caddy 反代模板（自动 HTTPS）
-│   └── nginx.conf             # Nginx 反代模板（配合 certbot）
+│   ├── docker-compose.prod.yml # 生产覆盖：仅监听 127.0.0.1、不暴露 5432、资源限额
+│   ├── DEPLOY.md               # 单机部署指南（步骤 / 排错 / 安全清单）
+│   ├── deploy.sh               # 一键部署：备份 → 构建/拉取 → 启动 → 健康检查
+│   ├── env.production.example  # 生产 .env 模板（复制到仓库根为 .env）
+│   ├── Caddyfile               # Caddy 反代模板（自动 HTTPS）
+│   └── nginx.conf              # Nginx 反代模板（配合 certbot）
 ├── database/                  # 本地 PostgreSQL 数据（gitignore，绝不提交）
 ├── .env                       # 本机实际配置（gitignore，已生成）
 ├── .env.example               # 配置模板
@@ -258,6 +259,7 @@ npm run build      # 产出 dist/
 | 命令 | 说明 |
 | --- | --- |
 | `make up` | 构建并启动 db + web |
+| `make prod-up` | 用生产编排启动（仅监听 127.0.0.1、资源限额、不暴露 5432） |
 | `make down` | 停止并移除容器（保留本地数据与备份文件） |
 | `make deploy` | 生产部署 / 更新（调用 `deploy/deploy.sh`，可传 `ARGS="--skip-backup"`） |
 | `make build` | 只构建 web 镜像 |
@@ -331,14 +333,14 @@ docker compose up -d --force-recreate web   # 仅重建 web
    自动备份 → 构建/拉取 → 启动 → 健康检查；
 4. 宿主机前置 Caddy / Nginx 处理 HTTPS，转发到 `127.0.0.1:8000`
    （模板见 `deploy/Caddyfile`、`deploy/nginx.conf`）；
-5. 生产编排用 `docker-compose.prod.yml` 叠加：只监听 127.0.0.1、不暴露 5432、资源限额、Gunicorn 3 worker。
+5. 生产编排用 `deploy/docker-compose.prod.yml` 叠加：只监听 127.0.0.1、不暴露 5432、资源限额、Gunicorn 3 worker。
 
 ```bash
 # 部署 / 更新
 make deploy
 ./deploy/deploy.sh              # 等价写法，参数更直观
 # 生产环境手动操作
-docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ```
 
 ## 10. 测试与检查
