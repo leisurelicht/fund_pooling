@@ -262,7 +262,6 @@ npm run build      # 产出 dist/
 | 命令 | 说明 |
 | --- | --- |
 | `make up` | 构建并启动 db + web |
-| `make prod-up` | 用生产编排启动（仅监听 127.0.0.1、资源限额、不暴露 5432） |
 | `make down` | 停止并移除容器（保留本地数据与备份文件） |
 | `make deploy` | 生产部署 / 更新（调用 `deploy/deploy.sh`，可传 `ARGS="--skip-backup"`） |
 | `make build` | 只构建 web 镜像 |
@@ -345,6 +344,12 @@ make deploy
 # 生产环境手动操作
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ```
+
+> **只验证生产编排、不发布**：
+> `docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build`。
+> 它不做部署前备份，也不做健康检查，仅用于本地确认 127.0.0.1 绑定、资源限额、
+> `DJANGO_SECURE_COOKIES=true` 等行为是否生效。
+> 正式发布请始终用 `make deploy`。
 
 ## 10. 测试与检查
 

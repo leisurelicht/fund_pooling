@@ -2,15 +2,13 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 COMPOSE ?= docker compose
-# 生产编排：基础文件在前（决定 project directory = 仓库根），覆盖文件在后
-PROD_COMPOSE ?= $(COMPOSE) -f docker-compose.yml -f deploy/docker-compose.prod.yml
 BACKEND := backend
 FRONTEND := frontend
 
 # 从 .env 读取变量值（去掉包裹的双引号）
 envval = $$(sed -n 's/^$(1)=//p' .env | sed 's/"//g')
 
-.PHONY: help env build up prod-up down restart reload logs ps migrate makemigrations shell superuser \
+.PHONY: help env build up down reload logs ps migrate makemigrations shell superuser \
 	test lint format dev dev-db dev-backend dev-frontend info backup backup-list restore deploy
 
 help: ## 显示所有可用命令
@@ -27,19 +25,11 @@ up: env ## 构建并启动 db + web 两个容器
 	$(COMPOSE) up -d --build
 	@echo "前端: http://localhost:$${WEB_PORT:-8000}  |  后台: http://localhost:$${WEB_PORT:-8000}/admin/"
 
-prod-up: env ## 用生产编排启动（仅监听 127.0.0.1、资源限额、no-new-privileges）
-	$(PROD_COMPOSE) up -d --build
-	@echo "生产编排已启动：仅监听 127.0.0.1:$${WEB_PORT:-8000}，需前置 Caddy / Nginx 提供 HTTPS"
-	@echo "正式发布请用 make deploy（自动备份 + 健康检查）"
-
 down: ## 停止并移除容器（本地数据与备份目录都不受影响）
 	$(COMPOSE) down
 
 deploy: ## 生产部署 / 更新（备份 → 构建或拉取 → 启动 → 健康检查）
 	@./deploy/deploy.sh $(ARGS)
-
-restart: ## 重启容器进程（不重读 .env、不重建容器）
-	$(COMPOSE) restart
 
 reload: ## 重建容器使 .env 变更生效（不重新构建镜像，比 make up 快）
 	$(COMPOSE) up -d
