@@ -35,7 +35,10 @@ def _build_config() -> dict[str, object]:
         "accesslog": "-",
         "errorlog": "-",
         "loglevel": os.environ.get("GUNICORN_LOG_LEVEL", "info").lower(),
-        "forwarded_allow_ips": "*",
+        # 只信任本机反代传来的 X-Forwarded-For。
+        # 设为 "*" 时任何直连客户端都能伪造 REMOTE_ADDR，从而绕过限流、污染访问日志。
+        # 反代不在宿主机回环上（例如容器化 Caddy）时，用该环境变量追加其地址。
+        "forwarded_allow_ips": os.environ.get("FORWARDED_ALLOW_IPS", "127.0.0.1,::1"),
     }
 
 

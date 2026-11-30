@@ -6,8 +6,10 @@
 """
 
 import os
+import sys
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # backend/ 目录
@@ -17,6 +19,10 @@ PROJECT_DIR = BASE_DIR.parent
 
 # 本地开发时读取根目录 .env；容器内文件不存在，会静默跳过
 load_dotenv(PROJECT_DIR / ".env")
+
+# `manage.py test` 运行期间放宽限流：测试会反复调用登录接口，
+# 累计计数会误触 429。生产/开发运行不受影响。
+TESTING = "test" in sys.argv
 
 
 def env(key: str, default: str = "") -> str:
@@ -48,8 +54,19 @@ def env_int(key: str, default: int) -> int:
 # ---------------------------------------------------------------------------
 APP_VERSION = env("APP_VERSION", "0.1.0")
 
-SECRET_KEY = env("DJANGO_SECRET_KEY", "django-insecure-dev-only-change-me")
+INSECURE_SECRET_KEY = "django-insecure-dev-only-change-me"
+# 生产 SECRET_KEY 的最小长度（token_urlsafe(50) 约 68 字符）
+MIN_SECRET_KEY_LENGTH = 32
+SECRET_KEY = env("DJANGO_SECRET_KEY", INSECURE_SECRET_KEY)
 DEBUG = env_bool("DJANGO_DEBUG", True)
+
+# 生产绝不能带着默认/弱 SECRET_KEY 启动：泄露后可伪造任意会话与 CSRF token。
+# 这里选择启动即失败（fail-closed），而不是静默降级成不安全配置。
+if not DEBUG and (SECRET_KEY == INSECURE_SECRET_KEY or len(SECRET_KEY) < MIN_SECRET_KEY_LENGTH):
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY 未设置或强度不足，拒绝以生产模式启动。"
+        '请生成随机密钥并更新 env：python3 -c "import secrets; print(secrets.token_urlsafe(50))"'
+    )
 
 # 生产环境务必通过 DJANGO_ALLOWED_HOSTS 显式指定域名
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "*" if DEBUG else "")
@@ -71,6 +88,9 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    # 反代（cloudflared / Caddy / Nginx）在回环地址转发的请求，
+    # 用真实客户端 IP 覆盖 REMOTE_ADDR，否则日志与限流全部失效
+    "apps.core.middleware.RealIPMiddleware",
     # WhiteNoise 紧随 SecurityMiddleware，负责生产环境的静态文件
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
@@ -176,11 +196,21 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
     ],
+    # 默认要求登录：新写的接口即使忘了声明权限，也不会意外公开
     "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.AllowAny",
+        "rest_framework.permissions.IsAuthenticated",
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
+    # 限流兜底：匿名请求按 IP 计数；登录接口用 login scope 更严格地限速
+    # （scope 定义见 apps/accounts/views.py 的 LoginThrottle）
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "10000/min" if TESTING else env("DRF_THROTTLE_ANON", "120/min"),
+        "login": "10000/min" if TESTING else env("DRF_THROTTLE_LOGIN", "10/min"),
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -203,11 +233,24 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_HTTPONLY = False
+# 生产（DEBUG=False，经 Cloudflare / Caddy 提供 HTTPS）下强制 Cookie 只走加密连接，
+# 防止会话在明文 HTTP 上被截获。本地 http 开发默认关闭，可用 DJANGO_SECURE_COOKIES 覆盖。
+SECURE_COOKIES = env_bool("DJANGO_SECURE_COOKIES", not DEBUG)
+SESSION_COOKIE_SECURE = SECURE_COOKIES
+CSRF_COOKIE_SECURE = SECURE_COOKIES
 # API 的 CSRF 失败返回 JSON，方便 SPA 展示错误
 CSRF_FAILURE_VIEW = "apps.core.views.csrf_failure"
 
 # 反向代理（Nginx / 网关）后启用
+# 注意：8000 端口必须只监听 127.0.0.1，否则外部可伪造 X-Forwarded-Proto
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# 可信反代地址：只有来自这些地址的 CF-Connecting-IP / X-Forwarded-For 才会被采信。
+# 反代不在宿主机回环上（如容器化 Caddy）时，把其地址加进来，例如
+# TRUSTED_PROXY_IPS=127.0.0.1,::1,172.18.0.1
+TRUSTED_PROXY_IPS = frozenset(env_list("TRUSTED_PROXY_IPS", "127.0.0.1,::1"))
+# 这里不设 SECURE_SSL_REDIRECT / SECURE_HSTS_SECONDS：
+# 跳转与 HSTS 由前置代理负责（Caddy 模板已带 HSTS；Cloudflare 用 Always Use HTTPS），
+# 且容器 HEALTHCHECK 走 http://127.0.0.1:8000/api/health/，开重定向会让探测失败。
 X_FRAME_OPTIONS = "DENY"
 
 # ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 账号 / 登录相关接口见 ``apps.accounts.views``。
 """
 
+import logging
 import platform
 import time
 
@@ -15,9 +16,11 @@ from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.views import View
 from django.views.csrf import csrf_failure as default_csrf_failure
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 
 def csrf_failure(request, reason: str = ""):
@@ -74,9 +77,11 @@ class HealthView(APIView):
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1")
                 cursor.fetchone()
-        except DatabaseError as exc:  # pragma: no cover — 仅在数据库异常时触发
+        except DatabaseError:  # pragma: no cover — 仅在数据库异常时触发
             database_ok = False
-            error = f"{type(exc).__name__}: {exc}"
+            # 数据库异常里可能带主机名 / 用户名等部署细节，只写日志，不返回给公网
+            logger.exception("健康检查：数据库探测失败")
+            error = "database unavailable"
 
         database_latency_ms = round((time.perf_counter() - started) * 1000, 2)
         payload = {
@@ -96,10 +101,13 @@ class HealthView(APIView):
 
 
 class SystemInfoView(APIView):
-    """运行环境信息，便于排查部署问题。"""
+    """运行环境信息，便于排查部署问题。
 
-    authentication_classes = []
-    permission_classes = [AllowAny]
+    仅管理员可见：返回内容包含 Python / Django 版本、平台与数据库连接信息，
+    一旦公开就等于给攻击者提供精确的攻击面清单。
+    """
+
+    permission_classes = [IsAdminUser]
 
     def get(self, _request):
         """返回 Python / Django / 数据库等运行环境信息。"""

@@ -45,4 +45,10 @@ class EmailOrUsernameBackend(ModelBackend):
             user = matches[0]
             if user.check_password(password) and self.user_can_authenticate(user):
                 return user
+            return None
+
+        # 账号不存在（或邮箱有歧义）：仍然跑一次哈希运算，抹平与「账号存在但密码错误」
+        # 之间的响应时间差，避免攻击者用耗时差异枚举已注册的用户名 / 邮箱。
+        # 与 Django 内建 ModelBackend 的做法一致（见 ticket #20760）。
+        user_model().set_password(password)
         return None

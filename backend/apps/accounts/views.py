@@ -12,6 +12,7 @@ from django.views.decorators.csrf import csrf_protect
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.auth_apple import verify_apple_id_token
@@ -19,6 +20,17 @@ from apps.accounts.auth_google import verify_google_id_token
 from apps.accounts.social_login import SocialLoginError, login_with_social_account
 
 logger = logging.getLogger(__name__)
+
+
+class LoginThrottle(AnonRateThrottle):
+    """登录接口专用限流，按客户端 IP 计数。
+
+    速率见 settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["login"]（默认 10/min），
+    可用环境变量 DRF_THROTTLE_LOGIN 覆盖。默认缓存是 LocMemCache，
+    多个 Gunicorn worker 各自独立计数；需要严格全局限流时改用 Redis 缓存。
+    """
+
+    scope = "login"
 
 
 def serialize_user(user) -> dict:
@@ -81,6 +93,8 @@ class LoginView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    # 防止公网字典爆破密码
+    throttle_classes = [LoginThrottle]
 
     def post(self, request):
         """校验用户名/邮箱和密码，成功则创建登录会话。"""
@@ -115,14 +129,21 @@ class LoginView(APIView):
 class LogoutView(APIView):
     """退出登录，清除会话。"""
 
+    # 会话已过期时前端仍可能调用退出，保持幂等返回 204
+    permission_classes = [AllowAny]
+
     def post(self, request):
         """结束当前会话，返回 204。"""
         django_logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class AppleLoginView(APIView):
     """Apple 账号登录 / 注册 / 关联。
+
+    与密码登录一致地开启 CSRF 校验：阻止登录 CSRF（诱导受害者
+    以自己的浏览器登录到攻击者的第三方账号）。
 
     POST /api/auth/apple/
     Body: { "id_token": "xxx", "full_name": { "given_name": "", "family_name": "" } | null }
@@ -163,8 +184,11 @@ class AppleLoginView(APIView):
         return Response({"user": serialize_user(user)})
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class GoogleLoginView(APIView):
     """Google 账号登录 / 注册 / 关联。
+
+    与密码登录一致地开启 CSRF 校验，防止登录 CSRF。
 
     POST /api/auth/google/
     Body: { "credential": "<Google ID token>" }

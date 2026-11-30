@@ -54,6 +54,9 @@ services:
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
       DJANGO_DEBUG: "false"
+      # 本地 compose 走 http://localhost:8000，Cookie 不能强制 Secure；
+      # 生产覆盖文件 deploy/docker-compose.prod.yml 会改为 true
+      DJANGO_SECURE_COOKIES: "${DJANGO_SECURE_COOKIES:-false}"
       TZ: ${TZ:-Asia/Shanghai}
       # 容器内访问境外服务（如 Google 公钥端点）需经宿主机代理：
       # host.docker.internal 由 Docker Desktop 提供，指向宿主机。

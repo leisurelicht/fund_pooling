@@ -4,13 +4,16 @@ import json
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.auth_apple import AppleUserInfo
+from apps.accounts.auth_backends import EmailOrUsernameBackend
 from apps.accounts.auth_google import GoogleUserInfo
 from apps.accounts.models import SocialAccount
+from apps.accounts.views import LoginThrottle
 
 
 class AuthConfigApiTests(TestCase):
@@ -103,6 +106,73 @@ class AuthApiTests(TestCase):
         self.assertEqual(self.client.post(reverse("accounts:auth-logout")).status_code, 204)
 
         self.assertEqual(self.client.get(reverse("accounts:auth-me")).status_code, 401)
+
+
+class LoginThrottleTests(TestCase):
+    """登录接口限流：公网爆破的主要防线。"""
+
+    def setUp(self):
+        """清空限流计数，避免受其他用例影响。"""
+        cache.clear()
+        User.objects.create_user("tester", email="t@example.com", password="test-pass-123")
+
+    def tearDown(self):
+        """归还干净的缓存状态。"""
+        cache.clear()
+
+    def test_login_is_rate_limited(self):
+        """超过速率后登录接口返回 429。"""
+        url = reverse("accounts:auth-login")
+        payload = json.dumps({"username": "tester", "password": "wrong-pass"})
+
+        # SimpleRateThrottle.THROTTLE_RATES 在导入期就绑定，override_settings
+        # 不会影响已加载的类，这里直接改类属性来压低速率
+        with patch.object(LoginThrottle, "rate", "2/min", create=True):
+            first = self.client.post(url, data=payload, content_type="application/json")
+            second = self.client.post(url, data=payload, content_type="application/json")
+            third = self.client.post(url, data=payload, content_type="application/json")
+
+        self.assertEqual(first.status_code, 400)
+        self.assertEqual(second.status_code, 400)
+        self.assertEqual(third.status_code, 429)
+
+
+class AuthBackendTimingTests(TestCase):
+    """认证后端的时间侧信道防护。"""
+
+    def test_unknown_identifier_still_runs_password_hasher(self):
+        """账号不存在时也要跑一次哈希，避免用响应耗时枚举已注册账号。"""
+        backend = EmailOrUsernameBackend()
+
+        with patch.object(User, "set_password") as set_password:
+            result = backend.authenticate(None, username="nobody@example.com", password="x")
+
+        self.assertIsNone(result)
+        set_password.assert_called_once_with("x")
+
+
+class SocialLoginCsrfTests(TestCase):
+    """第三方登录接口同样要求 CSRF token（防登录 CSRF）。"""
+
+    def test_google_login_requires_csrf(self):
+        """缺少 CSRF token 的 Google 登录应返回 403。"""
+        client = Client(enforce_csrf_checks=True)
+        response = client.post(
+            reverse("accounts:auth-google"),
+            data=json.dumps({"credential": "fake"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_apple_login_requires_csrf(self):
+        """缺少 CSRF token 的 Apple 登录应返回 403。"""
+        client = Client(enforce_csrf_checks=True)
+        response = client.post(
+            reverse("accounts:auth-apple"),
+            data=json.dumps({"id_token": "fake"}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
 
 
 class SocialLoginApiTests(TestCase):
