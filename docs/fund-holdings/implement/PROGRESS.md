@@ -1,0 +1,141 @@
+# 实施进度
+
+> 更新：2026-12-01 | 共 9 份文档、66 个步骤
+
+---
+
+## 进度总览
+
+| 文档 | 步骤数 | 完成 | 状态 |
+|---|---|---|---|
+| `01-page-frame` | 6 | 0 | ⬜ 未开始 |
+| `02-models` | 10 | 0 | ⬜ 未开始 |
+| `02.5-shared-infra` | 6 | 0 | ⬜ 未开始 |
+| `03-overview` | 6 | 0 | ⬜ 未开始 |
+| `04-transactions` | 7 | 0 | ⬜ 未开始 |
+| `05-sips` | 7 | 0 | ⬜ 未开始 |
+| `06-asset-detail` | 7 | 0 | ⬜ 未开始 |
+| `07-settings` | 9 | 0 | ⬜ 未开始 |
+| `08-mobile` | 7 | 0 | ⬜ 未开始 |
+
+---
+
+## `01-page-frame` — 页面框架
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 顶栏布局 | ⬜ | AppTopbar 组件 + 品牌 + 五导航 |
+| 2 | 路由与守卫 | ⬜ | 七条路由 + 登录守卫 + 分块 404 自动刷新 |
+| 3 | 六个页面壳 | ⬜ | 六个空 View，分析页显示占位 |
+| 4 | 全局样式令牌 | ⬜ | 清理 CSS 变量，删除侧栏残留 |
+| 5 | 通用组件 | ⬜ | EmptyState + ErrorBanner |
+| 6 | types/portfolio.ts 与 api/portfolio.ts 空壳 | ⬜ | 接口声明，暂不定义函数 |
+
+## `02-models` — 数据模型
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 创建 app 并注册 | ⬜ | `startapp portfolio` + `INSTALLED_APPS` |
+| 2 | Asset | ⬜ | code/name/type/currency/market/is_listed |
+| 3 | AssetPrice | ⬜ | asset/date/kind/price (唯一约束) |
+| 4 | FxRate | ⬜ | date/base/quote/rate |
+| 5 | Channel | ⬜ | 用户级 + is_default 唯一约束 |
+| 6 | Transaction | ⬜ | 全部字段 + 8 种类型 + 约束与索引 |
+| 7 | SIPPlan | ⬜ | 定投 + 策略字段 |
+| 8 | DailySnapshot / UserSettings / TradingHoliday | ⬜ | 快照 + 设置 + 节假日 |
+| 9 | Admin 注册 | ⬜ | list_display / list_filter / search_fields |
+| 10 | 迁移 | ⬜ | makemigrations + migrate |
+
+## `02.5-shared-infra` — 共享基础设施
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 资产搜索与新建接口 | ⬜ | GET/POST /api/assets/ |
+| 2 | 渠道 CRUD 接口 | ⬜ | GET/POST/PATCH/DELETE /api/channels/ |
+| 3 | 交易日历工具函数 | ⬜ | calendar.py + chinesecalendar |
+| 4 | 价格与汇率同步端点 | ⬜ | POST /api/assets/sync/ |
+| 5 | 每日结算命令 | ⬜ | management/commands/settle_snapshot.py |
+| 6 | 共享 UI 组件 | ⬜ | AssetSearchSelect + ChannelDropdown |
+
+## `03-overview` — 总览
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 总览接口 | ⬜ | /api/summary/ |
+| 2 | 持仓接口 | ⬜ | 分页 + 排序 + totals + 场所标签 |
+| 3 | 指标条区域 | ⬜ | SummaryStrip 组件 |
+| 4 | 持仓表格 | ⬜ | 服务端排序 + 场所胶囊 + sticky |
+| 5 | 列设置面板 | ⬜ | 开关 + 拖拽排序 + localStorage |
+| 6 | 记一笔浮层（基础） | ⬜ | 骨架，逻辑在 04 补全 |
+
+## `04-transactions` — 交易
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 创建交易接口 | ⬜ | POST + RecordEntry 表单逻辑 |
+| 2 | 交易列表接口 | ⬜ | 分页 + 筛选 + source 过滤 |
+| 3 | 确认接口 | ⬜ | POST .../confirm/ + ConfirmDialog |
+| 4 | 撤销接口 | ⬜ | POST .../void/ + 转移连带 |
+| 5 | 待确认区接口与前端 | ⬜ | 独立请求 + 限高 5 条 |
+| 6 | Transfer 接口与前端转移表单 | ⬜ | POST .../transfer/ + TransferForm |
+| 7 | 交易详情与 PATCH/DELETE 端点 | ⬜ | PATCH 仅非定投 pending + DELETE |
+
+## `05-sips` — 定投
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 定投列表接口 | ⬜ | 分页 + 推导字段 |
+| 2 | 计划卡片 | ⬜ | 四行卡片 + 状态与操作 |
+| 3 | 新建/编辑计划的请求体与浮层 | ⬜ | SIPPlanForm + daily 条件字段 |
+| 4 | 暂停/恢复/结束的 PATCH 与操作按钮 | ⬜ | 按钮按状态变化 |
+| 5 | 卡片推导字段与期次状态标注 | ⬜ | 顺延/跳过/未执行 + 到期未确认 |
+| 6 | 定投生成调度（后端专项） | ⬜ | crontab + generate_sip_orders |
+| 7 | 交易日历超出覆盖年份提示 | ⬜ | calendar_expired 标志 |
+
+## `06-asset-detail` — 资产详情
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 资产详情接口 | ⬜ | 资产 + 价格 + 持仓 + 最近交易 |
+| 2 | 头部数据区 | ⬜ | 净值 / 收盘价 / 折溢价 |
+| 3 | 持仓摘要区 | ⬜ | 三收益率 + 成本价标签 |
+| 4 | 价格区间接口与走势图 | ⬜ | /api/assets/{code}/prices/ + SVG 折线 |
+| 5 | 手工填价格与价格列表 | ⬜ | POST/DELETE + 自动/手工标记 |
+| 6 | 最近交易时间线 | ⬜ | 10 条 + 跳交易页带筛选 |
+| 7 | 返回按钮保留来源状态 | ⬜ | URL 参数 + sessionStorage |
+
+## `07-settings` — 设置
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 渠道列表与新建接口 | ⬜ | 后端引用 02.5，前端做表格 |
+| 2 | 渠道改名、设默认、归档接口 | ⬜ | 同上 |
+| 3 | 渠道删除接口（引用检查） | ⬜ | 交易 + 定投计划引用检查 |
+| 4 | UserSettings 读写接口与数据源卡片 | ⬜ | 开关 + 同步时间 + 立即同步 |
+| 5 | 手工汇率接口与弹窗 | ⬜ | POST/DELETE /api/fx-rates/ |
+| 6 | 快照区间重算接口与入口 | ⬜ | /api/snapshots/recalculate/ |
+| 7 | 数据导出与清空接口 | ⬜ | CSV 导出 + 清空确认 |
+| 8 | 外观设置 | ⬜ | 明暗 + 绿涨红跌 |
+| 9 | 提醒占位卡片 | ⬜ | 仅文案 |
+
+## `08-mobile` — 移动端
+
+| 步 | 内容 | 状态 | 备注 |
+|---|---|---|---|
+| 1 | 顶栏移动端适配与底部导航 | ⬜ | 隐藏多余元素 + 四 tab 固定 |
+| 2 | 指标条移动端降级 | ⬜ | 折两行 + 「更多」收起 |
+| 3 | 持仓表格折卡片 | ⬜ | 名称 + 场所 + 市值 + 收益率 |
+| 4 | 记一笔浮层变全屏 | ⬜ | 全屏 + 底部固定提交 |
+| 5 | 列设置移动端降级 | ⬜ | 只保留开关 |
+| 6 | 底部四 tab 与桌面入口映射 | ⬜ | 总览/交易/定投/设置 |
+| 7 | 安全区域适配 | ⬜ | safe-area-inset-bottom |
+
+---
+
+## 约定
+
+- 完成一个步骤后把 ⬜ 改成 ✅，并在备注里记一句关键结果或踩坑
+- 每完成一整份文档，把顶栏进度总览里的对应行也勾上
+- 遇到步骤间有依赖但顺序跨了文档时（如 04 依赖 02.5），在备注里标注「⚠ 需先完成 xx-xx 步 xx」
+
+---
