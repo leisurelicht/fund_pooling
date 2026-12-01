@@ -76,8 +76,9 @@ USER app
 
 EXPOSE 8000
 
+# 健康检查要带正确 Host：生产 ALLOWED_HOSTS 往往只有域名，用 127.0.0.1 请求会被判 400
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=3)"
+    CMD python -c "import os, urllib.request; hosts = os.environ.get('DJANGO_ALLOWED_HOSTS', ''); host = next((h.strip() for h in hosts.split(',') if h.strip() and '*' not in h), '127.0.0.1'); urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/api/health/', headers={'Host': host}), timeout=3)"
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["gunicorn", "config.wsgi:application", "-c", "gunicorn.conf.py"]
