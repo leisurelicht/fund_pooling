@@ -2,6 +2,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import { loadSession, session } from '@/auth/session'
 
+const CHUNK_RELOAD_KEY = 'chunk-reload'
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -18,13 +20,37 @@ const router = createRouter({
       component: () => import('@/views/HomeView.vue'),
     },
     {
+      path: '/transactions',
+      name: 'transactions',
+      component: () => import('@/views/TransactionsView.vue'),
+    },
+    {
+      path: '/sips',
+      name: 'sips',
+      component: () => import('@/views/SipsView.vue'),
+    },
+    {
+      path: '/analysis',
+      name: 'analysis',
+      component: () => import('@/views/AnalysisView.vue'),
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: () => import('@/views/SettingsView.vue'),
+    },
+    {
+      path: '/assets/:code',
+      name: 'asset-detail',
+      component: () => import('@/views/AssetDetailView.vue'),
+    },
+    {
       // 运维页：需登录，但不套站点顶栏
       path: '/status',
       name: 'status',
       component: () => import('@/views/StatusView.vue'),
       meta: { bare: true },
     },
-    // 其他路径统一回到首页，由首页守卫决定是否跳登录
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
@@ -48,6 +74,19 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: { redirect: to.fullPath } }
   }
   return true
+})
+
+// 重新部署后，旧页面的 lazy chunk 文件名已变，加载 404 时自动刷新一次
+router.onError((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error)
+  if (!/dynamically imported module|Importing a module script failed/i.test(message)) return
+  if (sessionStorage.getItem(CHUNK_RELOAD_KEY)) return
+  sessionStorage.setItem(CHUNK_RELOAD_KEY, '1')
+  window.location.reload()
+})
+
+router.afterEach(() => {
+  sessionStorage.removeItem(CHUNK_RELOAD_KEY)
 })
 
 export default router
