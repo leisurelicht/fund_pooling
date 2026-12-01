@@ -33,8 +33,9 @@ services:
     environment:
       GUNICORN_WORKERS: ${GUNICORN_WORKERS:-3}
       GUNICORN_THREADS: ${GUNICORN_THREADS:-2}
-      # 生产必须经 HTTPS（Cloudflare / Caddy）访问，Cookie 强制 Secure
-      DJANGO_SECURE_COOKIES: "true"
+      # 默认强制 Secure（经 Caddy / Cloudflare 的 HTTPS 访问）。
+      # 局域网纯 HTTP 部署时，在 .env 里设 DJANGO_SECURE_COOKIES=false，否则登录会话不会保存。
+      DJANGO_SECURE_COOKIES: "${DJANGO_SECURE_COOKIES:-true}"
 
     security_opt:
       - no-new-privileges:true
