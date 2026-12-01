@@ -26,7 +26,7 @@ services:
           memory: 1G
 
   web:
-    # 只监听本机，外部流量必须经过反向代理（Caddy / Nginx）
+    # 只监听本机，外部流量必须经过反向代理（Caddy，见 deploy/Caddyfile）
     ports: !override
       - "127.0.0.1:${WEB_PORT:-8000}:8000"
 
