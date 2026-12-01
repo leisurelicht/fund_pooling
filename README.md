@@ -41,9 +41,9 @@ make backup（宿主机执行）── pg_dump 标准输出重定向 ──▶ $
 
 两个镜像分别构建、分别部署：
 
-| 镜像 | 容器 | 说明 |
-| --- | --- | --- |
-| `postgres:17-alpine` | `fund_pooling_db` | 数据库，数据落在本地 `./database`，备份输出到宿主机备份目录 |
+| 镜像                     | 容器               | 说明                                                                |
+| ------------------------ | ------------------ | ------------------------------------------------------------------- |
+| `postgres:17-alpine`     | `fund_pooling_db`  | 数据库，数据落在本地 `./database`，备份输出到宿主机备份目录         |
 | `fund_pooling/web:0.1.0` | `fund_pooling_web` | 多阶段构建：Node 构建前端 → uv 安装依赖 → Python slim 运行 Gunicorn |
 
 web 只在 db 通过健康检查后启动，启动脚本自动执行数据库迁移。
@@ -121,25 +121,25 @@ make logs
 
 访问地址：
 
-| 地址 | 说明 |
-| --- | --- |
-| http://localhost:8000 | 前端看板（Vue SPA，需登录） |
-| http://localhost:8000/login | 登录页（未登录访问其他页面会自动跳转到这里） |
-| http://localhost:8000/api/health/ | 健康检查（含数据库连通性） |
-| http://localhost:8000/api/system/ | 运行环境信息 |
-| http://localhost:8000/admin/ | Django 管理后台 |
+| 地址                              | 说明                                         |
+| --------------------------------- | -------------------------------------------- |
+| http://localhost:8000             | 前端看板（Vue SPA，需登录）                  |
+| http://localhost:8000/login       | 登录页（未登录访问其他页面会自动跳转到这里） |
+| http://localhost:8000/api/health/ | 健康检查（含数据库连通性）                   |
+| http://localhost:8000/api/system/ | 运行环境信息                                 |
+| http://localhost:8000/admin/      | Django 管理后台                              |
 
 **登录与鉴权**：前端使用 Django Session 认证，支持**用户名或邮箱**登录
 （邮箱不区分大小写；同一邮箱对应多个账号时会被拒绝，请改用用户名）。
 未登录访问 `/` 等页面时，路由守卫会跳转 `/login?redirect=<原地址>`，
 登录成功后回到原地址；已登录访问 `/login` 会自动回首页。
 
-| 接口 | 方法 | 说明 |
-| --- | --- | --- |
-| `/api/auth/csrf/` | GET | 下发 CSRF Cookie（SPA 自动调用） |
-| `/api/auth/me/` | GET | 当前登录用户，未登录返回 401 |
-| `/api/auth/login/` | POST | 登录（`username` 字段接受用户名或邮箱，+ `password`） |
-| `/api/auth/logout/` | POST | 退出登录 |
+| 接口                | 方法 | 说明                                                  |
+| ------------------- | ---- | ----------------------------------------------------- |
+| `/api/auth/csrf/`   | GET  | 下发 CSRF Cookie（SPA 自动调用）                      |
+| `/api/auth/me/`     | GET  | 当前登录用户，未登录返回 401                          |
+| `/api/auth/login/`  | POST | 登录（`username` 字段接受用户名或邮箱，+ `password`） |
+| `/api/auth/logout/` | POST | 退出登录                                              |
 
 创建账号（登录页使用的就是 Django 用户）：
 
@@ -259,43 +259,43 @@ npm run build      # 产出 dist/
 
 ## 6. 常用命令
 
-| 命令 | 说明 |
-| --- | --- |
-| `make up` | 构建并启动 db + web |
-| `make down` | 停止并移除容器（保留本地数据与备份文件） |
-| `make deploy` | 生产部署 / 更新（调用 `deploy/deploy.sh`，可传 `ARGS="--skip-backup"`） |
-| `make build` | 只构建 web 镜像 |
-| `make ps` / `make logs` | 查看状态 / 跟踪日志 |
-| `make migrate` | 容器内执行数据库迁移 |
-| `make makemigrations` | 生成迁移文件 |
-| `make shell` | 容器内 Django shell |
-| `make superuser` | 创建后台管理员 |
-| `make test` | 后端测试（容器内） |
-| `make lint` / `make format` | ruff + mypy + 前端类型检查 / 格式化 |
-| `make backup` | `pg_dump` 到备份目录（自动清理过期备份） |
-| `make backup-list` | 列出备份文件 |
-| `make restore FILE=fund_pooling-xxx.dump` | 从备份恢复 |
-| `make info` | 查看本地数据目录与备份目录占用 |
-| `make dev-db` / `dev-backend` / `dev-frontend` | 本地开发三件套 |
+| 命令                                           | 说明                                                                    |
+| ---------------------------------------------- | ----------------------------------------------------------------------- |
+| `make up`                                      | 构建并启动 db + web                                                     |
+| `make down`                                    | 停止并移除容器（保留本地数据与备份文件）                                |
+| `make deploy`                                  | 生产部署 / 更新（调用 `deploy/deploy.sh`，可传 `ARGS="--skip-backup"`） |
+| `make build`                                   | 只构建 web 镜像                                                         |
+| `make ps` / `make logs`                        | 查看状态 / 跟踪日志                                                     |
+| `make migrate`                                 | 容器内执行数据库迁移                                                    |
+| `make makemigrations`                          | 生成迁移文件                                                            |
+| `make shell`                                   | 容器内 Django shell                                                     |
+| `make superuser`                               | 创建后台管理员                                                          |
+| `make test`                                    | 后端测试（容器内）                                                      |
+| `make lint` / `make format`                    | ruff + mypy + 前端类型检查 / 格式化                                     |
+| `make backup`                                  | `pg_dump` 到备份目录（自动清理过期备份）                                |
+| `make backup-list`                             | 列出备份文件                                                            |
+| `make restore FILE=fund_pooling-xxx.dump`      | 从备份恢复                                                              |
+| `make info`                                    | 查看本地数据目录与备份目录占用                                          |
+| `make dev-db` / `dev-backend` / `dev-frontend` | 本地开发三件套                                                          |
 
 ## 7. 环境变量
 
 见 [.env.example](.env.example)，关键项：
 
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `DJANGO_SECRET_KEY` | — | 生产必须更换，随机长字符串 |
-| `DJANGO_DEBUG` | `true` | 本地开发用；compose 内固定为 `false` |
-| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | 生产填域名，逗号分隔 |
-| `CSRF_TRUSTED_ORIGINS` | — | HTTPS 域名，如 `https://example.com` |
-| `POSTGRES_DB/USER/PASSWORD` | `fund_pooling` | 容器初始化时创建 |
-| `POSTGRES_PORT_HOST` | `5432` | 映射到宿主机（仅 127.0.0.1） |
-| `PGDATA_HOST_PATH` | — | 数据库数据目录（本地磁盘绝对路径） |
-| `BACKUP_HOST_PATH` | — | `pg_dump` 备份输出目录（宿主机路径，仅 `make backup/restore` 使用） |
-| `BACKUP_KEEP_DAYS` | `14` | 备份保留天数 |
-| `WEB_PORT` | `8000` | 前端/接口对外端口 |
-| `APP_VERSION` | `0.1.0` | 同时作为 web 镜像 tag |
-| `GUNICORN_WORKERS` / `GUNICORN_THREADS` | CPU×2+1 / 2 | Gunicorn 调优 |
+| 变量                                    | 默认                  | 说明                                                                |
+| --------------------------------------- | --------------------- | ------------------------------------------------------------------- |
+| `DJANGO_SECRET_KEY`                     | —                     | 生产必须更换，随机长字符串                                          |
+| `DJANGO_DEBUG`                          | `true`                | 本地开发用；compose 内固定为 `false`                                |
+| `DJANGO_ALLOWED_HOSTS`                  | `localhost,127.0.0.1` | 生产填域名，逗号分隔                                                |
+| `CSRF_TRUSTED_ORIGINS`                  | —                     | HTTPS 域名，如 `https://example.com`                                |
+| `POSTGRES_DB/USER/PASSWORD`             | `fund_pooling`        | 容器初始化时创建                                                    |
+| `POSTGRES_PORT_HOST`                    | `5432`                | 映射到宿主机（仅 127.0.0.1）                                        |
+| `PGDATA_HOST_PATH`                      | —                     | 数据库数据目录（本地磁盘绝对路径）                                  |
+| `BACKUP_HOST_PATH`                      | —                     | `pg_dump` 备份输出目录（宿主机路径，仅 `make backup/restore` 使用） |
+| `BACKUP_KEEP_DAYS`                      | `14`                  | 备份保留天数                                                        |
+| `WEB_PORT`                              | `8000`                | 前端/接口对外端口                                                   |
+| `APP_VERSION`                           | `0.1.0`               | 同时作为 web 镜像 tag                                               |
+| `GUNICORN_WORKERS` / `GUNICORN_THREADS` | CPU×2+1 / 2           | Gunicorn 调优                                                       |
 
 密钥生成：
 
@@ -357,19 +357,19 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 
 下表四个工具各管一件事，不重叠、不互相替代（`make lint` 串起前三个）：
 
-| 工具 | 负责 | 入口 |
-| --- | --- | --- |
-| **ruff** | 代码风格、导入排序、未使用导入/变量、未定义名，以及 B / PL 系列的部分逻辑缺陷 | `make lint`、`make format` |
+| 工具                            | 负责                                                                                                                               | 入口                        |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| **ruff**                        | 代码风格、导入排序、未使用导入/变量、未定义名，以及 B / PL 系列的部分逻辑缺陷                                                      | `make lint`、`make format`  |
 | **mypy**（+ django-stubs 插件） | **类型正确性唯一权威**：参数与返回值、泛型参数、`None` 收窄，以及 Django ORM / Admin / 表单的动态成员（`objects`、外键、反向关系） | `make lint`、编辑器内联提示 |
-| **vue-tsc** | 前端 TypeScript 类型检查 | `make lint` |
-| **Django test** | 运行时行为（鉴权、限流、CSRF、社交登录、邮箱约束） | `make test` |
+| **vue-tsc**                     | 前端 TypeScript 类型检查                                                                                                           | `make lint`                 |
+| **Django test**                 | 运行时行为（鉴权、限流、CSRF、社交登录、邮箱约束）                                                                                 | `make test`                 |
 
 编辑器侧的分工：
 
-| 工具 | 负责 | 关键配置 |
-| --- | --- | --- |
-| **Pylance** | 补全、跳转、重命名、自动 import；**不做类型检查** | `.vscode/settings.json` 的 `python.analysis.typeCheckingMode = "off"` |
-| **Mypy Type Checker**（扩展） | 内联类型提示，结论与 `make lint` 完全一致 | 从 `backend/` 运行，读 `backend/pyproject.toml` |
+| 工具                          | 负责                                              | 关键配置                                                              |
+| ----------------------------- | ------------------------------------------------- | --------------------------------------------------------------------- |
+| **Pylance**                   | 补全、跳转、重命名、自动 import；**不做类型检查** | `.vscode/settings.json` 的 `python.analysis.typeCheckingMode = "off"` |
+| **Mypy Type Checker**（扩展） | 内联类型提示，结论与 `make lint` 完全一致         | 从 `backend/` 运行，读 `backend/pyproject.toml`                       |
 
 > **为什么不让 Pylance 做类型检查？**
 > 它不执行 mypy 的 django-stubs 插件，而 Django 的大量成员由元类在运行时注入。
@@ -393,11 +393,11 @@ cd frontend && npm run type-check
 
 出现报错时先看来源，处理方式不同：
 
-| 来源 | 处理 |
-| --- | --- |
-| ruff | 必须修——`make lint` 会红 |
+| 来源                             | 处理                               |
+| -------------------------------- | ---------------------------------- |
+| ruff                             | 必须修——`make lint` 会红           |
 | mypy（编辑器内联或 `make lint`） | 必须修——这是类型问题的唯一权威结论 |
-| Pylance 的补全建议 / 导入提示 | 参考即可，不影响门禁 |
+| Pylance 的补全建议 / 导入提示    | 参考即可，不影响门禁               |
 
 新增代码的最低要求：**`make lint` 与 `make test` 都通过**。
 
