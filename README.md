@@ -81,11 +81,10 @@ fund_pooling/
 ├── docker-compose.yml         # db + web 编排（开发 / 单机共用）
 ├── deploy/
 │   ├── docker-compose.prod.yml # 生产覆盖：仅监听 127.0.0.1、不暴露 5432、资源限额
-│   ├── DEPLOY.md               # 单机部署指南（步骤 / 排错 / 安全清单）
+│   ├── DEPLOY.md               # 部署指南（局域网 / 公网 / Tunnel + 排错 + 安全清单）
 │   ├── deploy.sh               # 一键部署：备份 → 构建/拉取 → 启动 → 健康检查
 │   ├── env.production.example  # 生产 .env 模板（复制到仓库根为 .env）
-│   ├── Caddyfile               # Caddy 反代模板（自动 HTTPS）
-│   └── nginx.conf              # Nginx 反代模板（配合 certbot）
+│   └── Caddyfile               # Caddy 反代模板（自动 HTTPS）
 ├── .vscode/
 │   ├── settings.json          # Pylance 只做补全，类型提示交给 mypy 扩展
 │   └── extensions.json        # 推荐扩展（Python / Pylance / mypy / ruff）
@@ -326,21 +325,19 @@ docker compose up -d --force-recreate web   # 仅重建 web
 
 ## 9. 生产部署
 
-完整步骤、排错与安全清单见 **[deploy/DEPLOY.md](deploy/DEPLOY.md)**，这里是速览：
+完整步骤（含局域网 / 旧电脑自建 / Cloudflare Tunnel）、排错与安全清单见
+**[deploy/DEPLOY.md](deploy/DEPLOY.md)**，这里是速览：
 
-1. 服务器准备 Docker（Compose ≥ 2.24），`database/` 目录 chown 999:999；
-2. 配置 `.env`：`DJANGO_SECRET_KEY`、`POSTGRES_PASSWORD`、`DJANGO_ALLOWED_HOSTS=<域名>`、
+1. 服务器准备 Docker（Compose ≥ 2.24）；`database/` 由 deploy.sh 自动创建，Linux 上会自动修正属主（否则给出 chown 命令）；
+2. 配置 `.env`：`DJANGO_SECRET_KEY`、`POSTGRES_PASSWORD`、`DJANGO_ALLOWED_HOSTS=<域名>,127.0.0.1`、
    `CSRF_TRUSTED_ORIGINS=https://<域名>`，`PGDATA_HOST_PATH` / `BACKUP_HOST_PATH` 指向服务器本地目录；
-3. 部署：`make deploy` 或 `./deploy/deploy.sh`（首次加 `--skip-backup`），
-   自动备份 → 构建/拉取 → 启动 → 健康检查；
-4. 宿主机前置 Caddy / Nginx 处理 HTTPS，转发到 `127.0.0.1:8000`
-   （模板见 `deploy/Caddyfile`、`deploy/nginx.conf`）；
+3. 部署：`make deploy`（首次部署会自动跳过备份），自动备份 → 构建/拉取 → 启动 → 健康检查；
+4. 宿主机前置 Caddy 处理 HTTPS，转发到 `127.0.0.1:8000`（模板见 `deploy/Caddyfile`）；
 5. 生产编排用 `deploy/docker-compose.prod.yml` 叠加：只监听 127.0.0.1、不暴露 5432、资源限额、Gunicorn 3 worker。
 
 ```bash
 # 部署 / 更新
 make deploy
-./deploy/deploy.sh              # 等价写法，参数更直观
 # 生产环境手动操作
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ```
