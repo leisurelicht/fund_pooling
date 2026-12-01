@@ -8,7 +8,7 @@
 
 | 文档 | 步骤数 | 完成 | 状态 |
 |---|---|---|---|
-| `01-page-frame` | 6 | 5 | 🔄 进行中 |
+| `01-page-frame` | 6 | 6 | ✅ 已完成 |
 | `02-models` | 10 | 0 | ⬜ 未开始 |
 | `02.5-shared-infra` | 6 | 0 | ⬜ 未开始 |
 | `03-overview` | 6 | 0 | ⬜ 未开始 |
@@ -29,7 +29,7 @@
 | 3 | 六个页面壳 | ✅ | 7 个 View（含 StatusView）；分析页显示占位文案 |
 | 4 | 全局样式令牌 | ✅ | slate 色板（浅/深）+ 涨跌色 + 提示色；去掉 body 渐变 |
 | 5 | 通用组件 | ✅ | 虚线框空状态（title + slot）+ 黄条报错（可关闭） |
-| 6 | types/portfolio.ts 与 api/portfolio.ts 空壳 | ⬜ | 接口声明，暂不定义函数 |
+| 6 | types/portfolio.ts 与 api/portfolio.ts 空壳 | ✅ | 10 个 interface + 14 个 API 函数签名（每个标注了由哪份文档实现） |
 
 ## `02-models` — 数据模型
 
