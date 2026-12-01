@@ -1,0 +1,159 @@
+// 业务类型声明。字段与 /api 返回的 JSON 一一对应。
+// 金额 / 份额 / 价格 / 汇率全部是字符串（Decimal），null 表示「无」，不是 0。
+
+export type Venue = 'exchange' | 'otc'
+export type Market = 'CN' | 'US'
+export type Currency = 'CNY' | 'USD'
+export type PriceKind = 'nav' | 'close' | 'iopv'
+export type AssetType = 'stock' | 'mix' | 'bond' | 'index' | 'qdii' | 'fof' | 'money' | 'other'
+
+// ---------- 资产 ----------
+
+export interface Asset {
+  code: string
+  name: string
+  type: AssetType
+  currency: Currency
+  market: Market
+  is_listed: boolean
+  manager?: string | null
+  risk_level?: string | null
+  status: 'normal' | 'liquidated' | 'suspended'
+}
+
+export interface AssetPrice {
+  date: string
+  kind: PriceKind
+  price: string
+  source: 'auto' | 'manual'
+}
+
+// ---------- 交易 ----------
+
+export type TransactionType =
+  | 'buy' | 'sell' | 'cash_dividend' | 'reinvest_dividend'
+  | 'share_adjustment' | 'opening_balance' | 'transfer_out' | 'transfer_in'
+
+export interface Transaction {
+  id: number
+  asset_code: string
+  asset_name: string
+  asset_type: AssetType
+  channel_id: number
+  channel_name: string
+  venue: Venue
+  type: TransactionType
+  trade_date: string
+  confirm_date?: string | null
+  amount: string
+  fx_rate: string
+  shares?: string | null
+  nav?: string | null
+  fee: string
+  realized_gain?: string | null
+  status: 'pending' | 'confirmed' | 'voided'
+  source: 'manual' | 'sip'
+  sip_plan_id?: number | null
+  transfer_group?: string | null
+  notes?: string | null
+}
+
+// ---------- 持仓 ----------
+
+export interface Position {
+  asset_code: string
+  asset_name: string
+  asset_type: AssetType
+  channel_id: number | null
+  channel_name: string | null
+  venue: Venue
+  currency: Currency
+  shares: string
+  cost_per_share: string
+  remaining_cost: string
+  remaining_cost_original: string
+  cost_fx_rate: string
+  latest_price: string | null
+  price_date: string | null
+  market_value: string | null
+  market_value_original: string | null
+  holding_gain: string | null
+  holding_gain_pct: string | null
+  cumulative_gain_pct: string | null
+  realized_gain: string
+  holding_days: number
+  weight: string
+  fee_total: string
+}
+
+// ---------- 总览 ----------
+
+export interface Summary {
+  total_market_value: string
+  daily_gain: string | null
+  daily_gain_pct: string | null
+  total_gain: string
+  total_gain_pct: string
+  cost_basis: string
+  in_transit: string
+  holding_days: number
+  annualized_return: string | null
+  price_as_of: string
+  fx_as_of: string | null
+  price_missing: number
+  fx_missing: number
+}
+
+// ---------- 定投 ----------
+
+export type SipFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly'
+
+export interface SIPPlan {
+  id: number
+  asset_code: string
+  asset_name: string
+  channel_id: number
+  channel_name: string
+  amount: string
+  frequency: SipFrequency
+  deduction_day: number | null
+  on_non_trading: 'postpone' | 'skip'
+  start_date: string
+  end_type: 'unlimited' | 'by_count' | 'by_date'
+  end_count?: number | null
+  end_date?: string | null
+  status: 'active' | 'paused' | 'ended'
+  next_deduction_date: string | null
+  total_invested: string
+  due_unconfirmed: number
+  last_skip_reason?: string | null
+}
+
+// ---------- 渠道 ----------
+
+export interface Channel {
+  id: number
+  name: string
+  type: 'third_party' | 'bank' | 'broker' | 'direct'
+  is_default: boolean
+  is_archived: boolean
+}
+
+// ---------- 分页 ----------
+
+export interface Paginated<T> {
+  count: number
+  next: string | null
+  previous: string | null
+  results: T[]
+}
+
+export interface PositionTotals {
+  count: number
+  market_value: string
+  remaining_cost: string
+  holding_gain: string
+  holding_gain_pct: string
+  missing_price: number
+  missing_fx: number
+}
