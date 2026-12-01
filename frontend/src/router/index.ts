@@ -12,9 +12,17 @@ const router = createRouter({
       meta: { public: true },
     },
     {
+      // 总览页（03-overview 实现后填充内容）
       path: '/',
       name: 'home',
       component: () => import('@/views/HomeView.vue'),
+    },
+    {
+      // 运维页：需登录，但不套站点顶栏
+      path: '/status',
+      name: 'status',
+      component: () => import('@/views/StatusView.vue'),
+      meta: { bare: true },
     },
     // 其他路径统一回到首页，由首页守卫决定是否跳登录
     { path: '/:pathMatch(.*)*', redirect: '/' },
