@@ -8,7 +8,7 @@
 
 | 文档 | 步骤数 | 完成 | 状态 |
 |---|---|---|---|
-| `01-page-frame` | 6 | 3 | 🔄 进行中 |
+| `01-page-frame` | 6 | 4 | 🔄 进行中 |
 | `02-models` | 10 | 0 | ⬜ 未开始 |
 | `02.5-shared-infra` | 6 | 0 | ⬜ 未开始 |
 | `03-overview` | 6 | 0 | ⬜ 未开始 |
@@ -27,7 +27,7 @@
 | 1 | 顶栏布局 | ✅ | AppTopbar.vue + SVG 图标 + 用户菜单 + 移动端底部导航；同步改了 App.vue 外壳、.app-layout/.app-main/.page 布局类、index.html 品牌（资产账本）；服务状态页移至 /status（需登录、bare 外壳整页居中）；/ 为总览空白页（03-overview 填充） |
 | 2 | 路由与守卫 | ✅ | 9 条路由（含 /status bare）+ 登录守卫 + chunk 404 自动刷新 |
 | 3 | 六个页面壳 | ✅ | 7 个 View（含 StatusView）；分析页显示占位文案 |
-| 4 | 全局样式令牌 | ⬜ | slate 色板、清理旧 topbar/brand/footer 残留类（步 1 只移除了与新顶栏冲突的部分） |
+| 4 | 全局样式令牌 | ✅ | slate 色板（浅/深）+ 涨跌色 + 提示色；去掉 body 渐变 |
 | 5 | 通用组件 | ⬜ | EmptyState.vue + ErrorBanner.vue |
 | 6 | types/portfolio.ts 与 api/portfolio.ts 空壳 | ⬜ | 接口声明，暂不定义函数 |
 
