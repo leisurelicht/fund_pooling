@@ -1,6 +1,6 @@
 """核心接口：健康检查、系统信息、SPA 入口。
 
-账号 / 登录相关接口见 ``apps.accounts.views``。
+账号 / 登录相关接口见 ``accounts.views``。
 """
 
 import logging
