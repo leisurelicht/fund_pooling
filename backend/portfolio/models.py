@@ -298,12 +298,8 @@ class Transaction(models.Model):
             models.Index(fields=["transfer_group"]),
         ]
         constraints = [
-            models.CheckConstraint(
-                condition=models.Q(amount__gte=0), name="amount_non_negative"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(fee__gte=0), name="fee_non_negative"
-            ),
+            models.CheckConstraint(condition=models.Q(amount__gte=0), name="amount_non_negative"),
+            models.CheckConstraint(condition=models.Q(fee__gte=0), name="fee_non_negative"),
             models.CheckConstraint(
                 condition=models.Q(shares__gte=0)
                 | models.Q(type__in=["share_adjustment", "transfer_out"]),
@@ -347,7 +343,8 @@ class SIPPlan(models.Model):
     frequency = models.CharField(max_length=16, choices=Frequency.choices)
 
     deduction_day = models.PositiveSmallIntegerField(
-        null=True, blank=True,
+        null=True,
+        blank=True,
         help_text="月扣 1–28，周扣 1–7（ISO）；每日定投为空",
     )
 
