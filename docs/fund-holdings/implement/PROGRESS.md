@@ -9,7 +9,7 @@
 | 文档 | 步骤数 | 完成 | 状态 |
 |---|---|---|---|
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
-| `02-models` | 10 | 3 | 🔄 进行中 |
+| `02-models` | 10 | 5 | 🔄 进行中 |
 | `02.5-shared-infra` | 6 | 0 | ⬜ 未开始 |
 | `03-overview` | 6 | 0 | ⬜ 未开始 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
@@ -38,8 +38,8 @@
 | 1 | 创建 app 并注册 | ✅ | 容器内 `python -m django startapp portfolio` + settings 注册；已通过 `check` |
 | 2 | Asset | ✅ | 8 字段 + TextChoices + 迁移已应用 |
 | 3 | AssetPrice | ✅ | FK PROTECT + Decimal(12,4) + UniqueConstraint(asset,date,kind) |
-| 4 | FxRate | ⬜ | date/base/quote/rate |
-| 5 | Channel | ⬜ | 用户级 + is_default 唯一约束 |
+| 4 | FxRate | ✅ | Decimal(18,6) + UniqueConstraint(base,quote,date)；只存单向 |
+| 5 | Channel | ✅ | FK CASCADE + UniqueConstraint(user, is_default=True) |
 | 6 | Transaction | ⬜ | 全部字段 + 8 种类型 + 约束与索引 |
 | 7 | SIPPlan | ⬜ | 定投 + 策略字段 |
 | 8 | DailySnapshot / UserSettings / TradingHoliday | ⬜ | 快照 + 设置 + 节假日 |
