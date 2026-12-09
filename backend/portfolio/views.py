@@ -1,3 +1,4 @@
-from django.shortcuts import render
+"""持仓管理接口。
 
-# Create your views here.
+接口实现见后续实施步骤（总览、交易、定投等）。
+"""

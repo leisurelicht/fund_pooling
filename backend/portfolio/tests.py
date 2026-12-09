@@ -1,3 +1,4 @@
-from django.test import TestCase
+"""持仓管理的测试。
 
-# Create your tests here.
+模型与接口落地后在此补充用例。
+"""

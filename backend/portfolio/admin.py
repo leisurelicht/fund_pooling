@@ -1,3 +1,4 @@
-from django.contrib import admin
+"""持仓管理后台注册。
 
-# Register your models here.
+模型建好后在这里注册，例如 ``admin.site.register(Asset)``。
+"""
