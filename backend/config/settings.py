@@ -223,10 +223,14 @@ CORS_ALLOWED_ORIGINS = env_list(
 )
 CORS_ALLOW_CREDENTIALS = True
 
-CSRF_TRUSTED_ORIGINS = env_list(
-    "CSRF_TRUSTED_ORIGINS",
-    "http://localhost:8000,http://127.0.0.1:8000",
-)
+# 本地开发时前端跑在 Vite（:5173），浏览器发出的 Origin 是 http://localhost:5173；
+# 即使请求被 Vite 代理转发到 Django，Origin 头也不会跟着变成 :8000，
+# 所以开发模式必须把 Vite 的 Origin 一并加进可信来源，否则登录等 POST 全部 403。
+_dev_csrf_origins = "http://localhost:8000,http://127.0.0.1:8000"
+if DEBUG:
+    _dev_csrf_origins += ",http://localhost:5173,http://127.0.0.1:5173"
+
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", _dev_csrf_origins)
 
 # 会话 / CSRF Cookie
 # 前端是 SPA，需要读取 csrftoken 并放到 X-CSRFToken 请求头
