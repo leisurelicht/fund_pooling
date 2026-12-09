@@ -9,7 +9,7 @@
 | 文档 | 步骤数 | 完成 | 状态 |
 |---|---|---|---|
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
-| `02-models` | 10 | 9 | 🔄 进行中 |
+| `02-models` | 10 | 10 | ✅ 已完成 |
 | `02.5-shared-infra` | 6 | 0 | ⬜ 未开始 |
 | `03-overview` | 6 | 0 | ⬜ 未开始 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
@@ -44,7 +44,7 @@
 | 7 | SIPPlan | ✅ | 5 枚举类 + Index(user,status)；Transaction 的 FK 前向引用已解析 |
 | 8 | DailySnapshot / UserSettings / TradingHoliday | ✅ | 快照 UniqueConstraint(user,date) + 全 CNY 口径；设置 OneToOne + 同步开关与失败明细；节假日 date 唯一 |
 | 9 | Admin 注册 | ✅ | 9 个 ModelAdmin + autocomplete_fields + date_hierarchy |
-| 10 | 迁移 | ⬜ | makemigrations + migrate |
+| 10 | 迁移 | ✅ | 0001 Asset + 0002 其余 8 个模型（含约束与索引）；已应用 |
 
 ## `02.5-shared-infra` — 共享基础设施
 
