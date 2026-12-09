@@ -11,8 +11,8 @@ from django.db.utils import OperationalError
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 
-from apps.core.middleware import RealIPMiddleware
-from apps.core.views import SpaView
+from core.middleware import RealIPMiddleware
+from core.views import SpaView
 
 
 def _noop_response(_request: HttpRequest) -> HttpResponse:
@@ -89,13 +89,13 @@ class RealIPMiddlewareTests(TestCase):
         """数据库故障时不应把异常细节（主机名 / 用户名）返回给公网。"""
         with (
             patch(
-                "apps.core.views.connection.cursor",
+                "core.views.connection.cursor",
                 side_effect=OperationalError(
                     'connection to server at "db" failed: '
                     'password authentication failed for user "fund_pooling"'
                 ),
             ),
-            self.assertLogs("apps.core.views", level="ERROR"),
+            self.assertLogs("core.views", level="ERROR"),
         ):
             response = self.client.get("/api/health/")
 

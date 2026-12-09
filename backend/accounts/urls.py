@@ -6,7 +6,7 @@
 
 from django.urls import path
 
-from apps.accounts.views import (
+from accounts.views import (
     AppleLoginView,
     AuthConfigView,
     CsrfView,

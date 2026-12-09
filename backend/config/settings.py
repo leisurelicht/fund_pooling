@@ -82,15 +82,15 @@ INSTALLED_APPS = [
     "corsheaders",
     "rest_framework",
     # 业务
-    "apps.core",
-    "apps.accounts",
+    "core",
+    "accounts",
 ]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     # 反代（cloudflared / Caddy / Nginx）在回环地址转发的请求，
     # 用真实客户端 IP 覆盖 REMOTE_ADDR，否则日志与限流全部失效
-    "apps.core.middleware.RealIPMiddleware",
+    "core.middleware.RealIPMiddleware",
     # WhiteNoise 紧随 SecurityMiddleware，负责生产环境的静态文件
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
@@ -145,7 +145,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # 认证：支持用户名或邮箱登录
 # ---------------------------------------------------------------------------
 AUTHENTICATION_BACKENDS = [
-    "apps.accounts.auth_backends.EmailOrUsernameBackend",
+    "accounts.auth_backends.EmailOrUsernameBackend",
 ]
 
 # ---------------------------------------------------------------------------
@@ -203,7 +203,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
     # 限流兜底：匿名请求按 IP 计数；登录接口用 login scope 更严格地限速
-    # （scope 定义见 apps/accounts/views.py 的 LoginThrottle）
+    # （scope 定义见 accounts/views.py 的 LoginThrottle）
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle",
     ],
@@ -239,7 +239,7 @@ SECURE_COOKIES = env_bool("DJANGO_SECURE_COOKIES", not DEBUG)
 SESSION_COOKIE_SECURE = SECURE_COOKIES
 CSRF_COOKIE_SECURE = SECURE_COOKIES
 # API 的 CSRF 失败返回 JSON，方便 SPA 展示错误
-CSRF_FAILURE_VIEW = "apps.core.views.csrf_failure"
+CSRF_FAILURE_VIEW = "core.views.csrf_failure"
 
 # 反向代理（Nginx / 网关）后启用
 # 注意：8000 端口必须只监听 127.0.0.1，否则外部可伪造 X-Forwarded-Proto

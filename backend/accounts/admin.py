@@ -14,7 +14,7 @@ from django.contrib.auth.models import User
 from django.db import models
 from django.http import HttpRequest
 
-from apps.accounts.models import Profile, SocialAccount
+from accounts.models import Profile, SocialAccount
 
 # 说明：django-stubs 把 UserChangeForm / ModelAdmin / Inline 声明成泛型，但 Django
 # 运行时并没有为这些类实现 __class_getitem__（只有 UserCreationForm 显式支持），

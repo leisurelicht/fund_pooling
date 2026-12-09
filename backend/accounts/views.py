@@ -18,9 +18,9 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from apps.accounts.auth_apple import verify_apple_id_token
-from apps.accounts.auth_google import verify_google_id_token
-from apps.accounts.social_login import SocialLoginError, login_with_social_account
+from accounts.auth_apple import verify_apple_id_token
+from accounts.auth_google import verify_google_id_token
+from accounts.social_login import SocialLoginError, login_with_social_account
 
 logger = logging.getLogger(__name__)
 

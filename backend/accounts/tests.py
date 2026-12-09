@@ -10,11 +10,11 @@ from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from apps.accounts.auth_apple import AppleUserInfo
-from apps.accounts.auth_backends import EmailOrUsernameBackend
-from apps.accounts.auth_google import GoogleUserInfo
-from apps.accounts.models import SocialAccount
-from apps.accounts.views import LoginThrottle
+from accounts.auth_apple import AppleUserInfo
+from accounts.auth_backends import EmailOrUsernameBackend
+from accounts.auth_google import GoogleUserInfo
+from accounts.models import SocialAccount
+from accounts.views import LoginThrottle
 
 
 class AuthConfigApiTests(TestCase):
@@ -195,7 +195,7 @@ class SocialLoginApiTests(TestCase):
             given_name="G",
             family_name="User",
         )
-        with patch("apps.accounts.views.verify_google_id_token", return_value=info):
+        with patch("accounts.views.verify_google_id_token", return_value=info):
             return self.client.post(
                 reverse("accounts:auth-google"),
                 data=json.dumps({"credential": "fake-id-token"}),
@@ -211,7 +211,7 @@ class SocialLoginApiTests(TestCase):
     ) -> Any:
         """mock 掉 Apple token 校验，验证共用流程接线正确。"""
         info = AppleUserInfo(sub=sub, email=email, email_verified=verified)
-        with patch("apps.accounts.views.verify_apple_id_token", return_value=info):
+        with patch("accounts.views.verify_apple_id_token", return_value=info):
             return self.client.post(
                 reverse("accounts:auth-apple"),
                 data=json.dumps(
@@ -321,7 +321,7 @@ class SocialLoginApiTests(TestCase):
     def test_invalid_token_is_rejected(self) -> None:
         """token 校验失败应返回 400 且不建号。"""
         with patch(
-            "apps.accounts.views.verify_google_id_token", side_effect=ValueError("签名无效")
+            "accounts.views.verify_google_id_token", side_effect=ValueError("签名无效")
         ):
             response = self.client.post(
                 reverse("accounts:auth-google"),

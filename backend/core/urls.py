@@ -7,7 +7,7 @@
 
 from django.urls import path
 
-from apps.core.views import ApiRootView, HealthView, SystemInfoView
+from core.views import ApiRootView, HealthView, SystemInfoView
 
 # Django 约定：app_name / urlpatterns 必须小写
 app_name = "core"

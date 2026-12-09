@@ -11,7 +11,7 @@
 from django.contrib import admin
 from django.urls import include, path, re_path
 
-from apps.core.views import SpaView
+from core.views import SpaView
 
 admin.site.site_header = "Fund Pooling 管理后台"
 admin.site.site_title = "Fund Pooling"
@@ -20,8 +20,8 @@ admin.site.index_title = "系统管理"
 # Django 约定：app_name / urlpatterns 必须小写
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("api/auth/", include("apps.accounts.urls")),
-    path("api/", include("apps.core.urls")),
+    path("api/auth/", include("accounts.urls")),
+    path("api/", include("core.urls")),
     # SPA 兜底：API / 后台 / 静态资源之外的路径都交给前端路由
     re_path(r"^(?!api/|admin/|static/|media/).*$", SpaView.as_view(), name="spa"),
 ]

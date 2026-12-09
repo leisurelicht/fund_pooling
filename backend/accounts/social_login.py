@@ -13,7 +13,7 @@ from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from rest_framework.request import Request
 
-from apps.accounts.models import SocialAccount
+from accounts.models import SocialAccount
 
 logger = logging.getLogger(__name__)
 
