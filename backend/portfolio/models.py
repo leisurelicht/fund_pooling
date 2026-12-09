@@ -3,8 +3,11 @@
 同一只基金在整个系统里只有一条 Asset 记录，不按用户隔离。
 """
 
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 
 
 class Asset(models.Model):
@@ -195,3 +198,202 @@ class Channel(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.username} → {self.name}"
+
+
+class Transaction(models.Model):
+    """一笔买卖、分红或份额调整的事实记录。
+
+    已确认交易重放得出持仓；待确认交易不在持仓中体现。
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="transactions"
+    )
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="transactions")
+    channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="transactions")
+
+    class Type(models.TextChoices):
+        """交易类型。"""
+
+        OPENING_BALANCE = "opening_balance", "初始持仓"
+        BUY = "buy", "买入"
+        SELL = "sell", "卖出"
+        CASH_DIVIDEND = "cash_dividend", "现金分红"
+        REINVEST_DIVIDEND = "reinvest_dividend", "红利再投"
+        SHARE_ADJUSTMENT = "share_adjustment", "份额调整"
+        TRANSFER_OUT = "transfer_out", "转出"
+        TRANSFER_IN = "transfer_in", "转入"
+
+    type = models.CharField(max_length=24, choices=Type.choices)
+
+    class Venue(models.TextChoices):
+        """交易场所。"""
+
+        EXCHANGE = "exchange", "场内"
+        OTC = "otc", "场外"
+
+    venue = models.CharField(max_length=16, choices=Venue.choices)
+
+    trade_date = models.DateField()
+    confirm_date = models.DateField(null=True, blank=True)
+
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    fx_rate = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("1.0"))
+
+    shares = models.DecimalField(max_digits=18, decimal_places=4)
+    nav = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+
+    realized_gain = models.DecimalField(
+        max_digits=18, decimal_places=2, null=True, blank=True,
+        help_text="仅 initial_balance 使用：录入时的历史已实现收益（CNY）",
+    )
+
+    sip_plan = models.ForeignKey(
+        "portfolio.SIPPlan",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="transactions",
+    )
+
+    transfer_group = models.UUIDField(null=True, blank=True)
+
+    class Status(models.TextChoices):
+        """交易状态。"""
+
+        PENDING = "pending", "待确认"
+        CONFIRMED = "confirmed", "已确认"
+        VOIDED = "voided", "已撤销"
+
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+
+    class Source(models.TextChoices):
+        """记录来源。"""
+
+        MANUAL = "manual", "手工"
+        SIP = "sip", "定投"
+
+    source = models.CharField(max_length=8, choices=Source.choices, default=Source.MANUAL)
+
+    client_request_id = models.UUIDField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        """交易按用户 + 交易日倒序排列。"""
+
+        verbose_name = "交易"
+        verbose_name_plural = verbose_name
+        ordering = ["-trade_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["user", "trade_date"]),
+            models.Index(fields=["user", "asset", "trade_date"]),
+            models.Index(fields=["user", "status"]),
+            models.Index(fields=["transfer_group"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gte=0), name="amount_non_negative"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(fee__gte=0), name="fee_non_negative"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(shares__gte=0)
+                | models.Q(type__in=["share_adjustment", "transfer_out"]),
+                name="shares_non_negative_except_adjustment_out",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "asset", "channel", "venue"],
+                condition=models.Q(type="opening_balance", status="confirmed"),
+                name="unique_opening_balance_per_user_asset_channel_venue",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "client_request_id", "type"],
+                condition=Q(client_request_id__isnull=False),
+                name="unique_client_request_per_user_type",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user.username} {self.type} {self.asset.code} {self.trade_date}"
+
+
+class SIPPlan(models.Model):
+    """定投计划：意向（不是事实），扣款日自动生成待确认交易。"""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sip_plans"
+    )
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="sip_plans")
+    channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="sip_plans")
+
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Frequency(models.TextChoices):
+        """扣款周期。"""
+
+        DAILY = "daily", "每日"
+        WEEKLY = "weekly", "每周"
+        BIWEEKLY = "biweekly", "双周"
+        MONTHLY = "monthly", "每月"
+
+    frequency = models.CharField(max_length=16, choices=Frequency.choices)
+
+    deduction_day = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text="月扣 1–28，周扣 1–7（ISO）；每日定投为空",
+    )
+
+    class OnNonTrading(models.TextChoices):
+        """非交易日的处理策略。每日定投不使用此策略。"""
+
+        POSTPONE = "postpone", "顺延"
+        SKIP = "skip", "跳过"
+
+    on_non_trading = models.CharField(
+        max_length=12,
+        choices=OnNonTrading.choices,
+        default=OnNonTrading.POSTPONE,
+    )
+
+    start_date = models.DateField()
+
+    class EndType(models.TextChoices):
+        """结束条件。"""
+
+        UNLIMITED = "unlimited", "不限"
+        BY_COUNT = "by_count", "按期数"
+        BY_DATE = "by_date", "按截止日"
+
+    end_type = models.CharField(max_length=12, choices=EndType.choices, default=EndType.UNLIMITED)
+    end_count = models.PositiveIntegerField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+
+    class Status(models.TextChoices):
+        """计划状态。"""
+
+        ACTIVE = "active", "进行中"
+        PAUSED = "paused", "已暂停"
+        ENDED = "ended", "已结束"
+
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        """按用户和状态索引。"""
+
+        verbose_name = "定投计划"
+        verbose_name_plural = verbose_name
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user.username} {self.asset.code} {self.frequency}"
