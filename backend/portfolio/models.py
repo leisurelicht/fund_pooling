@@ -245,8 +245,11 @@ class Transaction(models.Model):
     fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
 
     realized_gain = models.DecimalField(
-        max_digits=18, decimal_places=2, null=True, blank=True,
-        help_text="仅 initial_balance 使用：录入时的历史已实现收益（CNY）",
+        max_digits=18,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="仅 opening_balance 使用：录入时的历史已实现收益（CNY）",
     )
 
     sip_plan = models.ForeignKey(
