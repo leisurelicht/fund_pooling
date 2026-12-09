@@ -84,6 +84,7 @@ INSTALLED_APPS = [
     # 业务
     "core",
     "accounts",
+    "portfolio",
 ]
 
 MIDDLEWARE = [
