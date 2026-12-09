@@ -3,8 +3,6 @@
 同一只基金在整个系统里只有一条 Asset 记录，不按用户隔离。
 """
 
-from decimal import Decimal
-
 from django.conf import settings
 from django.db import models
 
@@ -160,7 +158,9 @@ class FxRate(models.Model):
 class Channel(models.Model):
     """购买渠道（支付宝、天天基金、券商等），属于具体用户。"""
 
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="channels")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="channels"
+    )
     name = models.CharField(max_length=64)
 
     class Type(models.TextChoices):
