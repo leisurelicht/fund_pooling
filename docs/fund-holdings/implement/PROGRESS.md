@@ -9,7 +9,7 @@
 | 文档 | 步骤数 | 完成 | 状态 |
 |---|---|---|---|
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
-| `02-models` | 10 | 7 | 🔄 进行中 |
+| `02-models` | 10 | 9 | 🔄 进行中 |
 | `02.5-shared-infra` | 6 | 0 | ⬜ 未开始 |
 | `03-overview` | 6 | 0 | ⬜ 未开始 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
@@ -42,8 +42,8 @@
 | 5 | Channel | ✅ | FK CASCADE + UniqueConstraint(user, is_default=True) |
 | 6 | Transaction | ✅ | 8 TextChoices + 3 CheckConstraint + 2 UniqueConstraint + 4 Index；仅 sip_plan 前向引用待 2.7 解析 |
 | 7 | SIPPlan | ✅ | 5 枚举类 + Index(user,status)；Transaction 的 FK 前向引用已解析 |
-| 8 | DailySnapshot / UserSettings / TradingHoliday | ⬜ | 快照 + 设置 + 节假日 |
-| 9 | Admin 注册 | ⬜ | list_display / list_filter / search_fields |
+| 8 | DailySnapshot / UserSettings / TradingHoliday | ✅ | 快照 + 设置 + 节假日 |
+| 9 | Admin 注册 | ✅ | 9 个 ModelAdmin + autocomplete_fields + date_hierarchy | list_display / list_filter / search_fields |
 | 10 | 迁移 | ⬜ | makemigrations + migrate |
 
 ## `02.5-shared-infra` — 共享基础设施
