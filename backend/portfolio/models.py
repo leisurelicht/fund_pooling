@@ -59,7 +59,9 @@ class Asset(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    class Meta:  # noqa: D106
+    class Meta:
+        """资产默认按代码升序排列。"""
+
         verbose_name = "资产"
         verbose_name_plural = verbose_name
         ordering = ["code"]
