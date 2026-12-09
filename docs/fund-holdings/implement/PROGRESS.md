@@ -9,7 +9,7 @@
 | 文档 | 步骤数 | 完成 | 状态 |
 |---|---|---|---|
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
-| `02-models` | 10 | 1 | 🔄 进行中 |
+| `02-models` | 10 | 2 | 🔄 进行中 |
 | `02.5-shared-infra` | 6 | 0 | ⬜ 未开始 |
 | `03-overview` | 6 | 0 | ⬜ 未开始 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
@@ -36,7 +36,7 @@
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
 | 1 | 创建 app 并注册 | ✅ | 容器内 `python -m django startapp portfolio` + settings 注册；已通过 `check` |
-| 2 | Asset | ⬜ | code/name/type/currency/market/is_listed |
+| 2 | Asset | ✅ | 8 字段 + TextChoices + 迁移已应用 |
 | 3 | AssetPrice | ⬜ | asset/date/kind/price (唯一约束) |
 | 4 | FxRate | ⬜ | date/base/quote/rate |
 | 5 | Channel | ⬜ | 用户级 + is_default 唯一约束 |
