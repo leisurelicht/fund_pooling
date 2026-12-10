@@ -1,0 +1,89 @@
+"""资产字典：基金与股票的基础信息，不带用户外键。
+
+同一只基金在整个系统里只有一条 Asset 记录，不按用户隔离。
+"""
+
+
+from django.conf import settings
+from django.db import models
+
+from portfolio.models.asset import Asset
+from portfolio.models.channel import Channel
+
+
+class SIPPlan(models.Model):
+    """定投计划：意向（不是事实），扣款日自动生成待确认交易。"""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sip_plans"
+    )
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="sip_plans")
+    channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="sip_plans")
+
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Frequency(models.TextChoices):
+        """扣款周期。"""
+
+        DAILY = "daily", "每日"
+        WEEKLY = "weekly", "每周"
+        BIWEEKLY = "biweekly", "双周"
+        MONTHLY = "monthly", "每月"
+
+    frequency = models.CharField(max_length=16, choices=Frequency.choices)
+
+    deduction_day = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="月扣 1–28，周扣 1–7（ISO）；每日定投为空",
+    )
+
+    class OnNonTrading(models.TextChoices):
+        """非交易日的处理策略。每日定投不使用此策略。"""
+
+        POSTPONE = "postpone", "顺延"
+        SKIP = "skip", "跳过"
+
+    on_non_trading = models.CharField(
+        max_length=12,
+        choices=OnNonTrading.choices,
+        default=OnNonTrading.POSTPONE,
+    )
+
+    start_date = models.DateField()
+
+    class EndType(models.TextChoices):
+        """结束条件。"""
+
+        UNLIMITED = "unlimited", "不限"
+        BY_COUNT = "by_count", "按期数"
+        BY_DATE = "by_date", "按截止日"
+
+    end_type = models.CharField(max_length=12, choices=EndType.choices, default=EndType.UNLIMITED)
+    end_count = models.PositiveIntegerField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+
+    class Status(models.TextChoices):
+        """计划状态。"""
+
+        ACTIVE = "active", "进行中"
+        PAUSED = "paused", "已暂停"
+        ENDED = "ended", "已结束"
+
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        """按用户和状态索引。"""
+
+        verbose_name = "定投计划"
+        verbose_name_plural = verbose_name
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user.username} {self.asset.code} {self.frequency}"
