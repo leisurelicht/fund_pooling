@@ -1,7 +1,7 @@
-"""Portfolio data models package.
+"""持仓管理模型包。
 
-This package exposes the models used for assets, channels, exchange rates,
-plans, snapshots, settings, and transactions.
+按域拆分在 asset / channel / fx / sip / snapshot / transaction 六个模块中，
+这里统一重导出，外部仍可 ``from portfolio.models import X``。
 """
 
 from portfolio.models.asset import Asset, AssetPrice
