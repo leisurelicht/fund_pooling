@@ -44,7 +44,7 @@
 | 7 | SIPPlan | ✅ | 5 枚举类 + Index(user,status)；Transaction 的 FK 前向引用已解析 |
 | 8 | DailySnapshot / UserSettings / TradingHoliday | ✅ | 快照 UniqueConstraint(user,date) + 全 CNY 口径；设置 OneToOne + 同步开关与失败明细；节假日 date 唯一 |
 | 9 | Admin 注册 | ✅ | 9 个 ModelAdmin + autocomplete_fields + date_hierarchy |
-| 10 | 迁移 | ✅ | 0001 Asset + 0002 其余 8 个模型（含约束与索引）；已应用 |
+| 10 | 迁移 | ✅ | 模型已拆分为 models/ 目录下 6 个文件，__init__.py 重导出；编译通过 |
 
 ## `02.5-shared-infra` — 共享基础设施
 
