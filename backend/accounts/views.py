@@ -11,6 +11,7 @@ from django.contrib.auth.models import User
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
@@ -20,7 +21,16 @@ from rest_framework.views import APIView
 
 from accounts.auth_apple import verify_apple_id_token
 from accounts.auth_google import verify_google_id_token
+from accounts.serializers import (
+    AppleLoginSerializer,
+    AuthConfigSerializer,
+    CsrfTokenSerializer,
+    GoogleLoginSerializer,
+    LoginSerializer,
+    UserEnvelopeSerializer,
+)
 from accounts.social_login import SocialLoginError, login_with_social_account
+from core.serializers import ErrorSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +69,7 @@ class CsrfView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=CsrfTokenSerializer)
     def get(self, request: Request) -> Response:
         """确保客户端拿到 csrftoken Cookie 并返回 token 值。"""
         return Response({"csrfToken": get_token(request)})
@@ -74,6 +85,7 @@ class AuthConfigView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=AuthConfigSerializer)
     def get(self, _request: Request) -> Response:
         """返回已启用的第三方登录 client id（未配置则为空字符串）。"""
         return Response(
@@ -89,6 +101,7 @@ class MeView(APIView):
 
     permission_classes = [AllowAny]
 
+    @extend_schema(responses={200: UserEnvelopeSerializer, 401: ErrorSerializer})
     def get(self, request: Request) -> Response:
         """已登录返回用户信息，未登录返回 401。"""
         if not request.user.is_authenticated:
@@ -105,6 +118,10 @@ class LoginView(APIView):
     # 防止公网字典爆破密码
     throttle_classes = [LoginThrottle]
 
+    @extend_schema(
+        request=LoginSerializer,
+        responses={200: UserEnvelopeSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
+    )
     def post(self, request: Request) -> Response:
         """校验用户名/邮箱和密码，成功则创建登录会话。"""
         # `username` 字段兼容用户名或邮箱（也接受 identifier 别名）
@@ -140,6 +157,7 @@ class LogoutView(APIView):
     # 会话已过期时前端仍可能调用退出，保持幂等返回 204
     permission_classes = [AllowAny]
 
+    @extend_schema(request=None, responses={204: None})
     def post(self, request: Request) -> Response:
         """结束当前会话，返回 204。"""
         django_logout(request)
@@ -160,6 +178,10 @@ class AppleLoginView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=AppleLoginSerializer,
+        responses={200: UserEnvelopeSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
+    )
     def post(self, request: Request) -> Response:
         """验证 Apple id_token 并登录或创建账号。"""
         payload = _json_payload(request)
@@ -206,6 +228,10 @@ class GoogleLoginView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=GoogleLoginSerializer,
+        responses={200: UserEnvelopeSerializer, 400: ErrorSerializer, 403: ErrorSerializer},
+    )
     def post(self, request: Request) -> Response:
         """验证 Google ID token 并登录或创建账号。"""
         # Google Identity Services 回调里字段名是 credential，这里兼容 id_token

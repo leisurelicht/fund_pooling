@@ -239,6 +239,11 @@ SPECTACULAR_SETTINGS = {
     "REDOC_DIST": "SIDECAR",
     # schema 里不出现文档接口自身
     "SERVE_INCLUDE_SCHEMA": False,
+    # 多个序列化器都有 status 字段但取值集合不同，显式命名避免组件重名告警
+    "ENUM_NAME_OVERRIDES": {
+        "HealthStatusEnum": ["ok", "error"],
+        "AssetStatusEnum": ["normal", "liquidated", "suspended"],
+    },
 }
 
 # ---------------------------------------------------------------------------

@@ -16,10 +16,18 @@ from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.views import View
 from django.views.csrf import csrf_failure as default_csrf_failure
+from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from core.serializers import (
+    ApiRootSerializer,
+    ErrorSerializer,
+    HealthSerializer,
+    SystemInfoSerializer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +48,7 @@ class ApiRootView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=ApiRootSerializer)
     def get(self, request: Request) -> Response:
         """返回服务版本与主要接口地址。"""
         return Response(
@@ -68,6 +77,7 @@ class HealthView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
+    @extend_schema(responses={200: HealthSerializer, 503: HealthSerializer})
     def get(self, _request: Request) -> Response:
         """探测数据库并返回服务健康状态。"""
         started = time.perf_counter()
@@ -110,6 +120,7 @@ class SystemInfoView(APIView):
 
     permission_classes = [IsAdminUser]
 
+    @extend_schema(responses={200: SystemInfoSerializer, 403: ErrorSerializer})
     def get(self, _request: Request) -> Response:
         """返回 Python / Django / 数据库等运行环境信息。"""
         return Response(
