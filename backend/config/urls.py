@@ -1,15 +1,23 @@
 """Django 路由入口。
 
-- `/admin/`     Django 管理后台
-- `/api/`       核心接口（健康检查、系统信息）
-- `/api/auth/`  账号与第三方登录接口
-- 其余路径      返回 Vue SPA 的入口（容器内前端产物已构建进 staticfiles）
+- `/admin/`      Django 管理后台
+- `/api/`        核心接口（健康检查、系统信息）
+- `/api/auth/`   账号与第三方登录接口
+- `/api/portfolio/` 持仓相关接口
+- `/api/schema/`、`/api/docs/`、`/api/redoc/`  接口文档（仅 API_DOCS_ENABLED 时注册）
+- 其余路径       返回 Vue SPA 的入口（容器内前端产物已构建进 staticfiles）
 
 各 app 的 URLconf 在这里平级挂载，避免出现 ``core:accounts:`` 这类嵌套命名空间。
 """
 
+from django.conf import settings
 from django.contrib import admin
-from django.urls import include, path, re_path
+from django.urls import URLPattern, URLResolver, include, path, re_path
+from drf_spectacular.views import (
+    SpectacularAPIView,
+    SpectacularRedocView,
+    SpectacularSwaggerView,
+)
 
 from core.views import SpaView
 
@@ -18,11 +26,21 @@ admin.site.site_title = "Fund Pooling"
 admin.site.index_title = "系统管理"
 
 # Django 约定：app_name / urlpatterns 必须小写
-urlpatterns = [
+urlpatterns: list[URLPattern | URLResolver] = [
     path("admin/", admin.site.urls),
     path("api/", include("core.urls")),
     path("api/auth/", include("accounts.urls")),
     path("api/portfolio/", include("portfolio.urls")),
-    # SPA 兜底：API / 后台 / 静态资源之外的路径都交给前端路由
-    re_path(r"^(?!api/|admin/|static/|media/).*$", SpaView.as_view(), name="spa"),
 ]
+
+# 接口文档只在显式开启时注册（默认跟随 DEBUG，生产 DJANGO_DEBUG=false 即关闭）。
+# 未注册时 /api/docs/ 是真正的 404：路径本身不存在，不会泄露接口清单。
+if settings.API_DOCS_ENABLED:
+    urlpatterns += [
+        path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+        path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
+        path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
+    ]
+
+# SPA 兜底：API / 后台 / 静态资源之外的路径都交给前端路由。必须始终放在最后。
+urlpatterns += [re_path(r"^(?!api/|admin/|static/|media/).*$", SpaView.as_view(), name="spa")]

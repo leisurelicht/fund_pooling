@@ -81,6 +81,9 @@ INSTALLED_APPS = [
     # 第三方
     "corsheaders",
     "rest_framework",
+    # 接口文档：sidecar 提供 Swagger UI / Redoc 的静态资源，避免依赖公网 CDN
+    "drf_spectacular",
+    "drf_spectacular_sidecar",
     # 业务
     "core",
     "accounts",
@@ -212,6 +215,30 @@ REST_FRAMEWORK = {
         "anon": "10000/min" if TESTING else env("DRF_THROTTLE_ANON", "120/min"),
         "login": "10000/min" if TESTING else env("DRF_THROTTLE_LOGIN", "10/min"),
     },
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# ---------------------------------------------------------------------------
+# 接口文档（OpenAPI / Swagger UI）
+# ---------------------------------------------------------------------------
+# 默认跟随 DEBUG：本地开发可访问，生产（DJANGO_DEBUG=false）自动关闭。
+# 留一个独立开关，方便在 DEBUG=false 的预发环境临时开启，而不必打开整个调试模式。
+API_DOCS_ENABLED = env_bool("API_DOCS_ENABLED", DEBUG)
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Fund Pooling API",
+    "DESCRIPTION": "基金池持仓管理后端接口。仅在开启 API_DOCS_ENABLED 时暴露。",
+    "VERSION": APP_VERSION,
+    # 文档页本身匿名可读（只在开发环境注册路由），但仍走默认限流
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
+    "SERVE_AUTHENTICATION": [],
+    # SIDECAR：JS / CSS 由 drf_spectacular_sidecar 作为本地静态资源提供，
+    # 内网或离线环境下文档页也能正常渲染，且版本随 uv.lock 锁定，不会漂移。
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "REDOC_DIST": "SIDECAR",
+    # schema 里不出现文档接口自身
+    "SERVE_INCLUDE_SCHEMA": False,
 }
 
 # ---------------------------------------------------------------------------

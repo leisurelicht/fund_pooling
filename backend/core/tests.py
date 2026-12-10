@@ -2,6 +2,8 @@
 
 import os
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -10,6 +12,9 @@ from django.contrib.auth.models import User
 from django.db.utils import OperationalError
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+from drf_spectacular.generators import SchemaGenerator
+from drf_spectacular.views import SpectacularSwaggerView
+from rest_framework.test import APIRequestFactory
 
 from core.middleware import RealIPMiddleware
 from core.views import SpaView
@@ -148,3 +153,62 @@ class GunicornConfigTests(SimpleTestCase):
             config = runpy.run_path(str(config_path))
 
         self.assertEqual(config["forwarded_allow_ips"], "127.0.0.1,::1")
+
+
+class ApiDocsTests(TestCase):
+    """接口文档（drf-spectacular）：默认关闭，开启时不依赖公网 CDN。"""
+
+    def test_docs_routes_absent_in_production_settings(self) -> None:
+        """DJANGO_DEBUG=false 时文档路由必须不存在（子进程模拟生产启动）。
+
+        URLconf 只在进程启动时求值一次，所以这里用子进程而不是 override_settings：
+        后者改了 settings 也不会重新注册路由，测不出真实生产行为。
+        """
+        script = "\n".join(
+            [
+                "import django, os",
+                "os.environ['DJANGO_DEBUG'] = 'false'",
+                # 生产模式要求足够强的 SECRET_KEY，否则 settings 直接拒绝启动
+                "os.environ['DJANGO_SECRET_KEY'] = 'x' * 40",
+                "os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings'",
+                "django.setup()",
+                "from django.conf import settings",
+                "from django.urls import Resolver404, resolve",
+                "assert settings.DEBUG is False, 'DEBUG 未关闭'",
+                "assert settings.API_DOCS_ENABLED is False, '文档开关未跟随 DEBUG'",
+                "for url in ('/api/docs/', '/api/schema/', '/api/redoc/'):",
+                "    try:",
+                "        resolve(url)",
+                "    except Resolver404:",
+                "        continue",
+                "    raise SystemExit('生产环境仍注册了文档路由: ' + url)",
+            ]
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_schema_generation_covers_existing_endpoints(self) -> None:
+        """schema 生成器能遍历现有接口并产出 OpenAPI 3 文档。"""
+        schema = SchemaGenerator().get_schema(public=True)
+
+        self.assertTrue(schema["openapi"].startswith("3."))
+        self.assertIn("/api/health/", schema["paths"])
+        self.assertIn("/api/auth/login/", schema["paths"])
+        self.assertIn("/api/portfolio/assets/", schema["paths"])
+
+    def test_swagger_ui_uses_local_static_assets(self) -> None:
+        """Swagger UI 的 JS / CSS 必须来自 sidecar 本地静态目录，不得引用公网 CDN。"""
+        view = SpectacularSwaggerView.as_view(url="/api/schema/")
+        response = view(APIRequestFactory().get("/api/docs/"))
+        response.render()
+        html = response.content.decode()
+
+        self.assertIn("drf_spectacular_sidecar/swagger-ui-dist/", html)
+        self.assertNotIn("cdn.jsdelivr.net", html)
