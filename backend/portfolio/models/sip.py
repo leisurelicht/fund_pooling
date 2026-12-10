@@ -1,6 +1,5 @@
 """定投计划：扣款周期、非交易日策略与起止条件。"""
 
-
 from django.conf import settings
 from django.db import models
 

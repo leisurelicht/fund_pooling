@@ -3,7 +3,6 @@
 同一只基金在整个系统里只有一条 Asset 记录，不按用户隔离。
 """
 
-
 from django.db import models
 
 
@@ -69,6 +68,7 @@ class Asset(models.Model):
 
     def __str__(self) -> str:
         return f"{self.code} {self.name}"
+
 
 class AssetPrice(models.Model):
     """每只资产每个自然日的价格快照。

@@ -1,6 +1,5 @@
 """每日快照、用户设置与交易日历补充。"""
 
-
 from django.conf import settings
 from django.db import models
 
@@ -50,6 +49,7 @@ class DailySnapshot(models.Model):
     def __str__(self) -> str:
         return f"{self.user.username} {self.date}"
 
+
 class UserSettings(models.Model):
     """用户级开关与同步状态。"""
 
@@ -75,6 +75,7 @@ class UserSettings(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.username} 设置"
+
 
 class TradingHoliday(models.Model):
     """交易日历的补充数据：工作日但休市的日子。"""

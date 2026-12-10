@@ -11,6 +11,7 @@ from portfolio.models.channel import Channel
 
 # SIPPlan imported below as string reference "portfolio.SIPPlan"
 
+
 class Transaction(models.Model):
     """一笔买卖、分红或份额调整的事实记录。
 

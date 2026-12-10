@@ -1,6 +1,5 @@
 """购买渠道：属于具体用户，交易与定投都挂在渠道上。"""
 
-
 from django.conf import settings
 from django.db import models
 

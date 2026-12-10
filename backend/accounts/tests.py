@@ -320,9 +320,7 @@ class SocialLoginApiTests(TestCase):
 
     def test_invalid_token_is_rejected(self) -> None:
         """token 校验失败应返回 400 且不建号。"""
-        with patch(
-            "accounts.views.verify_google_id_token", side_effect=ValueError("签名无效")
-        ):
+        with patch("accounts.views.verify_google_id_token", side_effect=ValueError("签名无效")):
             response = self.client.post(
                 reverse("accounts:auth-google"),
                 data=json.dumps({"credential": "bad-token"}),

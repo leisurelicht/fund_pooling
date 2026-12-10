@@ -1,6 +1,5 @@
 """汇率：每币种对每日的汇率快照，只存单向报价。"""
 
-
 from django.db import models
 
 
