@@ -62,7 +62,7 @@ lint: ## 后端 ruff + mypy，前端类型检查（类型正确性以 mypy 为�
 	cd $(FRONTEND) && npm run type-check
 
 format: ## 格式化后端代码
-	cd $(BACKEND) && uv run ruff format .
+	cd $(BACKEND) && uv run ruff check --fix . && uv run ruff format .
 
 dev: ## 本地开发（需开两个终端，参考 README）
 	@echo "终端 1: make dev-backend   # Django http://localhost:8000"
