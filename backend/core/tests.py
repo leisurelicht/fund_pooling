@@ -142,7 +142,7 @@ class GunicornConfigTests(SimpleTestCase):
 
     def test_forwarded_allow_ips_defaults_to_loopback(self) -> None:
         """默认只信任本机反代，避免直连客户端伪造 REMOTE_ADDR 绕过限流。"""
-        config_path = Path(__file__).resolve().parents[2] / "gunicorn.conf.py"
+        config_path = Path(__file__).resolve().parents[1] / "gunicorn.conf.py"
         with patch.dict(os.environ):
             os.environ.pop("FORWARDED_ALLOW_IPS", None)
             config = runpy.run_path(str(config_path))
