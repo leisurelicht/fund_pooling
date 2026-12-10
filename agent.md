@@ -17,8 +17,8 @@ uv 管理 Python 依赖，Docker Compose 编排 `postgres:17-alpine` + 自建 we
 fund_pooling/
 ├── backend/
 │   ├── config/          # settings / urls / wsgi / asgi
-│   ├── apps/core/       # 核心 app（健康检查、系统信息、SPA 入口；无模型、无迁移）
-│   ├── apps/accounts/   # 账号域（登录会话、第三方绑定、邮箱约束、用户档案）
+│   ├── core/            # 核心 app（健康检查、系统信息、SPA 入口；无模型、无迁移）
+│   ├── accounts/        # 账号域（登录会话、第三方绑定、邮箱约束、用户档案）
 │   └── pyproject.toml   # uv 依赖 + ruff 规则
 ├── frontend/src/
 │   ├── api/             # fetch 封装、CSRF、错误处理
@@ -34,7 +34,7 @@ fund_pooling/
 
 ### All
 
-- 每次修改代码后都要运行`make lint`，确保没有报错.
+- 每次修改代码后运行 `make lint`，确保没有报错；提交前必须为绿。
 
 ### Python（Django）
 
@@ -103,7 +103,7 @@ docs/<domain>/
 ## 日常任务
 
 - **新增接口**：对应 app 的 `views.py` 加 `APIView` 子类 → `urls.py` 加路由 → 需鉴权设
-  `permission_classes = [IsAuthenticated]`（全局默认 AllowAny）。账号相关放 `apps/accounts`，
-  其余放 `apps/core`
+  `permission_classes = [IsAuthenticated]`（全局默认 AllowAny）。账号相关放 `accounts`，
+  其余放 `core`
 - **新增页面**：`views/` 下新建组件 → `router/index.ts` 加路由（需登录则不加 `meta: { public: true }`）
-- **新增模型**：按域选 app 的 `models.py` 定义 → `makemigrations` → `migrate` → 序列化器 + 视图 + 路由
+- **新增模型**：在对应 app 的 `models.py`（或 `models/` 包内按域分文件）定义 → `makemigrations` → `migrate` → 序列化器 + 视图 + 路由
