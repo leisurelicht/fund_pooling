@@ -511,36 +511,39 @@ sell 与现金分红记 +到账、期末市值记 +；**转移视为资产内部
 
 ### 5.4 端点
 
+> 下表只列资源路径：本节接口都属于 portfolio 域，实际请求为 `/api/portfolio` + 表中路径
+> （如 `/summary/` → `/api/portfolio/summary/`）。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/summary/` | 总览数字与提示位 |
-| GET | `/api/positions/` | `group`（asset / channel）、`ordering`、`include_zero`，分页 + 全量 totals |
-| GET | `/api/transactions/` | 流水分页，支持 status / asset / channel / type / 日期区间 |
-| POST | `/api/transactions/` | 记一笔（含 venue 与 fx_rate） |
-| PATCH | `/api/transactions/{id}/` | 仅非定投来源的待确认可改 |
-| DELETE | `/api/transactions/{id}/` | 仅待确认可删；定投生成的只能作废，删除返回 409 |
-| POST | `/api/transactions/{id}/confirm/` | 幂等转为已确认 |
-| POST | `/api/transactions/{id}/void/` | 幂等撤销；转移自动连带对侧 |
-| POST | `/api/transactions/transfer/` | 一次创建转出与转入两笔 |
-| GET/POST | `/api/channels/` | 渠道列表（分页）/ 新建 |
-| PATCH / DELETE | `/api/channels/{id}/` | 改默认、归档；无引用的才可删 |
-| GET | `/api/assets/?q=` | 搜索资产（分页） |
-| POST | `/api/assets/` | 手工新建资产 |
-| GET | `/api/assets/{code}/` | 资产 + 最新价格 + 我的持仓（一次返回） |
-| GET | `/api/assets/{code}/prices/?kind=` | 价格区间，按 kind 分组 |
-| POST | `/api/assets/sync/` | 手动同步价格与汇率 |
-| POST | `/api/assets/{code}/prices/` | 手工写价格，同日 auto 行就地升级为 manual |
-| POST | `/api/fx-rates/` | 手工写汇率，语义同上 |
-| DELETE | `/api/assets/{code}/prices/?date=&kind=` | 删除手工价格行；之后同步会把它当缺失重新拉取 |
-| DELETE | `/api/fx-rates/?date=&base=&quote=` | 删除手工汇率行，语义同上 |
-| GET | `/api/settings/` | 读取数据源开关与最后同步时间 |
-| PATCH | `/api/settings/` | 修改价格 / 汇率同步开关 |
-| GET | `/api/export/transactions/` | 导出流水 CSV（含原币金额、成交汇率、场所） |
-| POST | `/api/data/clear/` | 清空当前用户数据，请求体需带确认口令 |
-| POST | `/api/snapshots/recalculate/` | 按区间重算快照，显式触发 |
-| GET/POST | `/api/sip-plans/` | 定投计划（分页）/ 新建 |
-| PATCH | `/api/sip-plans/{id}/` | 暂停、恢复、修改 |
-| GET | `/api/snapshots/?from=&to=` | 资产走势区间 |
+| GET | `/summary/` | 总览数字与提示位 |
+| GET | `/positions/` | `group`（asset / channel）、`ordering`、`include_zero`，分页 + 全量 totals |
+| GET | `/transactions/` | 流水分页，支持 status / asset / channel / type / 日期区间 |
+| POST | `/transactions/` | 记一笔（含 venue 与 fx_rate） |
+| PATCH | `/transactions/{id}/` | 仅非定投来源的待确认可改 |
+| DELETE | `/transactions/{id}/` | 仅待确认可删；定投生成的只能作废，删除返回 409 |
+| POST | `/transactions/{id}/confirm/` | 幂等转为已确认 |
+| POST | `/transactions/{id}/void/` | 幂等撤销；转移自动连带对侧 |
+| POST | `/transactions/transfer/` | 一次创建转出与转入两笔 |
+| GET/POST | `/channels/` | 渠道列表（分页）/ 新建 |
+| PATCH / DELETE | `/channels/{id}/` | 改默认、归档；无引用的才可删 |
+| GET | `/assets/?q=` | 搜索资产（分页） |
+| POST | `/assets/` | 手工新建资产 |
+| GET | `/assets/{code}/` | 资产 + 最新价格 + 我的持仓（一次返回） |
+| GET | `/assets/{code}/prices/?kind=` | 价格区间，按 kind 分组 |
+| POST | `/assets/sync/` | 手动同步价格与汇率 |
+| POST | `/assets/{code}/prices/` | 手工写价格，同日 auto 行就地升级为 manual |
+| POST | `/fx-rates/` | 手工写汇率，语义同上 |
+| DELETE | `/assets/{code}/prices/?date=&kind=` | 删除手工价格行；之后同步会把它当缺失重新拉取 |
+| DELETE | `/fx-rates/?date=&base=&quote=` | 删除手工汇率行，语义同上 |
+| GET | `/settings/` | 读取数据源开关与最后同步时间 |
+| PATCH | `/settings/` | 修改价格 / 汇率同步开关 |
+| GET | `/export/transactions/` | 导出流水 CSV（含原币金额、成交汇率、场所） |
+| POST | `/data/clear/` | 清空当前用户数据，请求体需带确认口令 |
+| POST | `/snapshots/recalculate/` | 按区间重算快照，显式触发 |
+| GET/POST | `/sip-plans/` | 定投计划（分页）/ 新建 |
+| PATCH | `/sip-plans/{id}/` | 暂停、恢复、修改 |
+| GET | `/snapshots/?from=&to=` | 资产走势区间 |
 
 **资产详情为什么合并成一个接口**：分开请求会出现「资产已拿到、价格还在路上」的中间态，
 前端要处理两套 loading；合并后一次到位，数据天然一致。
@@ -768,3 +771,4 @@ sell 与现金分红记 +到账、期末市值记 +；**转移视为资产内部
 | v21 | 2026-11-25 | 第四轮复验：§4.3 开头改为限定表述；PATCH 请求体补「非定投来源」限定 |
 | v22 | 2026-11-25 | 定投新增 daily 频率与 on_non_trading 策略（默认顺延）；明确顺延锚点不变、跨周期保护与期数口径 |
 | v23 | 2026-11-25 | 修正 §六 与 §八 残留的「一律跳过」表述，改为按 on_non_trading 策略 |
+| v24 | 2026-12-10 | §5.4 端点表只列资源路径（省略 `/api` 前缀），表前补前缀说明 |
