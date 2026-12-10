@@ -287,7 +287,7 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 TRUSTED_PROXY_IPS = frozenset(env_list("TRUSTED_PROXY_IPS", "127.0.0.1,::1"))
 # 这里不设 SECURE_SSL_REDIRECT / SECURE_HSTS_SECONDS：
 # 跳转与 HSTS 由前置代理负责（Caddy 模板已带 HSTS；Cloudflare 用 Always Use HTTPS），
-# 且容器 HEALTHCHECK 走 http://127.0.0.1:8000/api/health/，开重定向会让探测失败。
+# 且容器 HEALTHCHECK 走 http://127.0.0.1:8000/api/core/health/，开重定向会让探测失败。
 X_FRAME_OPTIONS = "DENY"
 
 # ---------------------------------------------------------------------------
