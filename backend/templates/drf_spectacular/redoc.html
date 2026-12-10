@@ -1,0 +1,38 @@
+{% comment %}
+覆盖 drf-spectacular 自带的 redoc.html。
+
+与上游唯一差别：删掉了模板里硬编码的 Google Fonts 三行外链
+（fonts.googleapis.com / fonts.gstatic.com）。Swagger UI 的 JS / CSS 已由
+drf-spectacular-sidecar 本地提供，若 Redoc 仍外链字体，内网或离线环境下
+首屏就要白等一次连接超时，等于白选了 sidecar。
+
+其余结构与上游保持一致；升级 drf-spectacular 后请对照新版模板同步。
+{% endcomment %}<!DOCTYPE html>
+<html>
+  <head>
+    {% block head %}
+    <title>{{ title|default:"Redoc" }}</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      {# Redoc doesn't change outer page styles. #}
+      body { margin: 0; padding: 0; }
+    </style>
+    {% endblock head %}
+  </head>
+  <body>
+    {% block body %}
+    {% if settings %}
+    <div id="redoc-container"></div>
+    <script src="{{ redoc_standalone }}"></script>
+    <script>
+      const redocSettings = {{ settings|safe }};
+      Redoc.init("{{ schema_url }}", redocSettings, document.getElementById('redoc-container'))
+    </script>
+    {% else %}
+    <redoc spec-url="{{ schema_url }}"></redoc>
+    <script src="{{ redoc_standalone }}"></script>
+    {% endif %}
+    {% endblock body %}
+  </body>
+</html>

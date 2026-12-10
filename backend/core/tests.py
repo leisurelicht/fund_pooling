@@ -13,7 +13,7 @@ from django.db.utils import OperationalError
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from drf_spectacular.generators import SchemaGenerator
-from drf_spectacular.views import SpectacularSwaggerView
+from drf_spectacular.views import SpectacularRedocView, SpectacularSwaggerView
 from rest_framework.test import APIRequestFactory
 
 from core.middleware import RealIPMiddleware
@@ -212,3 +212,14 @@ class ApiDocsTests(TestCase):
 
         self.assertIn("drf_spectacular_sidecar/swagger-ui-dist/", html)
         self.assertNotIn("cdn.jsdelivr.net", html)
+
+    def test_redoc_uses_local_assets_only(self) -> None:
+        """Redoc 页面同样不得外链任何资源，否则内网环境首屏会等待超时。"""
+        view = SpectacularRedocView.as_view(url="/api/schema/")
+        response = view(APIRequestFactory().get("/api/redoc/"))
+        response.render()
+        html = response.content.decode()
+
+        self.assertIn("drf_spectacular_sidecar/redoc/", html)
+        self.assertNotIn("fonts.googleapis.com", html)
+        self.assertNotIn("fonts.gstatic.com", html)
