@@ -156,7 +156,7 @@ make deploy ARGS="--skip-backup"
 
 脚本会依次：检查 `.env`（拒绝 `change-me`）→ 准备目录（Linux 修正属主）→ 部署前备份
 （首次自动跳过，成功后清理过期 dump）→ 构建/拉取镜像 → `up -d --wait` → 带正确 `Host`
-头的 `/api/health/` 检查。首次启动 entrypoint 自动执行数据库迁移。
+头的 `/api/core/health/` 检查。首次启动 entrypoint 自动执行数据库迁移。
 
 日常发布：
 
@@ -262,8 +262,8 @@ cloudflared tunnel run fund-pooling
 
 ```bash
 docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
-curl -fsS -H "Host: 你的域名" http://127.0.0.1:8000/api/health/   # {"status":"ok",...}
-curl -fsS https://你的域名/api/health/
+curl -fsS -H "Host: 你的域名" http://127.0.0.1:8000/api/core/health/   # {"status":"ok",...}
+curl -fsS https://你的域名/api/core/health/
 ```
 
 - 浏览器访问 `https://你的域名/` 应看到前端看板
@@ -299,7 +299,7 @@ make restore FILE=fund_pooling-20260101-030000.dump
 ```cron
 15 3 * * * cd /srv/fund_pooling && docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "/srv/fund_pooling/backup/fund_pooling-$(date +\%Y\%m\%d).dump"
 
-*/5 * * * * curl -fsS http://127.0.0.1:8000/api/health/ >/dev/null 2>&1 || echo "[$(date)] fund_pooling down" >> /var/log/fund_pooling-alert.log
+*/5 * * * * curl -fsS http://127.0.0.1:8000/api/core/health/ >/dev/null 2>&1 || echo "[$(date)] fund_pooling down" >> /var/log/fund_pooling-alert.log
 ```
 
 异地一份（换成你的 NAS / 云盘挂载点）：
@@ -359,6 +359,6 @@ sudo journalctl --vacuum-size=200M   # 需要时清理系统日志
 - [ ] `DJANGO_SECURE_COOKIES=true`（`DEBUG=false` 时默认生效），HTTPS 下 Cookie 带 `Secure`
 - [ ] `FORWARDED_ALLOW_IPS` / `TRUSTED_PROXY_IPS` 保持回环地址，**不要设成 `*`**
 - [ ] 登录限流生效：连续错误密码超过阈值应返回 429
-- [ ] `/api/system/` 匿名访问返回 403（仅管理员可见）
+- [ ] `/api/core/system/` 匿名访问返回 403（仅管理员可见）
 - [ ] 后台 `/admin/` 已用 Cloudflare Access 或 IP 白名单保护
 - [ ] 未使用 `*.trycloudflare.com` 临时隧道承载正式数据

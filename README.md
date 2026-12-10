@@ -22,7 +22,7 @@ Django + Vue 3 + PostgreSQL 的全栈项目骨架，使用 **uv** 管理 Python 
 ┌──────────────────────────── web 容器（镜像 fund_pooling/web）────────────────────────────┐
 │ Gunicorn（config.wsgi:application）                                                      │
 │  ├── /            → Vue SPA（构建产物在 staticfiles，由 WhiteNoise 提供 /static/ 资源）    │
-│  ├── /api/        → Django REST framework（/api/health/、/api/system/）                  │
+│  ├── /api/core/   → 核心接口（/api/core/health/、/api/core/system/）                     │
 │  ├── /admin/      → Django Admin                                                         │
 │  └── /static/     → WhiteNoise（Vue 资源 + admin 静态文件）                               │
 └───────────────────────────────────────┬──────────────────────────────────────────────────┘
@@ -124,8 +124,8 @@ make logs
 | --------------------------------- | -------------------------------------------- |
 | http://localhost:8000             | 前端看板（Vue SPA，需登录）                  |
 | http://localhost:8000/login       | 登录页（未登录访问其他页面会自动跳转到这里） |
-| http://localhost:8000/api/health/ | 健康检查（含数据库连通性）                   |
-| http://localhost:8000/api/system/ | 运行环境信息                                 |
+| http://localhost:8000/api/core/health/ | 健康检查（含数据库连通性）              |
+| http://localhost:8000/api/core/system/ | 运行环境信息（仅管理员）               |
 | http://localhost:8000/admin/      | Django 管理后台                              |
 
 **登录与鉴权**：前端使用 Django Session 认证，支持**用户名或邮箱**登录
