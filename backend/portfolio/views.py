@@ -14,8 +14,8 @@ from portfolio.serializers import AssetSerializer
 class AssetListCreateView(generics.ListCreateAPIView[Asset]):
     """资产搜索与新建。
 
-    GET  /api/assets/?q=     模糊匹配 code 与 name，分页
-    POST /api/assets/        手工新建资产
+    GET  /api/portfolio/assets/?q=     模糊匹配 code 与 name，分页
+    POST /api/portfolio/assets/        手工新建资产
     """
 
     serializer_class = AssetSerializer

@@ -30,7 +30,7 @@ class HealthApiTests(TestCase):
 
     def test_health_returns_ok_with_database(self) -> None:
         """健康检查应返回 200 且数据库状态正常。"""
-        response = self.client.get("/api/health/")
+        response = self.client.get("/api/core/health/")
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["status"], "ok")
@@ -38,7 +38,7 @@ class HealthApiTests(TestCase):
 
     def test_api_root_lists_endpoints(self) -> None:
         """API 根路径应列出已注册的接口。"""
-        response = self.client.get("/api/")
+        response = self.client.get("/api/core/")
         self.assertEqual(response.status_code, 200)
         endpoints = response.json()["endpoints"]
         self.assertIn("health", endpoints)
@@ -46,7 +46,7 @@ class HealthApiTests(TestCase):
 
     def test_system_info_requires_auth(self) -> None:
         """系统信息接口不应匿名公开（会泄露版本栈与数据库信息）。"""
-        response = self.client.get("/api/system/")
+        response = self.client.get("/api/core/system/")
         self.assertEqual(response.status_code, 403)
 
     def test_system_info_for_admin(self) -> None:
@@ -54,7 +54,7 @@ class HealthApiTests(TestCase):
         User.objects.create_superuser("root", "root@example.com", "root-pass-12345")
         self.client.login(username="root", password="root-pass-12345")
 
-        response = self.client.get("/api/system/")
+        response = self.client.get("/api/core/system/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["database_engine"], "django.db.backends.postgresql")
 
@@ -64,28 +64,28 @@ class RealIPMiddlewareTests(TestCase):
 
     def test_uses_cf_connecting_ip_from_loopback(self) -> None:
         """回环地址转发时，采用 Cloudflare 提供的真实客户端 IP。"""
-        request = RequestFactory().get("/api/health/", REMOTE_ADDR="127.0.0.1")
+        request = RequestFactory().get("/api/core/health/", REMOTE_ADDR="127.0.0.1")
         request.META["HTTP_CF_CONNECTING_IP"] = "203.0.113.7"
         RealIPMiddleware(_noop_response)(request)
         self.assertEqual(request.META["REMOTE_ADDR"], "203.0.113.7")
 
     def test_ignores_forwarded_header_from_public_client(self) -> None:
         """非回环来源的转发头不可信，避免伪造 IP 绕过限流。"""
-        request = RequestFactory().get("/api/health/", REMOTE_ADDR="198.51.100.9")
+        request = RequestFactory().get("/api/core/health/", REMOTE_ADDR="198.51.100.9")
         request.META["HTTP_CF_CONNECTING_IP"] = "203.0.113.7"
         RealIPMiddleware(_noop_response)(request)
         self.assertEqual(request.META["REMOTE_ADDR"], "198.51.100.9")
 
     def test_falls_back_to_x_forwarded_for(self) -> None:
         """没有 CF-Connecting-IP 时退回 X-Forwarded-For 的第一段。"""
-        request = RequestFactory().get("/api/health/", REMOTE_ADDR="127.0.0.1")
+        request = RequestFactory().get("/api/core/health/", REMOTE_ADDR="127.0.0.1")
         request.META["HTTP_X_FORWARDED_FOR"] = "203.0.113.7, 10.0.0.1"
         RealIPMiddleware(_noop_response)(request)
         self.assertEqual(request.META["REMOTE_ADDR"], "203.0.113.7")
 
     def test_ignores_invalid_ip(self) -> None:
         """非法 IP 值不应写进 REMOTE_ADDR。"""
-        request = RequestFactory().get("/api/health/", REMOTE_ADDR="127.0.0.1")
+        request = RequestFactory().get("/api/core/health/", REMOTE_ADDR="127.0.0.1")
         request.META["HTTP_CF_CONNECTING_IP"] = "not-an-ip"
         RealIPMiddleware(_noop_response)(request)
         self.assertEqual(request.META["REMOTE_ADDR"], "127.0.0.1")
@@ -102,7 +102,7 @@ class RealIPMiddlewareTests(TestCase):
             ),
             self.assertLogs("core.views", level="ERROR"),
         ):
-            response = self.client.get("/api/health/")
+            response = self.client.get("/api/core/health/")
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["database"]["error"], "database unavailable")
@@ -199,7 +199,7 @@ class ApiDocsTests(TestCase):
         schema = SchemaGenerator().get_schema(public=True)
 
         self.assertTrue(schema["openapi"].startswith("3."))
-        self.assertIn("/api/health/", schema["paths"])
+        self.assertIn("/api/core/health/", schema["paths"])
         self.assertIn("/api/auth/login/", schema["paths"])
         self.assertIn("/api/portfolio/assets/", schema["paths"])
 

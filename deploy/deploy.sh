@@ -185,12 +185,12 @@ fi
 # ---------------------------------------------------------------------------
 # 4. 健康检查（带 Host 头，避免 ALLOWED_HOSTS 判定 400）
 # ---------------------------------------------------------------------------
-log "健康检查 http://127.0.0.1:${WEB_PORT}/api/health/（Host: ${HEALTH_HOST}）"
+log "健康检查 http://127.0.0.1:${WEB_PORT}/api/core/health/（Host: ${HEALTH_HOST}）"
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "[dry-run] 跳过健康检查"
 else
   for i in $(seq 1 30); do
-    if curl -fsS -H "Host: ${HEALTH_HOST}" "http://127.0.0.1:${WEB_PORT}/api/health/" >/dev/null 2>&1; then
+    if curl -fsS -H "Host: ${HEALTH_HOST}" "http://127.0.0.1:${WEB_PORT}/api/core/health/" >/dev/null 2>&1; then
       echo "健康检查通过"
       break
     fi

@@ -14,5 +14,5 @@ export interface HealthResponse {
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
-  return request<HealthResponse>('/health/')
+  return request<HealthResponse>('/core/health/')
 }

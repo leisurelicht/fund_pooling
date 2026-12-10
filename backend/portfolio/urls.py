@@ -1,4 +1,4 @@
-"""持仓管理的 API 路由（挂载在 ``/api/`` 下）。"""
+"""持仓管理的 API 路由（挂载在 ``/api/portfolio/`` 下）。"""
 
 from django.urls import path
 

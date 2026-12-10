@@ -103,7 +103,7 @@ onUnmounted(() => {
 
     <footer class="footer">
       <span>Fund Pooling · Django + Vue 3 + PostgreSQL + Docker Compose</span>
-      <a href="/api/health/" target="_blank" rel="noreferrer">健康检查接口</a>
+      <a href="/api/core/health/" target="_blank" rel="noreferrer">健康检查接口</a>
     </footer>
   </main>
 </template>
