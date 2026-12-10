@@ -10,7 +10,7 @@
 |---|---|---|---|
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
 | `02-models` | 10 | 10 | ✅ 已完成 |
-| `02.5-shared-infra` | 6 | 1 | 🔄 进行中 |
+| `02.5-shared-infra` | 6 | 3 | 🔄 进行中 |
 | `03-overview` | 6 | 0 | ⬜ 未开始 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
 | `05-sips` | 7 | 0 | ⬜ 未开始 |
@@ -51,8 +51,8 @@
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
 | 1 | 资产搜索与新建接口 | ✅ | AssetListCreateView + AssetSearchSelect + API 封装 |
-| 2 | 渠道 CRUD 接口 | ⬜ | GET/POST/PATCH/DELETE /api/channels/ |
-| 3 | 交易日历工具函数 | ⬜ | calendar.py + chinesecalendar |
+| 2 | 渠道 CRUD 接口 | ✅ | ChannelListCreateView + ChannelDetailView + ChannelSerializer |
+| 3 | 交易日历工具函数 | ✅ | is_trading_day(market,date) + CN(chinesecalendar) + US(NYSE规则) |
 | 4 | 价格与汇率同步端点 | ⬜ | POST /api/assets/sync/ |
 | 5 | 每日结算命令 | ⬜ | management/commands/settle_snapshot.py |
 | 6 | 共享 UI 组件 | ⬜ | AssetSearchSelect + ChannelDropdown |
