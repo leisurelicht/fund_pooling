@@ -20,6 +20,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import AllowAny, IsAdminUser
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.reverse import reverse
 from rest_framework.views import APIView
 
 from core.serializers import (
@@ -51,21 +52,23 @@ class ApiRootView(APIView):
     @extend_schema(responses=ApiRootSerializer)
     def get(self, request: Request) -> Response:
         """返回服务版本与主要接口地址。"""
+        # 用 reverse 而不是在路径上拼相对地址：后者以当前请求为基准
+        # （``/api/core/``），会把 ``auth/csrf/`` 解析成 ``/api/core/auth/csrf/``。
         return Response(
             {
                 "service": "fund-pooling-backend",
                 "version": settings.APP_VERSION,
                 "endpoints": {
-                    "health": request.build_absolute_uri("health/"),
-                    "system": request.build_absolute_uri("system/"),
-                    "csrf": request.build_absolute_uri("auth/csrf/"),
-                    "config": request.build_absolute_uri("auth/config/"),
-                    "me": request.build_absolute_uri("auth/me/"),
-                    "login": request.build_absolute_uri("auth/login/"),
-                    "logout": request.build_absolute_uri("auth/logout/"),
-                    "apple": request.build_absolute_uri("auth/apple/"),
-                    "google": request.build_absolute_uri("auth/google/"),
-                    "admin": request.build_absolute_uri("/admin/"),
+                    "health": reverse("core:health", request=request),
+                    "system": reverse("core:system", request=request),
+                    "csrf": reverse("accounts:auth-csrf", request=request),
+                    "config": reverse("accounts:auth-config", request=request),
+                    "me": reverse("accounts:auth-me", request=request),
+                    "login": reverse("accounts:auth-login", request=request),
+                    "logout": reverse("accounts:auth-logout", request=request),
+                    "apple": reverse("accounts:auth-apple", request=request),
+                    "google": reverse("accounts:auth-google", request=request),
+                    "admin": reverse("admin:index", request=request),
                 },
             }
         )

@@ -37,12 +37,14 @@ class HealthApiTests(TestCase):
         self.assertEqual(payload["database"]["status"], "ok")
 
     def test_api_root_lists_endpoints(self) -> None:
-        """API 根路径应列出已注册的接口。"""
+        """API 根路径应列出已注册的接口，且地址指向真实路由。"""
         response = self.client.get("/api/core/")
         self.assertEqual(response.status_code, 200)
         endpoints = response.json()["endpoints"]
-        self.assertIn("health", endpoints)
-        self.assertIn("login", endpoints)
+        # 以当前请求为基准拼相对路径会得到 /api/core/auth/...，这里断言真实地址
+        self.assertTrue(endpoints["health"].endswith("/api/core/health/"))
+        self.assertTrue(endpoints["login"].endswith("/api/auth/login/"))
+        self.assertTrue(endpoints["admin"].endswith("/admin/"))
 
     def test_system_info_requires_auth(self) -> None:
         """系统信息接口不应匿名公开（会泄露版本栈与数据库信息）。"""
