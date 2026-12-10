@@ -229,6 +229,15 @@ make dev-frontend  # 3. Vite 热更新 → http://localhost:5173
 
 Vite 会把 `/api`、`/admin`、`/static` 代理到 `http://127.0.0.1:8000`，前端无需处理跨域。
 
+接口文档（Swagger UI）在 `DJANGO_DEBUG=true` 时可用：
+
+- http://localhost:8000/api/docs/ Swagger UI
+- http://localhost:8000/api/redoc/ Redoc
+- http://localhost:8000/api/schema/ OpenAPI 3 schema（JSON / YAML）
+
+文档路由只在 `API_DOCS_ENABLED` 为真时注册（默认跟随 `DJANGO_DEBUG`），生产环境不暴露；
+Swagger UI 的 JS / CSS 由 `drf-spectacular-sidecar` 作为本地静态资源提供，不依赖公网 CDN。
+
 后端依赖管理（uv）：
 
 ```bash
@@ -286,6 +295,7 @@ npm run build      # 产出 dist/
 | `DJANGO_SECRET_KEY`                     | —                     | 生产必须更换，随机长字符串                                          |
 | `DJANGO_DEBUG`                          | `true`                | 本地开发用；compose 内固定为 `false`                                |
 | `DJANGO_ALLOWED_HOSTS`                  | `localhost,127.0.0.1` | 生产填域名，逗号分隔                                                |
+| `API_DOCS_ENABLED`                      | 同 `DJANGO_DEBUG`     | 是否注册 `/api/docs/` 等文档路由                                    |
 | `CSRF_TRUSTED_ORIGINS`                  | —                     | HTTPS 域名，如 `https://example.com`                                |
 | `POSTGRES_DB/USER/PASSWORD`             | `fund_pooling`        | 容器初始化时创建                                                    |
 | `POSTGRES_PORT_HOST`                    | `5432`                | 映射到宿主机（仅 127.0.0.1）                                        |
