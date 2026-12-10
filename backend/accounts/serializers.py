@@ -67,4 +67,3 @@ class GoogleLoginSerializer(serializers.Serializer[Any]):
 
     credential = serializers.CharField(help_text="Google Identity Services 返回的 ID token")
     full_name = _FullNameSerializer(required=False, allow_null=True)
-
