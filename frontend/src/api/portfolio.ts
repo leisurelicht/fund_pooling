@@ -119,6 +119,15 @@ export async function updateSipPlan(
 
 // ---------- 资产 ----------
 
+export async function searchAssets(q: string): Promise<Paginated<Asset>> {
+  const qs = q ? `?q=${encodeURIComponent(q)}` : ''
+  return request(`/assets/${qs}`)
+}
+
+export async function createAsset(payload: Record<string, unknown>): Promise<Asset> {
+  return request('/assets/', { method: 'POST', body: JSON.stringify(payload) })
+}
+
 export async function fetchAsset(_code: string): Promise<Asset> {
   // 06-asset-detail 步 1 实现
   return request(`/assets/${_code}/`)
