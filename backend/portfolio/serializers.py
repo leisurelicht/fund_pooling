@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from portfolio.models import Asset
+from portfolio.models import Asset, Channel
 
 
 class AssetSerializer(serializers.ModelSerializer[Asset]):
@@ -24,3 +24,14 @@ class AssetSerializer(serializers.ModelSerializer[Asset]):
             "status",
         ]
         read_only_fields = ["status"]
+
+
+class ChannelSerializer(serializers.ModelSerializer[Channel]):
+    """渠道序列化器，按行显示用户字段。"""
+
+    class Meta:
+        """渠道全字段序列化。"""
+
+        model = Channel
+        fields = ["id", "name", "type", "is_default", "is_archived"]
+        read_only_fields = ["is_default", "is_archived"]
