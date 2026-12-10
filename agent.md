@@ -32,6 +32,10 @@ fund_pooling/
 
 ## 编码约定
 
+### All
+
+- 每次修改代码后都要运行`make lint`，确保没有报错.
+
 ### Python（Django）
 
 - ruff 规则：`E, F, I, N, D1, UP, B, DJ, PL` — docstring 必备，命名 snake_case。
