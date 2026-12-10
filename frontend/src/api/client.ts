@@ -34,6 +34,9 @@ async function ensureCsrfToken(): Promise<string | null> {
  * - 自动带上 X-CSRFToken（POST / PUT / PATCH / DELETE）
  * - 统一解析后端 {detail: "..."} 错误信息
  * - 开发环境由 Vite 代理到 Django（见 vite.config.ts）
+ *
+ * 路径拼在 `/api` 后面，**必须带 app 段**：
+ * `/portfolio/assets/` → `/api/portfolio/assets/`。
  */
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase()
