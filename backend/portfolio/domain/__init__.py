@@ -1,7 +1,8 @@
 """交易日历：按市场判断某一天是否为交易日。
 
-CN 使用 chinesecalendar 数据包，US 按 NYSE 规则自行计算。
-超出数据包覆盖年份时退回「仅按工作日」判断。
+CN 使用 chinesecalendar 数据包，US 按 NYSE 规则自行计算（含 Good Friday）。
+数据包未覆盖的年份抛 CalendarExpiredError，由调用方决定提示升级还是降级——
+宁可明确失败，也不要把未知的节假日当成交易日静默算错。
 """
 
 from __future__ import annotations
@@ -70,8 +71,10 @@ def _is_us_trading_day(date: dt.date) -> bool:  # noqa: PLR0911
     if date == _nth_weekday(y, 2, 0, 3):
         return False
 
-    # Good Friday (简化：3 月底到 4 月的某个周五，按 NYSE 日历硬编码近年日期再
-    # 外推；精确算法需要计算复活节，引入复杂性和潜在 bug，不做)
+    # Good Friday（复活节前的周五，NYSE 休市）
+    if date == _good_friday(y):
+        return False
+
     # Memorial Day (5 月最后一个周一)
     if date == _last_weekday(y, 5, 0):
         return False
@@ -97,6 +100,30 @@ def _is_us_trading_day(date: dt.date) -> bool:  # noqa: PLR0911
         return False
 
     return True
+
+
+def _easter_sunday(year: int) -> dt.date:
+    """按匿名格里高利算法计算复活节（Meeus/Jones/Butcher）。"""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    offset = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * offset) // 451
+    month = (h + offset - 7 * m + 114) // 31
+    day = ((h + offset - 7 * m + 114) % 31) + 1
+    return dt.date(year, month, day)
+
+
+def _good_friday(year: int) -> dt.date:
+    """复活节前的周五。"""
+    return _easter_sunday(year) - dt.timedelta(days=2)
 
 
 def _match_observed(date: dt.date, month: int, day: int) -> bool:
