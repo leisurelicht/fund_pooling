@@ -229,6 +229,14 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "Fund Pooling API",
     "DESCRIPTION": "基金池持仓管理后端接口。仅在开启 API_DOCS_ENABLED 时暴露。",
     "VERSION": APP_VERSION,
+    # 分组顺序与说明。tag 名默认取 /api 之后的第一段（app 名），数组顺序即
+    # Swagger UI 的分组顺序（默认不排序）。core 放最前：排障时先看健康检查与
+    # 运行环境，业务接口在后。
+    "TAGS": [
+        {"name": "core", "description": "健康检查、运行环境与 API 索引"},
+        {"name": "auth", "description": "账号、会话与第三方登录"},
+        {"name": "portfolio", "description": "持仓、资产与流水"},
+    ],
     # 文档页本身匿名可读（只在开发环境注册路由），但仍走默认限流
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
     "SERVE_AUTHENTICATION": [],

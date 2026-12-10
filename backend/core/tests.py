@@ -203,6 +203,20 @@ class ApiDocsTests(TestCase):
         self.assertIn("/api/auth/login/", schema["paths"])
         self.assertIn("/api/portfolio/assets/", schema["paths"])
 
+    def test_schema_groups_endpoints_by_app(self) -> None:
+        """文档按 app 分组（tag 默认取 /api 之后的第一段）。"""
+        schema = SchemaGenerator().get_schema(public=True)
+
+        self.assertEqual(schema["paths"]["/api/auth/login/"]["post"]["tags"], ["auth"])
+        self.assertEqual(schema["paths"]["/api/portfolio/assets/"]["get"]["tags"], ["portfolio"])
+        self.assertEqual(schema["paths"]["/api/core/health/"]["get"]["tags"], ["core"])
+
+    def test_schema_tag_order_puts_core_first(self) -> None:
+        """Swagger UI 默认不排序 tag，顺序以 schema 里的 tags 数组为准。"""
+        schema = SchemaGenerator().get_schema(public=True)
+
+        self.assertEqual([tag["name"] for tag in schema["tags"]], ["core", "auth", "portfolio"])
+
     def test_swagger_ui_uses_local_static_assets(self) -> None:
         """Swagger UI 的 JS / CSS 必须来自 sidecar 本地静态目录，不得引用公网 CDN。"""
         view = SpectacularSwaggerView.as_view(url="/api/schema/")
