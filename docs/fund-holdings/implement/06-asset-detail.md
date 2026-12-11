@@ -22,7 +22,7 @@
    - **价格分组**：`prices: { nav: [{date, price, source}], close: [...], iopv: [...] }`，每个 kind 取最近 30 天，倒序
    - **我的持仓**：当前用户在该资产下所有 `(channel, venue)` 分组的持仓行，字段含 `channel_id`、`channel_name`、`venue`、`shares`、`cost_per_share`、`remaining_cost`、`remaining_cost_original`、`cost_fx_rate`、`market_value`、`market_value_original`、`holding_gain`、`holding_gain_pct`、`cumulative_gain_pct`、`realized_gain`、`holding_days`，以及该资产的年化收益率 `annualized_return`（IRR 样本不足时 null）；无持仓时 `holdings` 为 null
    - **最近交易**：`recent_transactions`，默认 10 条，按 `trade_date` 倒序，字段含 `id`、`type`、`venue`、`channel_name`、`amount`、`shares`、`nav`、`status`、`trade_date`
-2. 持仓行的市值按 venue 选价：`venue=otc` 取 `kind=nav` 最新价，`venue=exchange` 取 `kind=close` 最新价；缺对应价格时市值为 null
+2. 持仓行市值与总览共用 02.5 步 5 的估值取价。场外用单位净值，场内用不复权收盘价。沿用旧价时标价格日期，达到缺价条件时市值为 null。历史价格列表继续展示实际已公布的记录。
 3. 年化收益率按该资产所有持仓行合并计算 IRR（现金流见架构 §4.2），不区分渠道与场所
 4. 资产不属于当前用户时不报 404（与通用约定一致：不泄露存在性），返回 `{"detail": "未找到"}`
 

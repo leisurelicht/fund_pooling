@@ -1,6 +1,6 @@
 # 实施进度
 
-> 更新：2026-12-12 | 共 9 份文档、66 个步骤
+> 更新：2026-12-12 | 共 9 份实施文档、65 个步骤
 
 ---
 
@@ -9,9 +9,9 @@
 | 文档 | 步骤数 | 完成 | 状态 |
 |---|---|---|---|
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
-| `02-models` | 10 | 10 | ✅ 已完成 |
+| `02-models` | 10 | 7 | 步 2、6、10 待增量迁移 |
 | `02.5-shared-infra` | 6 | 4 | 进行中 |
-| `03-overview` | 6 | 6 | ✅ 已完成 |
+| `03-overview` | 6 | 3 | 步 1、2、4 待按新估值与折算规则复验 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
 | `05-sips` | 7 | 0 | ⬜ 未开始 |
 | `06-asset-detail` | 7 | 0 | ⬜ 未开始 |
@@ -36,15 +36,15 @@
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
 | 1 | 创建 app 并注册 | ✅ | 容器内 `python -m django startapp portfolio` + settings 注册；已通过 `check` |
-| 2 | Asset | ✅ | 8 字段 + TextChoices + 迁移已应用 |
+| 2 | Asset | 进行中 | 原资产模型已迁移，产品确认周期、开放日历及价格披露规则待补 |
 | 3 | AssetPrice | ✅ | FK PROTECT + Decimal(12,4) + UniqueConstraint(asset,date,kind) |
 | 4 | FxRate | ✅ | Decimal(18,6) + UniqueConstraint(base,quote,date)；只存单向 |
 | 5 | Channel | ✅ | FK CASCADE + UniqueConstraint(user, is_default=True) |
-| 6 | Transaction | ✅ | 已支持未知申请金额或份额、失败日期、申购确认金额、赎回净款和分次回单。定投作废、恢复与补位核对的关联已建模 |
+| 6 | Transaction | 进行中 | 原分次成交回单与定投操作记录已建模，独立的有效申请日和延期余量取消记录待补 |
 | 7 | SIPPlan | ✅ | 已关联交易，并存储计划最近恢复日 |
 | 8 | DailySnapshot / UserSettings / TradingHoliday | ✅ | 快照 UniqueConstraint(user,date) + 全 CNY 口径；设置 OneToOne + 同步开关与失败明细；节假日 date 唯一 |
 | 9 | Admin 注册 | ✅ | 9 个 ModelAdmin + autocomplete_fields + date_hierarchy |
-| 10 | 迁移 | ✅ | 0001 Asset + 0002 其余 8 个模型（含约束与索引）；已应用。0003 增加成交回单与定投历史，回填旧的已确认场外买入金额；已在隔离库验证 |
+| 10 | 迁移 | 进行中 | 0001–0003 已覆盖基础模型、成交回单与定投历史。步 2、6 的新增规则待迁移及旧库兼容验证 |
 
 ## `02.5-shared-infra` — 共享基础设施
 
@@ -53,22 +53,26 @@
 | 1 | 资产搜索与新建接口 | ✅ | AssetListCreateView + AssetSearchSelect + API 封装 |
 | 2 | 渠道 CRUD 接口 | ✅ | ChannelListCreateView + ChannelDetailView + ChannelSerializer |
 | 3 | 交易日历工具函数 | ✅ | is_trading_day(market,date) + CN(chinesecalendar) + US(NYSE规则) |
-| 4 | 价格与汇率同步端点 | 进行中 | SyncPricesView 骨架 + 空结果；适配器后续实现 |
-| 5 | 每日结算命令 | 进行中 | 按历史扣款、确认、失败日期计算在途和净流入；部分退款和分次赎回按回单入账。可指定日期和用户重算；行情拉取与回补联动待接入 |
+| 4 | 价格与汇率同步端点 | 进行中 | 现为接口骨架。基金行情候选 AKShare、参考汇率来源及历史覆盖均待实测 |
+| 5 | 每日结算命令 | 进行中 | 已支持历史现金流与按日重算。连续第三次价格逾期、回补重算和延期余量取消的历史重放待验收 |
 | 6 | 共享 UI 组件 | ✅ | AssetSearchSelect（防抖搜索）+ ChannelDropdown（过滤未归档） |
 
 ## `03-overview` — 总览
 
+基础总览已交付。步 1、2 复核估值缺口和折算成本，步 4 复核沿用旧价时的逐行日期提示。
+
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
-| 1 | 总览接口 | ✅ | SummaryView(APIView) + @extend_schema + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null；评审修复：Case/When 算净份额、场内close/场外nav取价、批量查询防N+1、缺价/缺汇率计入计数、SummarySerializer 声明 schema；后续修订：改用 calculate_positions 与持仓表格共用一套算法（消除 ¥0.01 分位偏差）、暴露 daily_gain_reason、PositionTotals 增加 realized_gain 并修正跨渠道重复计算 |
-| 2 | 持仓接口 | ✅ | 渠道内重放后按资产与场所合并；渠道分页返回整组小计；清仓行保留历史投入与收益 + PositionSerializer + PositionPagination(totals) + PositionListView + OpenApiParameter + /api/positions/ + fetchPositions 带 query string + usePositions (排序映射/sessionStorage恢复/分页) |
+| 1 | 总览接口 | 待复验 | SummaryView(APIView) + @extend_schema + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null；评审修复：Case/When 算净份额、场内close/场外nav取价、批量查询防N+1、缺价/缺汇率计入计数、SummarySerializer 声明 schema；后续修订：改用 calculate_positions 与持仓表格共用一套算法（消除 ¥0.01 分位偏差）、暴露 daily_gain_reason、PositionTotals 增加 realized_gain 并修正跨渠道重复计算 |
+| 2 | 持仓接口 | 待复验 | 渠道内重放后按资产与场所合并；渠道分页返回整组小计；清仓行保留历史投入与收益 + PositionSerializer + PositionPagination(totals) + PositionListView + OpenApiParameter + /api/positions/ + fetchPositions 带 query string + usePositions (排序映射/sessionStorage恢复/分页) |
 | 3 | 指标条区域 | ✅ | SummaryStrip.vue：3×2 六格卡片，总资产 40px、数值贴右下角，涨跌上下两行（百分比在上/金额在下），涨跌色/汇率缺失提示/上次刷新 HH:MM/骨架屏/窄屏折两列；今日涨跌为空时展示灰色小字原因；review 通过 |
-| 4 | 持仓表格 | ✅ | PositionTable.vue：9 列 + sticky 表头/合计行 + 场所胶囊 + 涨跌三编码 + 排序箭头 + 按资产/按渠道切换 + 显示已清仓 + 分页；review 修复：持仓收益排序映射 + 暗色模式遮罩；合计行改由列定义驱动，`totals: false` 的累计收益率/成本价列留空对齐 |
+| 4 | 持仓表格 | 待复验 | PositionTable.vue：9 列 + sticky 表头/合计行 + 场所胶囊 + 涨跌三编码 + 排序箭头 + 按资产/按渠道切换 + 显示已清仓 + 分页；review 修复：持仓收益排序映射 + 暗色模式遮罩；合计行改由列定义驱动，`totals: false` 的累计收益率/成本价列留空对齐 |
 | 5 | 列设置面板 | ✅ | ColumnSettings.vue：弹出面板 + 15 列开关 + HTML5 拖拽排序 + 重置；useColumnSettings composable（模块级单例 ref 共享状态 + localStorage 持久化）；PositionTable 重构为 visibleColumns 驱动；review 修复：settings ref 从函数作用域提升为模块级单例 |
 | 6 | 记一笔浮层（基础） | ✅ | RecordEntry.vue：FAB 右下角固定 + Teleport 浮层 + 6 种交易类型下拉驱动不同表单骨架（字段全 disabled，仅类型可选择）；defineExpose 暴露 open() 供 PositionTable 工具栏按钮触发；遮罩关闭重置表单；review 通过，15 项全 PASS |
 
 ## `04-transactions` — 交易
+
+基础录入可先实施。定投补记验收依赖 05 步 1 的计划查询，历史补录验收依赖 07 步 6 的区间重算入口。分次赎回新增的延期后取消结果须先完成 02 步 6 的模型增量。历史补录、更正、撤销及补位核对共用 04 步 4 的历史份额校验。
 
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|

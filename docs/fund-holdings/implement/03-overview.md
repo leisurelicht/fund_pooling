@@ -22,6 +22,7 @@
 1. `views.py` 加 `SummaryView`，序列化返回：`total_market_value`、`daily_gain`、`daily_gain_pct`、`total_gain`、`total_gain_pct`、`cost_basis`、`in_transit`、`holding_days`、`annualized_return`（可 null）、`price_as_of`、`fx_as_of`、`price_missing`、`fx_missing`
 2. 今日涨跌从快照差分；缺昨日快照时 `daily_gain` 与 `daily_gain_pct` 返回 null
 3. 总资产 = 各持仓 CNY 市值合计；已清仓不计入
+   - 总览与持仓行共用 02.5 步 5 的价格到期规则。沿用旧价的持仓显示实际价格日期；达到缺价条件时进入缺价计数。
    - 指标条的 `total_gain_pct` 按架构 §4.2 汇总组合的收益和累计投入成本后计算。已清仓交易仍参与累计收益率计算。`cost_basis` 继续表示剩余持仓成本。
 4. 路由：`/api/summary/`
 
@@ -79,6 +80,8 @@
 **后端**：已由步 2 提供。
 
 **前端**：
+沿用旧价时，在该持仓价格旁显示实际价格日期。触及缺价条件时，该行价格和市值显示「—」，合计区同步计入缺价只数。
+
 1. 创建 `components/overview/PositionTable.vue`：标准 `<table>`，表头 sticky top、合计行 sticky bottom；表头 11.5px 次要色；行高约 40
 2. 数字列右对齐、`tabular-nums`；涨跌用颜色 + 正负号 + 箭头三重编码
 3. 表头可点击排序（调 `setSort`），当前列显示箭头
