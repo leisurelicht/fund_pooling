@@ -78,9 +78,11 @@ export async function createTransfer(
 
 // ---------- 渠道 ----------
 
-export async function fetchChannels(): Promise<Paginated<Channel>> {
-  // 07-settings 步 1 实现
-  return request('/portfolio/channels/')
+export async function fetchChannels(
+  _params: Record<string, string> = {},
+): Promise<Paginated<Channel>> {
+  const qs = new URLSearchParams(_params).toString()
+  return request(`/portfolio/channels/${qs ? '?' + qs : ''}`)
 }
 
 export async function createChannel(
