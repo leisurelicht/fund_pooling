@@ -1,16 +1,21 @@
 """持仓管理 API 接口。"""
 
+import logging
 from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import models
+from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from portfolio.models import Asset, Channel
 from portfolio.serializers import AssetSerializer, ChannelSerializer
+
+logger = logging.getLogger(__name__)
 
 
 def _current_user(request: Request) -> User:
@@ -150,3 +155,38 @@ class ChannelDetailView(generics.RetrieveUpdateDestroyAPIView[Channel]):
         user = _current_user(self.request)
         instance.delete()
         _promote_default(user)
+
+
+class SyncPricesView(APIView):
+    """手动触发价格与汇率同步。
+
+    POST /api/portfolio/assets/sync/  返回同步结果与成功 / 失败清单
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request: Request) -> Response:
+        """执行同步并返回结果。
+
+        数据源的适配在后续步骤实现，当前返回空结果骨架，
+        让设置页的「立即同步」按钮可以调通。
+        """
+        price_result = self._sync_prices()
+        fx_result = self._sync_fx()
+        return Response(
+            {
+                "price": price_result,
+                "fx": fx_result,
+                "as_of": timezone.localtime().isoformat(),
+            }
+        )
+
+    def _sync_prices(self) -> dict[str, object]:
+        """价格同步（一期返回空成功）。"""
+        logger.info("价格同步：适配器未实现，返回空结果")
+        return {"success": 0, "failed": 0, "failures": []}
+
+    def _sync_fx(self) -> dict[str, object]:
+        """汇率同步（一期返回空成功）。"""
+        logger.info("汇率同步：适配器未实现，返回空结果")
+        return {"success": 0, "failed": 0}

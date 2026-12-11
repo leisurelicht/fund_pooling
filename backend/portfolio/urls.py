@@ -2,12 +2,18 @@
 
 from django.urls import path
 
-from portfolio.views import AssetListCreateView, ChannelDetailView, ChannelListCreateView
+from portfolio.views import (
+    AssetListCreateView,
+    ChannelDetailView,
+    ChannelListCreateView,
+    SyncPricesView,
+)
 
 app_name = "portfolio"
 
 urlpatterns = [
     path("assets/", AssetListCreateView.as_view(), name="asset-list"),
+    path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
     path("channels/", ChannelListCreateView.as_view(), name="channel-list"),
     path("channels/<int:pk>/", ChannelDetailView.as_view(), name="channel-detail"),
 ]
