@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
+import PositionTable from '@/components/overview/PositionTable.vue'
 </script>
 
 <template>
   <div class="home">
     <SummaryStrip />
+    <PositionTable />
   </div>
 </template>
 

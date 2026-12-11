@@ -15,6 +15,7 @@ const SORT_LABEL_TO_KEY: Record<string, SortableColumn> = {
   '资产': 'asset_name',
   '份额': 'shares',
   '市值': 'market_value',
+  '持仓收益': 'holding_gain',
   '收益': 'holding_gain',
   '收益率': 'holding_gain_pct',
   '渠道': 'channel_name',
@@ -55,6 +56,12 @@ export function usePositions() {
     return currentPage.value * PAGE_SIZE < totalCount.value
   })
 
+  /** 是否展示已清仓持仓（include_zero 参数）。 */
+  const includeZero = ref(false)
+
+  /** 分组方式：asset（按资产）或 channel（按渠道）。 */
+  const groupBy = ref<'asset' | 'channel'>('asset')
+
   /**
    * 根据当前排序与页码构建请求参数。
    */
@@ -65,7 +72,8 @@ export function usePositions() {
       ordering,
       page: String(currentPage.value),
       page_size: String(PAGE_SIZE),
-      include_zero: '0',
+      include_zero: includeZero.value ? '1' : '0',
+      group: groupBy.value,
     }
   }
 
@@ -140,6 +148,20 @@ export function usePositions() {
     refresh()
   }
 
+  /** 切换是否显示已清仓持仓。 */
+  function setIncludeZero(show: boolean): void {
+    includeZero.value = show
+    currentPage.value = 1
+    refresh()
+  }
+
+  /** 切换分组方式。 */
+  function setGroupBy(group: 'asset' | 'channel'): void {
+    groupBy.value = group
+    currentPage.value = 1
+    refresh()
+  }
+
   // 挂载时恢复状态并拉取
   onMounted(() => {
     restoreState()
@@ -156,8 +178,12 @@ export function usePositions() {
     currentPage,
     totalCount,
     hasMore,
+    includeZero,
+    groupBy,
     setSort,
     setPage,
+    setIncludeZero,
+    setGroupBy,
     refresh,
   }
 }
