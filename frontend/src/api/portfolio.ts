@@ -21,7 +21,6 @@ import type {
 // ---------- 总览 ----------
 
 export async function fetchSummary(): Promise<Summary> {
-  // 03-overview 步 1 实现
   return request('/portfolio/summary/')
 }
 
