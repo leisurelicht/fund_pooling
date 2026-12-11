@@ -27,10 +27,10 @@ export async function fetchSummary(): Promise<Summary> {
 // ---------- 持仓 ----------
 
 export async function fetchPositions(
-  _params: Record<string, string> = {},
+  params: Record<string, string> = {},
 ): Promise<Paginated<Position> & { totals: PositionTotals }> {
-  // 03-overview 步 2 实现
-  return request('/portfolio/positions/')
+  const qs = new URLSearchParams(params).toString()
+  return request(`/portfolio/positions/${qs ? '?' + qs : ''}`)
 }
 
 // ---------- 交易 ----------
