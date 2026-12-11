@@ -65,6 +65,7 @@ class SummarySerializer(serializers.Serializer[Any]):
     total_market_value = serializers.DecimalField(max_digits=20, decimal_places=2)
     daily_gain = serializers.DecimalField(max_digits=14, decimal_places=2, allow_null=True)
     daily_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=4, allow_null=True)
+    daily_gain_reason = serializers.CharField(max_length=64, allow_blank=True, allow_null=True)
     total_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     total_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
     cost_basis = serializers.DecimalField(max_digits=20, decimal_places=2)
@@ -118,6 +119,7 @@ class PositionTotalsSerializer(serializers.Serializer[Any]):
     remaining_cost = serializers.DecimalField(max_digits=20, decimal_places=2)
     holding_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     holding_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    realized_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     missing_price = serializers.IntegerField(min_value=0)
     missing_fx = serializers.IntegerField(min_value=0)
 

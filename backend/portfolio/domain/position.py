@@ -72,6 +72,7 @@ class PositionTotals:
     remaining_cost: Decimal
     holding_gain: Decimal
     holding_gain_pct: Decimal | None
+    realized_gain: Decimal
     missing_price: int
     missing_fx: int
 
@@ -82,11 +83,17 @@ def calculate_positions(  # noqa: PLR0912
     *,
     include_zero: bool = False,
 ) -> tuple[list["PositionRow"], "PositionTotals"]:
-    """计算用户当前全部持仓行与合计。
+    """计算用户全部持仓行与合计。
+
+    整个计算是 **as-of** 语义：只使用 ``today`` 当天及之前的数据——交易按
+    ``trade_date``、价格与汇率按 ``date`` 截止。因此传入历史日期即可复现
+    当时的持仓状态（每日结算补跑历史日期依赖这一点），而缺省值「今天」
+    等价于「按当前全部数据算」。
 
     Args:
         user: 目标用户（Django User）。
-        today: ``datetime.date``，缺省取当天。用于 holding_days 和价格日期比较。
+        today: ``datetime.date``，缺省取当天。既是 as-of 数据截止日，
+            也用于 holding_days 计算。
         include_zero: 为 True 时保留已清仓的 0 份额行（含已实现收益与费用合计）。
 
     Returns:
@@ -97,7 +104,12 @@ def calculate_positions(  # noqa: PLR0912
 
     # -- 第 1 步：按 (asset, channel, venue) 分组，批量取交易与关联数据 --
     tx_qs = (
-        Transaction.objects.filter(user=user, status=Transaction.Status.CONFIRMED)
+        Transaction.objects.filter(
+            user=user,
+            status=Transaction.Status.CONFIRMED,
+            # as-of：不把结算日之后才发生的交易算进来，补跑历史日期才不会被未来的买卖污染
+            trade_date__lte=today,
+        )
         .select_related("asset", "channel")
         .order_by("asset", "channel", "venue", "trade_date", "created_at")
     )
@@ -114,14 +126,23 @@ def calculate_positions(  # noqa: PLR0912
         all_channel_ids.add(tx.channel_id)
 
     if not buckets:
-        return [], PositionTotals(0, Decimal("0.00"), Decimal("0.00"), Decimal("0.00"), None, 0, 0)
+        return [], PositionTotals(
+            count=0,
+            market_value=Decimal("0.00"),
+            remaining_cost=Decimal("0.00"),
+            holding_gain=Decimal("0.00"),
+            holding_gain_pct=None,
+            realized_gain=Decimal("0.00"),
+            missing_price=0,
+            missing_fx=0,
+        )
 
     # -- 第 2 步：批量加载资产 / 渠道 / 价格 / 汇率 --
     assets_by_id = Asset.objects.in_bulk(all_asset_ids)
     channels_by_id = Channel.objects.in_bulk(all_channel_ids)
 
     price_rows = (
-        AssetPrice.objects.filter(asset_id__in=all_asset_ids)
+        AssetPrice.objects.filter(asset_id__in=all_asset_ids, date__lte=today)
         .order_by("asset", "kind", "-date")
         .only("asset_id", "kind", "price", "date")
     )
@@ -136,7 +157,12 @@ def calculate_positions(  # noqa: PLR0912
     }
     fx_by_currency: dict[str, FxRate] = {}
     for cur in foreign_currencies:
-        fx = FxRate.objects.filter(base=cur, quote="CNY").order_by("-date").only("rate").first()
+        fx = (
+            FxRate.objects.filter(base=cur, quote="CNY", date__lte=today)
+            .order_by("-date")
+            .only("rate")
+            .first()
+        )
         if fx is not None:
             fx_by_currency[cur] = fx
 
@@ -164,6 +190,18 @@ def calculate_positions(  # noqa: PLR0912
         if row is not None:
             rows.append(row)
 
+    # -- 第 3.5 步：先记录「跨渠道归集前」的真实已实现收益 --
+    # 归集会把清仓 bucket 的已实现收益复制到同资产的持仓行上（为了让累计收益率
+    # 含上跨渠道收益）。若此后直接对行求和，include_zero=True 时会与零份额行
+    # 重复计算，include_zero=False 时又会漏掉没有行的清仓 bucket。
+    # 因此在归集之前取值：行上的原值 + （无零份额行时）孤儿 bucket 的值。
+    realized_gain_total = sum((r.realized_gain for r in rows), Decimal("0.00"))
+    if not include_zero:
+        realized_gain_total += sum(
+            (o.realized_gain for orphans in orphaned.values() for o in orphans),
+            Decimal("0.00"),
+        )
+
     _distribute_orphaned(rows, orphaned)
 
     # -- 第 4 步：计算权重 --
@@ -175,7 +213,7 @@ def calculate_positions(  # noqa: PLR0912
             r.weight = Decimal("0.00")
 
     # -- 第 5 步：合计 --
-    totals = _build_totals(rows)
+    totals = _build_totals(rows, realized_gain_total)
 
     # 默认排序：市值降序
     rows.sort(key=lambda r: r.sort_key_market_value, reverse=True)
@@ -543,8 +581,12 @@ def _build_zero_share_row(  # noqa: PLR0913,PLR0917
     )
 
 
-def _build_totals(rows: list[PositionRow]) -> PositionTotals:
-    """计算全量合计（包括缺价/缺汇率计数）。"""
+def _build_totals(rows: list[PositionRow], realized_gain_total: Decimal) -> PositionTotals:
+    """计算全量合计（包括缺价/缺汇率计数）。
+
+    ``realized_gain_total`` 由调用方在跨渠道归集之前算好——归集会产生
+    已实现收益的副本，不能在这里对行求和。
+    """
     total_mv = Decimal("0.00")
     total_cost = Decimal("0.00")
     total_gain = Decimal("0.00")
@@ -571,6 +613,7 @@ def _build_totals(rows: list[PositionRow]) -> PositionTotals:
         remaining_cost=total_cost.quantize(Decimal("0.01")),
         holding_gain=total_gain.quantize(Decimal("0.01")),
         holding_gain_pct=total_gain_pct,
+        realized_gain=realized_gain_total.quantize(Decimal("0.01")),
         missing_price=missing_price,
         missing_fx=missing_fx,
     )

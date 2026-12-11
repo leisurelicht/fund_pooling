@@ -11,7 +11,8 @@ from django.urls import reverse
 
 from portfolio.domain import CalendarExpiredError, is_trading_day
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Asset, AssetPrice, Channel, FxRate, Transaction
+from portfolio.management.commands.settle_snapshot import Command
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
 
 
 class TradingDayTests(SimpleTestCase):
@@ -655,3 +656,229 @@ class PositionReplayTests(TestCase):
         self.assertEqual(totals.count, 2)
         self.assertEqual(totals.market_value, Decimal("660.00") + Decimal("360.00"))
         self.assertEqual(totals.remaining_cost, Decimal("600.00") + Decimal("400.00"))
+
+    # -- 空用户 / as-of / 已实现收益不重复 --
+
+    def test_empty_user_returns_zero_totals(self) -> None:
+        """没有任何已确认交易时返回空列表与全零合计（不能抛 TypeError）。"""
+        empty = User.objects.create_user(
+            "empty-one", email="empty@example.com", password="pw-123456"
+        )
+
+        rows, totals = calculate_positions(empty)
+
+        self.assertEqual(rows, [])
+        self.assertEqual(totals.count, 0)
+        self.assertEqual(totals.market_value, Decimal("0.00"))
+        self.assertEqual(totals.realized_gain, Decimal("0.00"))
+        self.assertEqual(totals.missing_price, 0)
+
+    def test_as_of_excludes_later_trades_and_prices(self) -> None:
+        """as-of 语义：结算日之后的交易与价格不参与计算。"""
+        self._tx(trade_date=dt.date(2026, 12, 5))
+        self._tx(
+            trade_date=dt.date(2026, 12, 20),
+            amount=Decimal("500"),
+            shares=Decimal("50"),
+        )
+        self._price(self.cn_asset, "nav", "10.0000", date=dt.date(2026, 12, 6))
+        self._price(self.cn_asset, "nav", "20.0000", date=dt.date(2026, 12, 21))
+
+        rows, totals = calculate_positions(self.user, dt.date(2026, 12, 10))
+
+        self.assertEqual(len(rows), 1)
+        # 只看到 12-05 的 100 份 × 12-06 的 10 元
+        self.assertEqual(totals.market_value, Decimal("1000.00"))
+
+    def test_realized_gain_not_double_counted_across_channels(self) -> None:
+        """跨渠道归集不能让 totals.realized_gain 重复计算同一笔收益。"""
+        channel2 = Channel.objects.create(user=self.user, name="天天基金", type="third_party")
+        # 渠道 A：买入后全部卖出，产生 100 已实现收益
+        self._tx(amount=Decimal("1000"), shares=Decimal("100"))
+        self._tx(
+            type=Transaction.Type.SELL,
+            trade_date=dt.date(2026, 12, 2),
+            amount=Decimal("1100"),
+            shares=Decimal("100"),
+        )
+        # 渠道 B：同资产仍有持仓
+        self._tx(
+            channel=channel2,
+            trade_date=dt.date(2026, 12, 3),
+            amount=Decimal("500"),
+            shares=Decimal("50"),
+        )
+        self._price(self.cn_asset, "nav", "10.0000")
+
+        _, totals_live = calculate_positions(self.user, include_zero=False)
+        _, totals_all = calculate_positions(self.user, include_zero=True)
+
+        # 两种模式看到的已实现收益必须一致，且等于真实值 100
+        self.assertEqual(totals_live.realized_gain, Decimal("100.00"))
+        self.assertEqual(totals_all.realized_gain, Decimal("100.00"))
+
+
+class SettleSnapshotTests(TestCase):
+    """``settle_snapshot`` 命令：快照落库、幂等与当日涨跌口径。"""
+
+    user: User
+    asset: Asset
+    channel: Channel
+    settle_date: dt.date
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        """创建共享的用户、资产与渠道。"""
+        cls.user = User.objects.create_user(
+            "settler", email="settler@example.com", password="pw-123456"
+        )
+        cls.asset = Asset.objects.create(
+            code="110020", name="结算基金", type="mix", currency="CNY", market="CN"
+        )
+        cls.channel = Channel.objects.create(
+            user=cls.user, name="招商银行", type="bank", is_default=True
+        )
+        cls.settle_date = dt.date(2026, 12, 10)
+
+    def _buy(self, *, day: dt.date, amount: str, shares: str, **kw: Any) -> Transaction:
+        return Transaction.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.channel,
+            venue=Transaction.Venue.OTC,
+            type=kw.pop("type", Transaction.Type.BUY),
+            trade_date=day,
+            amount=Decimal(amount),
+            fx_rate=Decimal("1.0"),
+            shares=Decimal(shares),
+            fee=Decimal("0.00"),
+            status=kw.pop("status", Transaction.Status.CONFIRMED),
+            **kw,
+        )
+
+    def _price(self, price: str, day: dt.date) -> None:
+        AssetPrice.objects.create(asset=self.asset, kind="nav", price=Decimal(price), date=day)
+
+    def _settle(self, day: dt.date, *, force: bool = False) -> bool:
+        return Command()._settle_user(self.user, day, force=force)
+
+    def test_writes_snapshot_for_first_day(self) -> None:
+        """无前序快照时照常落库，涨跌置空并写入原因。"""
+        self._buy(day=dt.date(2026, 12, 9), amount="1000", shares="100")
+        self._price("10.0000", dt.date(2026, 12, 9))
+
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        snap = DailySnapshot.objects.get(user=self.user, date=self.settle_date)
+        self.assertEqual(snap.total_market_value, Decimal("1000.00"))
+        self.assertIsNone(snap.daily_gain)
+        self.assertEqual(snap.daily_gain_reason, "缺少前一日快照")
+
+    def test_daily_gain_uses_previous_snapshot(self) -> None:
+        """有完整前序快照时算出当日涨跌，并扣掉当日净流入。"""
+        self._buy(day=dt.date(2026, 12, 9), amount="1000", shares="100")
+        self._price("10.0000", dt.date(2026, 12, 9))
+        Command()._settle_user(self.user, dt.date(2026, 12, 9), force=False)
+
+        # 次日价格涨到 11，无新买入
+        self._price("11.0000", self.settle_date)
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        snap = DailySnapshot.objects.get(user=self.user, date=self.settle_date)
+        self.assertEqual(snap.total_market_value, Decimal("1100.00"))
+        self.assertEqual(snap.daily_gain, Decimal("100.00"))
+        self.assertIsNotNone(snap.daily_gain_pct)
+
+    def test_purchase_does_not_look_like_gain(self) -> None:
+        """当日买入的金额从涨跌里扣除，不能被当成收益。"""
+        self._buy(day=dt.date(2026, 12, 9), amount="1000", shares="100")
+        self._price("10.0000", dt.date(2026, 12, 9))
+        Command()._settle_user(self.user, dt.date(2026, 12, 9), force=False)
+
+        # 当日再买 500，价格不变
+        self._buy(day=self.settle_date, amount="500", shares="50")
+        self._price("10.0000", self.settle_date)
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        snap = DailySnapshot.objects.get(user=self.user, date=self.settle_date)
+        self.assertEqual(snap.net_inflow, Decimal("500.00"))
+        self.assertEqual(snap.daily_gain, Decimal("0.00"))
+
+    def test_skips_existing_snapshot_without_force(self) -> None:
+        """重复执行不产生新行，也不改写已有值。"""
+        self._buy(day=dt.date(2026, 12, 9), amount="1000", shares="100")
+        self._price("10.0000", dt.date(2026, 12, 9))
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        before = DailySnapshot.objects.get(user=self.user, date=self.settle_date)
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        rows = DailySnapshot.objects.filter(user=self.user, date=self.settle_date)
+        self.assertEqual(rows.count(), 1)
+        self.assertEqual(rows.first().total_market_value, before.total_market_value)  # type: ignore[union-attr]
+
+    def test_force_updates_in_place(self) -> None:
+        """--force 就地更新，不新增行。"""
+        self._buy(day=dt.date(2026, 12, 9), amount="1000", shares="100")
+        self._price("10.0000", dt.date(2026, 12, 9))
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        self._price("12.0000", self.settle_date)
+        Command()._settle_user(self.user, self.settle_date, force=True)
+
+        rows = DailySnapshot.objects.filter(user=self.user, date=self.settle_date)
+        self.assertEqual(rows.count(), 1)
+        self.assertEqual(rows.first().total_market_value, Decimal("1200.00"))  # type: ignore[union-attr]
+
+    def test_missing_price_blocks_daily_gain(self) -> None:
+        """当日缺价格时照常写快照，但涨跌置空并说明原因。"""
+        self._buy(day=dt.date(2026, 12, 9), amount="1000", shares="100")
+        # 故意不给价格
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        snap = DailySnapshot.objects.get(user=self.user, date=self.settle_date)
+        self.assertIsNone(snap.daily_gain)
+        self.assertEqual(snap.missing_price, 1)
+        self.assertEqual(snap.daily_gain_reason, "当日缺价格，涨跌无法计算")
+
+    def test_incomplete_previous_snapshot_not_used_as_baseline(self) -> None:
+        """前一日快照本身缺数据时，不能拿它做基准算涨跌。"""
+        self._buy(day=dt.date(2026, 12, 8), amount="1000", shares="100")
+        self._price("10.0000", dt.date(2026, 12, 9))
+        DailySnapshot.objects.create(
+            user=self.user,
+            date=dt.date(2026, 12, 9),
+            total_market_value=Decimal("0.00"),
+            remaining_cost=Decimal("0.00"),
+            holding_gain=Decimal("0.00"),
+            realized_gain=Decimal("0.00"),
+            in_transit=Decimal("0.00"),
+            net_inflow=Decimal("0.00"),
+            missing_price=1,
+            missing_fx=0,
+            daily_gain_reason="当日缺价格，涨跌无法计算",
+        )
+
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        snap = DailySnapshot.objects.get(user=self.user, date=self.settle_date)
+        self.assertIsNone(snap.daily_gain)
+        self.assertEqual(snap.daily_gain_reason, "前一日快照缺数据")
+
+    def test_sell_without_confirm_date_enters_net_inflow(self) -> None:
+        """confirm_date 为空的卖出按成交日归属，资金回笼不能漏算。"""
+        self._buy(day=dt.date(2026, 12, 9), amount="1000", shares="100")
+        self._price("10.0000", dt.date(2026, 12, 9))
+        Command()._settle_user(self.user, dt.date(2026, 12, 9), force=False)
+
+        self._buy(
+            day=self.settle_date,
+            amount="600",
+            shares="50",
+            type=Transaction.Type.SELL,
+            confirm_date=None,
+        )
+        Command()._settle_user(self.user, self.settle_date, force=False)
+
+        snap = DailySnapshot.objects.get(user=self.user, date=self.settle_date)
+        self.assertEqual(snap.net_inflow, Decimal("-600.00"))

@@ -3,11 +3,11 @@
 import logging
 from datetime import date
 from decimal import Decimal
-from typing import Any, NamedTuple, cast
+from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import models
-from django.db.models import Case, F, Sum, When
+from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, permissions, status
@@ -213,21 +213,13 @@ class SyncPricesView(APIView):
         return {"success": 0, "failed": 0}
 
 
-class _MarketValueResult(NamedTuple):
-    """``_calc_total_market_value`` 的返回结构。"""
-
-    total: Decimal
-    price_missing: int
-    fx_missing: int
-
-
 class SummaryView(APIView):
     """总览数字与提示位。
 
     GET /api/portfolio/summary/
 
-    快照数据优先读取 ``DailySnapshot``，无快照时返回零值或 null。
-    市值从已确认交易的持仓聚合得出，已清仓不计入。
+    市值 / 成本 / 收益全部复用 ``calculate_positions``，与持仓表格共用同一套
+    重放实现，避免两处算法各写一遍导致的分位偏差。当日涨跌来自快照差分。
     """
 
     permission_classes = [permissions.IsAuthenticated]
@@ -237,6 +229,7 @@ class SummaryView(APIView):
         description=(
             "返回总览页所需的全部聚合数字：总市值、当日涨跌（来自快照差分）、累计收益、"
             "在途金额、持仓天数、年化收益（暂为 null），以及价格/汇率数据新鲜度与缺口计数。"
+            "daily_gain_reason 说明当日涨跌为空的原因（缺价 / 缺汇率 / 转移日 / 无前序快照）。"
         ),
     )
     def get(self, request: Request) -> Response:
@@ -244,27 +237,27 @@ class SummaryView(APIView):
         user = _current_user(request)
         today = timezone.localdate()
 
-        # ---- 快照 ----
+        # ---- 快照：当日涨跌与原因 ----
         latest = DailySnapshot.objects.filter(user=user).order_by("-date").first()
 
-        daily_gain: str | None
-        daily_gain_pct: str | None
-        if latest is not None and latest.daily_gain is not None:
-            daily_gain = str(latest.daily_gain)
-            dgp = latest.daily_gain_pct
-            daily_gain_pct = str(dgp) if dgp is not None else None
-        else:
-            daily_gain = None
-            daily_gain_pct = None
-
+        daily_gain: str | None = None
+        daily_gain_pct: str | None = None
+        daily_gain_reason: str | None = None
         if latest is not None:
-            total_gain = latest.holding_gain + latest.realized_gain
-            cost_basis = latest.remaining_cost
-            in_transit = latest.in_transit
-        else:
-            total_gain = Decimal("0.00")
-            cost_basis = Decimal("0.00")
-            in_transit = Decimal("0.00")
+            if latest.daily_gain is not None:
+                daily_gain = str(latest.daily_gain)
+                dgp = latest.daily_gain_pct
+                daily_gain_pct = str(dgp) if dgp is not None else None
+            else:
+                # 快照存在但当日涨跌算不出来，把原因带给前端展示
+                daily_gain_reason = latest.daily_gain_reason or None
+
+        # ---- 持仓聚合：与持仓表格同一套算法 ----
+        rows, totals = calculate_positions(user, today, include_zero=True)
+
+        # 累计收益 = 持仓浮盈 + 已实现收益（含已清仓行的历史收益）
+        total_gain = totals.holding_gain + totals.realized_gain
+        cost_basis = totals.remaining_cost
 
         total_gain_pct: str | None
         if cost_basis > 0:
@@ -272,8 +265,13 @@ class SummaryView(APIView):
         else:
             total_gain_pct = None
 
-        # ---- 市值（从已确认交易聚合），同时得出缺价/缺汇率计数 ----
-        mv_result = _calc_total_market_value(user)
+        # ---- 在途：pending 买入的金额（钱已付、份额未确认）----
+        pending_total = Transaction.objects.filter(
+            user=user,
+            status=Transaction.Status.PENDING,
+            type=Transaction.Type.BUY,
+        ).aggregate(total=models.Sum(F("amount") * F("fx_rate")))["total"]
+        in_transit = (pending_total or Decimal("0.00")).quantize(Decimal("0.01"))
 
         # ---- 持仓天数 ----
         holding_days = _calc_holding_days(user, today)
@@ -284,9 +282,10 @@ class SummaryView(APIView):
 
         return Response(
             {
-                "total_market_value": str(mv_result.total),
+                "total_market_value": str(totals.market_value),
                 "daily_gain": daily_gain,
                 "daily_gain_pct": daily_gain_pct,
+                "daily_gain_reason": daily_gain_reason,
                 "total_gain": str(total_gain),
                 "total_gain_pct": total_gain_pct,
                 "cost_basis": str(cost_basis),
@@ -295,110 +294,13 @@ class SummaryView(APIView):
                 "annualized_return": None,
                 "price_as_of": str(price_as_of) if price_as_of else None,
                 "fx_as_of": str(fx_as_of) if fx_as_of else None,
-                "price_missing": mv_result.price_missing,
-                "fx_missing": mv_result.fx_missing,
+                "price_missing": totals.missing_price,
+                "fx_missing": totals.missing_fx,
             }
         )
 
 
 # ---- 纯函数（模块级，方便单测） ----
-
-
-def _calc_total_market_value(user: User) -> _MarketValueResult:
-    """汇总已确认持仓的 CNY 市值，同时统计缺价与缺汇率行数。
-
-    五个口径要点：
-    1. 净份额用 ``Case/When`` 区分正负方向，而不是 ``Sum(shares)``；
-    2. 价格按场所取 kind（场内 → close，场外 → nav）；
-    3. 资产 / 价格 / 汇率批量查询，避免 N+1；
-    4. 缺价或缺汇率行不静默跳过，计入 ``price_missing`` / ``fx_missing``。
-    """
-    # -- 1. 按 (asset, channel, venue) 分组，用 Case/When 算净份额 --
-    pos_list = list(
-        Transaction.objects.filter(user=user, status=Transaction.Status.CONFIRMED)
-        .values("asset", "channel", "venue")
-        .annotate(
-            net_shares=Sum(
-                Case(
-                    # sell 的 shares >=0，需要取反
-                    When(type=Transaction.Type.SELL, then=-F("shares")),
-                    # cash_dividend 始终 share=0，但显式给出 0 以免语义不清
-                    When(type=Transaction.Type.CASH_DIVIDEND, then=Decimal("0")),
-                    # buy / opening_balance / transfer_in / reinvest_dividend 为正
-                    # transfer_out / share_adjustment shares 可能已是负，直接加
-                    default=F("shares"),
-                    output_field=models.DecimalField(max_digits=18, decimal_places=4),
-                )
-            )
-        )
-        .filter(net_shares__gt=0)
-        .order_by("asset", "channel", "venue")
-    )
-
-    if not pos_list:
-        return _MarketValueResult(Decimal("0.00"), 0, 0)
-
-    # -- 2. 批量加载资产 --
-    asset_ids = {p["asset"] for p in pos_list}
-    assets_by_id = Asset.objects.in_bulk(asset_ids)
-
-    # -- 3. 批量加载最新价格 (asset, kind) → price --
-    price_rows = (
-        AssetPrice.objects.filter(asset_id__in=asset_ids)
-        .order_by("asset", "kind", "-date")
-        .only("asset_id", "kind", "price", "date")
-    )
-    latest_prices: dict[tuple[int, str], Decimal] = {}
-    for pr in price_rows:
-        key = (pr.asset_id, pr.kind)
-        if key not in latest_prices:
-            latest_prices[key] = pr.price
-
-    # -- 4. 批量加载汇率 --
-    foreign_currencies: set[str] = {
-        a.currency for a in assets_by_id.values() if a.currency != "CNY"
-    }
-    fx_rates: dict[str, FxRate] = {}
-    for cur in foreign_currencies:
-        fx = FxRate.objects.filter(base=cur, quote="CNY").order_by("-date").only("rate").first()
-        if fx is not None:
-            fx_rates[cur] = fx
-
-    # -- 5. 逐行累加市值并统计缺口 --
-    total = Decimal("0.00")
-    price_missing = 0
-    fx_missing = 0
-
-    for pos in pos_list:
-        asset_id = pos["asset"]
-        asset = assets_by_id.get(asset_id)
-        if asset is None:
-            continue
-
-        # 按场所选价格 kind（场内 close、场外 nav）
-        venue = pos["venue"]
-        kind = AssetPrice.Kind.CLOSE if venue == Transaction.Venue.EXCHANGE else AssetPrice.Kind.NAV
-        price = latest_prices.get((asset_id, kind))
-        if price is None:
-            price_missing += 1
-            continue
-
-        shares = cast(Decimal, pos["net_shares"])
-
-        if asset.currency == "CNY":
-            total += shares * price
-        else:
-            fx = fx_rates.get(asset.currency)
-            if fx is None:
-                fx_missing += 1
-                continue
-            total += shares * price * fx.rate
-
-    return _MarketValueResult(
-        total=total.quantize(Decimal("0.01")),
-        price_missing=price_missing,
-        fx_missing=fx_missing,
-    )
 
 
 def _calc_holding_days(user: User, today: date) -> int:
