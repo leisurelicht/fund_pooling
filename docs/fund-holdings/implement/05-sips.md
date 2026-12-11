@@ -66,7 +66,7 @@
    - `amount > 0`
    - `frequency` in `[daily, weekly, biweekly, monthly]`
    - `deduction_day`：daily 时可为空或 null；weekly/biweekly 时 1–7；monthly 时 1–28
-   - `on_non_trading` 默认 `postpone`，取值 `postpone` / `skip`；daily 时忽略（请求传了也存为 null）
+   - `on_non_trading` 默认 `postpone`，取值 `postpone` / `skip`；daily 时忽略传入策略，写入非空的 `postpone`，并将 `deduction_day` 清空。创建和切换周期共用模型写入规则。迁移 0004 统一既有每日计划，并用数据库约束保护批量写入。每周、双周、每月沿用各自的策略。
    - `start_date`：不可早于 2000-01-01
    - `end_type` in `[unlimited, by_count, by_date]`
    - `end_count`：`end_type=by_count` 时必填、正整数

@@ -23,8 +23,8 @@
    - **我的持仓**：当前用户在该资产下所有 `(channel, venue)` 分组的持仓行，字段含 `channel_id`、`channel_name`、`venue`、`shares`、`cost_per_share`、`remaining_cost`、`remaining_cost_original`、`cost_fx_rate`、`market_value`、`market_value_original`、`holding_gain`、`holding_gain_pct`、`cumulative_gain_pct`、`realized_gain`、`holding_days`，以及该资产的年化收益率 `annualized_return`（IRR 样本不足时 null）；无持仓时 `holdings` 为 null
    - **最近交易**：`recent_transactions`，默认 10 条，按 `trade_date` 倒序，字段含 `id`、`type`、`venue`、`channel_name`、`amount`、`shares`、`nav`、`status`、`trade_date`
 2. 持仓行市值与总览共用 02.5 步 5 的估值取价。场外用单位净值，场内用不复权收盘价。沿用旧价时标价格日期，达到缺价条件时市值为 null。历史价格列表继续展示实际已公布的记录。
-3. 年化收益率按该资产所有持仓行合并计算 IRR（现金流见架构 §4.2），不区分渠道与场所
-4. 资产不属于当前用户时不报 404（与通用约定一致：不泄露存在性），返回 `{"detail": "未找到"}`
+3. 顶层 `annualized_return` 使用当前用户在该资产的投资者现金流，期末终值取该资产跨渠道和场所的持仓市值加在途申购款。在途、部分确认、全额退款三种状态均与组合接口共用同一口径，其他资产的流水和估值缺口只影响它们所属的计算范围。
+4. 资产字典与价格全局共享，代码不存在时返回 404。持仓、交易和年化收益按登录用户过滤。
 
 **前端**：
 1. `api/portfolio.ts` 加 `fetchAssetDetail(code: string): Promise<AssetDetail>`
