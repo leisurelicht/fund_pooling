@@ -6,9 +6,7 @@
 > 条件表单（选「每日」隐藏「扣款日」和「策略」）、
 > 管理命令的参数解析 (`add_argument`) 与幂等重跑模式。
 >
-> 前置知识：04-transactions 的交易接口已可用，02.5 的交易日历已可用。
-
-> 前置依赖：已完成 02-models、02.5-shared-infra（资产搜索、渠道 API、交易日历）。
+> 步 1 的计划查询仅依赖已有计划、交易模型和日历，可提前供 04 步 1 补记扣款使用。卡片的预计确认日与 04 步 3 共用日期计算。扣款、确认、作废与调度的联调在两侧接口就绪后验收。
 > 日历模块在此文档已可用，按 `is_trading_day(market, date)` 调用。
 
 > 状态：待实施 | 对应设计：§五（定投）、架构 §3.7/3.12/5.4/5.5
@@ -29,14 +27,14 @@
    - `due_unconfirmed`：该计划生成、仍为 pending 且预计份额确认日早于今天的笔数。预计日期与 04-transactions 步 3 共用同一套产品规则和交易日历。
    - `last_skip_reason`、`last_skip_scheduled_date`：最近一期未执行的原因（如 `overseas_holiday`、`postpone_exceeded`）及该期原定扣款日，无对应期次时均为 null
 4. 默认按 `status` 排序（active 在前），同状态按 `next_deduction_date` 升序
-5. 路由：`/api/sip-plans/`（GET）
+5. 路由：`/api/portfolio/sip-plans/`（GET）。为补记入口支持按资产、渠道筛选当前用户的计划，筛选在分页前执行，包括匹配的已暂停及已结束计划，以便补录真实的历史扣款。
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchSIPPlans(): Promise<SIPPlan[]>`
+1. `api/portfolio.ts` 复用 `fetchSipPlans`，支持筛选和分页，返回 `Paginated<SIPPlan>`。计划选择器读取 `results` 并可翻页。
 2. `composables/useSIPPlans.ts` 封装，进入页面时拉取
 3. 布局：卡片网格（minmax 自适应），每张卡片固定四行（见步 2）
 
-**验证**：用 curl 调 `/api/sip-plans/`，返回列表含推导字段；无计划时空数组、不报错。
+**验证**：无计划时返回分页对象且 `results` 为空。将目标计划排在未筛选列表的第二页，按该资产、渠道筛选后能在补记入口找到，并能用原计划 ID 登记扣款。
 
 ---
 
@@ -74,7 +72,7 @@
    - `end_count`：`end_type=by_count` 时必填、正整数
    - `end_date`：`end_type=by_date` 时必填、不早于 start_date
 2. `views.py` 加 `SIPPlanUpdateView`（PATCH），允许修改：`amount`、`frequency`、`deduction_day`、`on_non_trading`、`end_type` / `end_count` / `end_date`；`asset_code` 与 `channel_id` 不可改（修改需删了重建）
-3. 路由：`/api/sip-plans/`（POST）、`/api/sip-plans/{id}/`（PATCH）
+3. 路由：`/api/portfolio/sip-plans/`（POST）、`/api/portfolio/sip-plans/{id}/`（PATCH）
 4. 请求体格式按架构 §5.4.1：`asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`、`on_non_trading`、`start_date`、`end_type`、`end_count` / `end_date`
 
 **前端**：
@@ -89,7 +87,7 @@
    - 起始日（日期选择器）
    - 结束条件（三选一：不限 / 按次数 / 到某日）；按次数时显示次数输入；到某日时显示「截止日（含当天）」日期选择
 3. 编辑时预填已有数据；`asset_code` 与 `channel_id` 只读灰显
-4. 提交时走 `POST /api/sip-plans/`（新建）或 `PATCH /api/sip-plans/{id}/`（编辑）
+4. 提交时走 `POST /api/portfolio/sip-plans/`（新建）或 `PATCH /api/portfolio/sip-plans/{id}/`（编辑）
 5. 成功后关闭浮层并刷新列表
 6. 表单校验：金额 > 0、起始日合理、结束条件字段配套完整；前端校验先行，服务端校验再报错
 
@@ -114,7 +112,7 @@
    - `active`：显示 `[暂停] [修改] [结束]`
    - `paused`：显示 `[恢复] [修改] [结束]`
    - `ended`：只显示状态标签「已结束」，按钮全部隐藏；卡片整体降低不透明度或置灰
-2. 暂停、恢复、结束调用 `PATCH /api/sip-plans/{id}/`，body 只传 `{ status: "paused" }` 等
+2. 暂停、恢复、结束调用 `PATCH /api/portfolio/sip-plans/{id}/`，body 只传 `{ status: "paused" }` 等
 3. 状态胶囊标签：
    - `active`：绿色（或主色）胶囊「● 进行中」
    - `paused`：黄色/橙色胶囊「● 已暂停」
@@ -169,7 +167,7 @@
 3. 每天按 `start_date` 和周期锚点计算当期原定扣款日（不晚于今天的最近一期）及下期原定扣款日。若 `last_resumed_on` 有值，各周期均先排除原定扣款日小于或等于该日期的期次，再检查休市顺延。每日定投从恢复日后的首个共同开市日继续。列表预告与调度共用这套排期。
 4. 若原定扣款日两市均开市，以原定扣款日为执行日。遇休市且策略为 `skip` 时，本期不生成、不占期数，按休市方给出原因。
 5. 若策略为 `postpone`，取本期原定扣款日起首个共同开市日。该日早于下期原定扣款日才作为本期执行日。若等于或晚于下期原定扣款日，本期没有执行日，未执行原因记为 `postpone_exceeded` 并关联本期原定日期。到下期后按下期自己的规则处理。
-6. 仅在执行日当天生成 `source=sip, type=buy, venue=otc, status=pending` 的交易，`trade_date` 取当天。在同一事务中先锁定计划，复查计划仍为 active、满足结束条件下的生成要求，且 `(sip_plan, trade_date)` 无已有交易（含 failed 和 voided），再创建。
+6. 仅在执行日当天生成 `source=sip, type=buy, venue=otc, status=pending` 的交易，`trade_date` 取当天。按 04 步 1 的顺序在同一事务先锁用户再锁计划，复查计划仍为 active、满足结束条件下的生成要求，且 `(sip_plan, trade_date)` 无已有交易（含 failed 和 voided），再创建。
 7. `by_count` 在创建前检查 `confirmed_count + pending_count < end_count`。名额已满、仍有待确认时停止生成，保留计划状态。确认交易时已确认笔数达到目标才自动结束（见 04-transactions 步 3）。待确认交易作废即释放名额，沿用原周期，不追补已过扣款日。
 8. `by_date` 创建前以执行日检查 `trade_date <= end_date`。正常排期或顺延到截止日当天均可生成。顺延后晚于截止日则不生成。计划到期仅停止生成交易，已有待确认交易继续在交易页处理。
 9. 仅在首次创建当期交易时用计划金额初始化 `amount`，份额与净值留待确认。用户按平台实扣更正原笔后，重跑调度沿用该笔，后续新期次继续使用计划金额。验收见 04 步 7。

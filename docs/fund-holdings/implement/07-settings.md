@@ -5,9 +5,7 @@
 > Vue 的 `localStorage` 读写做客户端偏好存储、
 > 卡片两列布局 (`grid-template-columns: 1fr 1fr`) 与窄屏折一列。
 >
-> 前置知识：02.5 的渠道与同步接口已可用。
-
-> 前置依赖：已完成 02-models、02.5-shared-infra（渠道 API、同步端点、结算命令）。
+> 渠道管理复用 02.5 步 2。步 6 的区间重算入口可以提前供 04 步 3 使用，直接用已存流水、价格和汇率调用按日结算。只有步 4 的真实同步验收依赖 02.5 步 4 的行情适配器。
 
 > 状态：待实施 | 对应设计：§八（设置）、架构 §3.5/3.11/3.4/5.4
 >
@@ -22,7 +20,7 @@
 2. GET 返回分页列表，每行：`id`、`name`、`type`、`is_default`、`is_archived`；按 `-is_default, name` 排序；支持 `include_archived`（默认 true）
 3. POST 接受 `name`、`type`（`third_party` / `bank` / `broker` / `direct`）；首个渠道自动设为默认
 4. 不约束 `(user, name)` 唯一：归档后允许同名重建
-5. 路由：`/api/channels/`
+5. 路由：`/api/portfolio/channels/`
 
 **前端**：
 1. `api/portfolio.ts` 加 `fetchChannels(params): Promise<Paginated<Channel>>` 和 `createChannel(data): Promise<Channel>`
@@ -71,7 +69,7 @@
 2. GET 返回：`price_sync_enabled`、`fx_sync_enabled`、`price_synced_at`（ISO 8601 或 null）、`fx_synced_at`、`last_sync_failures`（失败清单数组，可空）
 3. PATCH 接受 `price_sync_enabled` / `fx_sync_enabled`，至少一个；更新对应字段
 4. 用户首次访问时自动创建 UserSettings 行（默认两开关均为 true，同步时间为 null）
-5. 路由：`/api/settings/`
+5. 路由：`/api/portfolio/settings/`
 
 **前端**：
 1. `api/portfolio.ts` 加 `fetchSettings(): Promise<UserSettings>` 和 `updateSettings(data): Promise<UserSettings>`
@@ -79,7 +77,7 @@
 3. 创建 `components/settings/DataSourceCard.vue`：一张卡片，两行开关 + 状态
 4. 价格同步行：开关 + 「更新至 YYYY-MM-DD HH:MM」或「从未同步」；失败时显示「同步失败（日期）」
 5. 汇率同步行：同价格行；从未同步过汇率时显示「外币资产无法折算」
-6. 「立即同步」按钮：调 `POST /api/assets/sync/`，返回后刷新 settings 并展示结果（成功 N 只 / 失败 M 只）
+6. 「立即同步」按钮：调 `POST /api/portfolio/assets/sync/`，返回后刷新 settings 并展示结果（成功 N 只 / 失败 M 只）
 7. 失败清单：`last_sync_failures` 非空时展开显示，每项列出资产代码、日期、原因
 
 **验证**：关闭价格同步开关，PATCH 后 GET 确认 `price_sync_enabled: false`；点立即同步，按钮 loading 后展示结果。
@@ -89,11 +87,11 @@
 ## 步 5：手工汇率接口与弹窗
 
 **后端**：
-1. `views.py` 加 `FxRateView`（POST 新建 / DELETE 删除）
+1. 汇率端点支持 GET 列表、POST 填写、DELETE 删除。列表按日期倒序分页，允许按币种对筛选，返回日期、币种对、汇率和来源，供手工汇率管理使用。
 2. POST 接受 `date`、`base`、`quote`、`rate`；若该 `(base, quote, date)` 已有记录（无论 source），覆盖写入并标记 `source=manual`
 3. 约束：`(base, quote, date)` 唯一，允许手动覆盖自动拉取的行——覆盖后 source 变为 manual，同步任务不再改写
 4. DELETE 接受 query 参数 `date`、`base`、`quote`；只允许删除 `source=manual` 的行；删除后同步任务会把它当缺失重新拉取
-5. 路由：`/api/fx-rates/`
+5. 路由：`/api/portfolio/fx-rates/`
 
 **前端**：
 1. `api/portfolio.ts` 加 `createFxRate(data): Promise<void>` 和 `deleteFxRate(params): Promise<void>`
@@ -137,19 +135,19 @@
    - 追加 `net_proceeds` 列。场外赎回导出流水中已确认的净款，分次成交填已确认净款的原币合计。整笔失败填 0，尚无成交的待确认申请及其他交易类型留空。保留原有毛额和费用列。
    - 赎回成交回单未提供费用时，CSV 的 `fee` 单元格留空，回单明确免收时导出 `0.00`。分次赎回合并导出时，仅在各次已成交回单的费用都已知时填写费用合计。净款照常导出。
 3. 金额/份额/价格/汇率等数值列保持原始精度；`Content-Type: text/csv`，`Content-Disposition: attachment`
-4. 路由：`/api/export/transactions/`
+4. 路由：`/api/portfolio/export/transactions/`
 5. `views.py` 加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
 6. 按功能设计校验固定文字「确认删除」，不匹配时返回 400
 7. 仅删除当前用户的 Transaction、SIPPlan、Channel、DailySnapshot、UserSettings。共享的 Asset、AssetPrice、FxRate 全部保留，包含当前用户手工录入的基金价格和汇率。
-8. 所有删除在同一事务内完成；先返回各表删除计数，再提交事务
-9. 路由：`/api/data/clear/`
+8. 沿用交易写入的用户行锁，在同一事务清理交易及其回单、结案与操作记录，再清理其引用的个人计划和渠道。事务提交成功后返回各表删除计数；失败整笔回滚。
+9. 路由：`/api/portfolio/data/clear/`
 
 **前端**：
 1. `api/portfolio.ts` 加 `exportTransactions(): Promise<Blob>`（触发浏览器下载）和 `clearData(data): Promise<ClearResult>`
 2. 创建 `components/settings/DataActions.vue`：卡片内「导出数据」「重算快照」「清空所有数据」三个按钮
 3. 「导出数据」点击直接调 `exportTransactions`，触发 CSV 下载，文件名 `transactions_YYYY-MM-DD.csv`
 4. 「清空所有数据」点击打开确认框：
-   - 先调一次数据统计（可复用已有接口或新增 `GET /api/data/stats/` 返回各表计数）展示范围
+   - 先调 `GET /api/portfolio/data/stats/` 展示当前用户各类个人数据计数。预览与清空共用范围，实际删除数以提交成功的响应为准
    - 确认框列出本账本将删除的交易、定投计划、渠道、快照和设置，并注明「保留资产字典及全部价格、汇率（含手工录入）」。有统计结果时同时显示对应条数。
    - 输入框提示「请输入『确认删除』」，输入完全匹配时启用「清空」按钮
    - 输入匹配后调 `clearData`，成功后跳转总览（此时总览为空状态）

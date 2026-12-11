@@ -7,7 +7,7 @@
 >
 > 前置知识：02-models 的模型已建好，01-page-frame 的 Vue 骨架已搭好。
 
-> 前置依赖：已完成 02-models 与 02.5-shared-infra（结算命令）。
+> 基础总览使用现有模型及结算命令。按新规则复验估值时依赖 02.5 步 5 的按日取价与重放，可使用已存行情。
 > 首次运行时快照表为空，`daily_gain` 与 `daily_gain_pct` 返回 null 为预期行为。
 
 > 状态：待实施 | 对应设计：§三（总览）、架构 §3.8/3.10/4.2/4.3/5.5
@@ -20,11 +20,11 @@
 
 **后端**：
 1. `views.py` 加 `SummaryView`，序列化返回：`total_market_value`、`daily_gain`、`daily_gain_pct`、`total_gain`、`total_gain_pct`、`cost_basis`、`in_transit`、`holding_days`、`annualized_return`（可 null）、`price_as_of`、`fx_as_of`、`price_missing`、`fx_missing`
-2. 今日涨跌从快照差分；缺昨日快照时 `daily_gain` 与 `daily_gain_pct` 返回 null
+2. 今日涨跌读取快照差分。按架构 §3.8 取最近的前序快照作基准，缺少基准或前序估值缺数据时，`daily_gain` 与 `daily_gain_pct` 返回 null 并给出原因。
 3. 总资产 = 各持仓 CNY 市值合计；已清仓不计入
    - 总览与持仓行共用 02.5 步 5 的价格到期规则。沿用旧价的持仓显示实际价格日期；达到缺价条件时进入缺价计数。
    - 指标条的 `total_gain_pct` 按架构 §4.2 汇总组合的收益和累计投入成本后计算。已清仓交易仍参与累计收益率计算。`cost_basis` 继续表示剩余持仓成本。
-4. 路由：`/api/summary/`
+4. 路由：`/api/portfolio/summary/`
 
 **前端**：
 1. `api/portfolio.ts` 加 `fetchSummary(): Promise<Summary>`
@@ -50,7 +50,7 @@
 5. 每行字段按契约 §5.5（含 `venue`、`currency`、`cost_per_share`、`remaining_cost`、`remaining_cost_original`、`cost_fx_rate`、`cumulative_gain_pct` 等）
    - 更新持仓计算、序列化与前端类型，使 `fee_total` 可空，并返回 `missing_fee_count`。按该行归属的有效成交汇总已知费用和缺失笔数。每张赎回成交回单只统计一次，原申请和仍待办理的余量不另计。按资产合并渠道时合并底层金额与笔数。明确的零费用参与已知费用统计。
 6. 场所用胶囊标签：`venue=exchange` 显示「场内」，`otc` 显示「场外」
-7. 路由：`/api/positions/`
+7. 路由：`/api/portfolio/positions/`
 
 **前端**：
 1. `api/portfolio.ts` 加 `fetchPositions(params): Promise<PositionsResponse>`

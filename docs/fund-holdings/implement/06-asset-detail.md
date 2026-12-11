@@ -17,7 +17,7 @@
 ## 步 1：资产详情接口
 
 **后端**：
-1. `views.py` 加 `AssetDetailView`（`GET /api/assets/{code}/`），一次返回四段：
+1. `views.py` 加 `AssetDetailView`（`GET /api/portfolio/assets/{code}/`），一次返回四段：
    - **资产本体**：`code`、`name`、`type`、`currency`、`market`、`is_listed`、`manager`、`risk_level`、`status`
    - **价格分组**：`prices: { nav: [{date, price, source}], close: [...], iopv: [...] }`，每个 kind 取最近 30 天，倒序
    - **我的持仓**：当前用户在该资产下所有 `(channel, venue)` 分组的持仓行，字段含 `channel_id`、`channel_name`、`venue`、`shares`、`cost_per_share`、`remaining_cost`、`remaining_cost_original`、`cost_fx_rate`、`market_value`、`market_value_original`、`holding_gain`、`holding_gain_pct`、`cumulative_gain_pct`、`realized_gain`、`holding_days`，以及该资产的年化收益率 `annualized_return`（IRR 样本不足时 null）；无持仓时 `holdings` 为 null
@@ -32,7 +32,7 @@
 3. `views/AssetDetailView.vue` 改为完整页面壳：左上返回按钮 + 资产名称标题，下方四个区块占位（头部数据、我的持仓、价格走势、最近交易），数据由 `useAssetDetail` 提供
 4. `composables/useAssetDetail.ts` 封装：接收 `code`，调用 `fetchAssetDetail`，返回 `asset`、`prices`、`holdings`、`recentTransactions` 及 loading/error 状态
 
-**验证**：用 curl 调用 `/api/assets/000001/`，返回四段齐全；持仓行按渠道+场所分组；无持仓资产 `holdings` 为 null；不存在的 code 返回 404。
+**验证**：用 curl 调用 `/api/portfolio/assets/000001/`，返回四段齐全；持仓行按渠道+场所分组；无持仓资产 `holdings` 为 null；不存在的 code 返回 404。
 
 ---
 
@@ -79,7 +79,7 @@
 ## 步 4：价格区间接口与走势图
 
 **后端**：
-1. `views.py` 加 `AssetPriceRangeView`（`GET /api/assets/{code}/prices/`）
+1. `views.py` 加 `AssetPriceRangeView`（`GET /api/portfolio/assets/{code}/prices/`）
 2. 参数：`kind`（nav / close，不传默认 nav）、`from`、`to`（`YYYY-MM-DD`，必填）
 3. 返回按日期升序的数组：`[{date, price, source}]`，不分页（时间序列翻页拼不起来）
 4. `from` 早于最早数据时从最早数据开始返回；`to` 晚于最晚数据时以最晚数据结束
@@ -102,16 +102,16 @@
 ## 步 5：手工填价格与价格列表
 
 **后端**：
-1. `views.py` 加 `AssetPriceWriteView`（`POST /api/assets/{code}/prices/`）
+1. `views.py` 加 `AssetPriceWriteView`（`POST /api/portfolio/assets/{code}/prices/`）
    - 请求体：`date`（`YYYY-MM-DD`）、`kind`（nav / close / iopv）、`price`（正 Decimal）
    - 逻辑：同一 `(asset, date, kind)` 已有 `source=auto` 的行时，将该行 `source` 改为 `manual` 并更新 `price`；无行时新建 `source=manual`
-   - 保存后触发受影响日期的快照重算（区间从该日期到min(今天, 第一个 `missing_price=0 且 missing_fx=0 的快照日`)（只重算当时数据不完整的日期，完整历史不动））
+   - 保存后调用 02.5 步 5 的回补流程，按资产、价格类型和所属日找到使用该价格的暂估及缺数快照，同时更新依赖其估值的下一张快照的收益。两项缺口计数为零的暂估日也在范围内。
    - 返回更新后的价格行：`{date, kind, price, source}`
-2. `views.py` 加 `AssetPriceDeleteView`（`DELETE /api/assets/{code}/prices/`）
+2. `views.py` 加 `AssetPriceDeleteView`（`DELETE /api/portfolio/assets/{code}/prices/`）
    - 参数：`date`、`kind`（Query 参数，必填）
    - 仅 `source=manual` 的行可删除；auto 行返回 409 `{"detail": "自动同步的价格不可删除"}`
    - 删除后同步任务会把它当缺失重新拉取
-   - 删除后触发快照重算（同上区间）
+   - 删除后重新判断受影响暂估与缺数日期的取价，按同一回补流程更新依赖；已完整且无依赖的历史修正由用户选择区间重算。
    - 返回 204
 
 **前端**：
