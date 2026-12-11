@@ -111,6 +111,13 @@ class Ledger:
                     )
                     reserve(receipt.confirm_date, receipt.created_at, -released)
                     remaining -= released
+            cancellation = getattr(tx, "remainder_cancellation", None)
+            if cancellation and cancellation.cancelled_on <= self.day:
+                reserve(
+                    cancellation.cancelled_on,
+                    cancellation.created_at,
+                    -cancellation.released_shares,
+                )
         elif tx.status == Transaction.Status.CONFIRMED:
             effective = (
                 tx.confirm_date
@@ -158,7 +165,7 @@ def load_ledger(user: User, day: date, *, asset: Asset | None = None) -> Ledger:
     orders = (
         Transaction.objects.filter(user=user, trade_date__lte=day)
         .exclude(status=Transaction.Status.VOIDED)
-        .select_related("asset", "channel")
+        .select_related("asset", "channel", "remainder_cancellation")
         .prefetch_related("receipts")
         .order_by("created_at", "pk")
     )

@@ -3,6 +3,8 @@
 from django.conf import settings
 from django.db import models
 
+from portfolio.models.asset import Asset, AssetPrice
+
 
 class DailySnapshot(models.Model):
     """用户每日资产定格，全 CNY 口径。
@@ -48,6 +50,63 @@ class DailySnapshot(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.username} {self.date}"
+
+
+class DependencyScope(models.TextChoices):
+    """行情影响本快照估值，或只影响前序基准引起的收益缺口。"""
+
+    VALUATION = "valuation", "当日估值"
+    BASELINE = "baseline", "前序估值"
+
+
+class SnapshotPriceDependency(models.Model):
+    """结算时未取得的应有价格，即使当时能沿用旧价也保留。"""
+
+    snapshot = models.ForeignKey(
+        DailySnapshot, on_delete=models.CASCADE, related_name="price_dependencies"
+    )
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=8, choices=AssetPrice.Kind.choices)
+    date = models.DateField(verbose_name="价格所属日")
+    scope = models.CharField(max_length=9, choices=DependencyScope.choices)
+
+    class Meta:
+        """按回补行情索引，与同一快照的用途一起去重。"""
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["asset", "kind", "date", "snapshot", "scope"],
+                name="unique_snapshot_price_dependency",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.snapshot_id} {self.asset_id} {self.kind} {self.date} {self.scope}"
+
+
+class SnapshotFxDependency(models.Model):
+    """结算时未取得的估值汇率。"""
+
+    snapshot = models.ForeignKey(
+        DailySnapshot, on_delete=models.CASCADE, related_name="fx_dependencies"
+    )
+    base = models.CharField(max_length=3)
+    quote = models.CharField(max_length=3)
+    date = models.DateField(verbose_name="汇率日期")
+    scope = models.CharField(max_length=9, choices=DependencyScope.choices)
+
+    class Meta:
+        """同一快照下以币种对、估值日和用途去重。"""
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["base", "quote", "date", "snapshot", "scope"],
+                name="unique_snapshot_fx_dependency",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.snapshot_id} {self.base}/{self.quote} {self.date} {self.scope}"
 
 
 class UserSettings(models.Model):

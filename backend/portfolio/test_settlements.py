@@ -22,6 +22,7 @@ from portfolio.models import (
     Channel,
     DailySnapshot,
     FxRate,
+    RedemptionCancellation,
     RedemptionReceipt,
     SIPPlan,
     Transaction,
@@ -446,6 +447,44 @@ class SettlementExamples(TestCase):
             last.client_request_id = first.client_request_id
             last.save(force_insert=True)
 
+    def test_cancel_deferred_remainder_without_a_second_fill(self) -> None:
+        """单独取消只在平台取消日释放余量，净款和收益仍来自此前的成交。"""
+        self.order("opening_balance", 1000, 100)
+        order = self.order("sell", 300, 80, status="confirmed", fee=2, net_proceeds=298)
+        RedemptionReceipt.objects.create(
+            transaction=order,
+            client_request_id=uuid4(),
+            confirm_date=self.second,
+            shares=30,
+            nav=10,
+            amount=300,
+            fee=2,
+            net_proceeds=298,
+            fx_rate=1,
+            remainder="defer",
+        )
+        RedemptionCancellation.objects.create(
+            transaction=order,
+            cancelled_on=self.third,
+            released_shares=50,
+            client_request_id=uuid4(),
+        )
+        for day, available, shares, inflow in (
+            (self.first, 20, 100, 0),
+            (self.second, 20, 70, -298),
+            (self.third, 70, 70, 0),
+        ):
+            rows, _ = calculate_positions(self.user, day)
+            self.assertEqual((rows[0].available_shares, rows[0].shares), (available, shares))
+            self.assertEqual(load_ledger(self.user, day).net_inflow, inflow)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            RedemptionCancellation.objects.create(
+                transaction=order,
+                cancelled_on=self.third,
+                released_shares=50,
+                client_request_id=uuid4(),
+            )
+
     def test_cancel_remainder_and_reported_zero_proceeds(self) -> None:
         """余量取消后可用，回单明确为零的净款不可回退到计算值。"""
         self.order("opening_balance", 1000, 100)
@@ -623,7 +662,8 @@ class SettlementMigrationTests(TransactionTestCase):
             shares=10,
             fee=0,
         )
-        MigrationExecutor(connection).migrate(self.merged)
+        # The replay assertion below uses the current models and their related tables.
+        MigrationExecutor(connection).migrate(executor.loader.graph.leaf_nodes())
         actual = {
             t.status: (t.confirmed_amount, t.confirm_date, t.fee)
             for t in Transaction.objects.filter(user=user, type="buy")

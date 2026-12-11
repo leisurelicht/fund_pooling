@@ -48,6 +48,7 @@ class Transaction(models.Model):
     venue = models.CharField(max_length=16, choices=Venue.choices)
 
     trade_date = models.DateField()
+    effective_application_date = models.DateField(null=True, blank=True)
     confirm_date = models.DateField(null=True, blank=True)
 
     amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
@@ -117,6 +118,11 @@ class Transaction(models.Model):
             models.Index(fields=["transfer_group"]),
         ]
         constraints = [
+            models.CheckConstraint(
+                condition=Q(effective_application_date__isnull=True)
+                | Q(venue="otc", type__in=["buy", "sell"]),
+                name="effective_date_otc_application",
+            ),
             models.CheckConstraint(
                 condition=Q(amount__isnull=False)
                 | Q(type="sell", venue="otc", status__in=["pending", "voided"]),
@@ -258,6 +264,30 @@ class RedemptionReceipt(models.Model):
 
     def __str__(self) -> str:
         return f"{self.transaction_id} {self.confirm_date} {self.shares}"
+
+
+class RedemptionCancellation(models.Model):
+    """延期赎回剩余申请单独结案，不形成成交或现金流。"""
+
+    transaction = models.OneToOneField(
+        Transaction, on_delete=models.CASCADE, related_name="remainder_cancellation"
+    )
+    cancelled_on = models.DateField()
+    released_shares = models.DecimalField(max_digits=18, decimal_places=4)
+    client_request_id = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        """同一申请只结案一次，保存正的实际释放份额。"""
+
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(released_shares__gt=0), name="positive_redemption_release"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.transaction_id} {self.cancelled_on} {self.released_shares}"
 
 
 class SIPStatusChange(models.Model):
