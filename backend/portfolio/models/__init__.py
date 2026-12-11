@@ -4,12 +4,20 @@
 这里统一重导出，外部仍可 ``from portfolio.models import X``。
 """
 
-from portfolio.models.asset import Asset, AssetPrice
+from portfolio.models.asset import Asset, AssetPrice, AssetRule
 from portfolio.models.channel import Channel
 from portfolio.models.fx import FxRate
 from portfolio.models.sip import SIPPlan
-from portfolio.models.snapshot import DailySnapshot, TradingHoliday, UserSettings
+from portfolio.models.snapshot import (
+    DailySnapshot,
+    DependencyScope,
+    SnapshotFxDependency,
+    SnapshotPriceDependency,
+    TradingHoliday,
+    UserSettings,
+)
 from portfolio.models.transaction import (
+    RedemptionCancellation,
     RedemptionReceipt,
     SIPReconciliation,
     SIPStatusChange,
@@ -19,13 +27,18 @@ from portfolio.models.transaction import (
 __all__ = [
     "Asset",
     "AssetPrice",
+    "AssetRule",
     "Channel",
     "DailySnapshot",
+    "DependencyScope",
     "FxRate",
+    "RedemptionCancellation",
     "RedemptionReceipt",
     "SIPPlan",
     "SIPReconciliation",
     "SIPStatusChange",
+    "SnapshotFxDependency",
+    "SnapshotPriceDependency",
     "TradingHoliday",
     "Transaction",
     "UserSettings",

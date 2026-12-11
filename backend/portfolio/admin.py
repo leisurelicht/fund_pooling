@@ -10,6 +10,7 @@ from django.http import HttpRequest
 from portfolio.models import (
     Asset,
     AssetPrice,
+    AssetRule,
     Channel,
     DailySnapshot,
     FxRate,
@@ -18,6 +19,18 @@ from portfolio.models import (
     Transaction,
     UserSettings,
 )
+
+
+class AssetRuleInline(admin.StackedInline):  # type: ignore[type-arg]
+    """在资产后台追加公告版本，历史版本保留供当日重放。"""
+
+    model = AssetRule
+    extra = 0
+    can_delete = False
+
+    def has_change_permission(self, request: HttpRequest, obj: Asset | None = None) -> bool:
+        """现有版本只读，新版本通过新增行录入。"""
+        return False
 
 
 @admin.register(Asset)
@@ -29,6 +42,7 @@ class AssetAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     search_fields = ("code", "name")
     ordering = ("code",)
     list_per_page = 50
+    inlines = (AssetRuleInline,)
 
 
 @admin.register(AssetPrice)
