@@ -11,7 +11,7 @@
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
 | `02-models` | 10 | 10 | ✅ 已完成 |
 | `02.5-shared-infra` | 6 | 6 | ✅ 已完成 |
-| `03-overview` | 6 | 0 | ⬜ 未开始 |
+| `03-overview` | 6 | 1 | 🔄 进行中 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
 | `05-sips` | 7 | 0 | ⬜ 未开始 |
 | `06-asset-detail` | 7 | 0 | ⬜ 未开始 |
@@ -61,7 +61,7 @@
 
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
-| 1 | 总览接口 | ⬜ | /api/summary/ |
+| 1 | 总览接口 | ✅ | SummaryView(APIView) + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null，通过 Django shell 测试 |
 | 2 | 持仓接口 | ⬜ | 分页 + 排序 + totals + 场所标签 |
 | 3 | 指标条区域 | ⬜ | SummaryStrip 组件 |
 | 4 | 持仓表格 | ⬜ | 服务端排序 + 场所胶囊 + sticky |
