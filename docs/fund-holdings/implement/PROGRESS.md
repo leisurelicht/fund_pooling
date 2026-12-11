@@ -61,7 +61,7 @@
 
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
-| 1 | 总览接口 | ✅ | SummaryView(APIView) + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null，通过 Django shell 测试 |
+| 1 | 总览接口 | ✅ | SummaryView(APIView) + @extend_schema + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null；评审修复：Case/When 算净份额、场内close/场外nav取价、批量查询防N+1、缺价/缺汇率计入计数、SummarySerializer 声明 schema |
 | 2 | 持仓接口 | ⬜ | 分页 + 排序 + totals + 场所标签 |
 | 3 | 指标条区域 | ⬜ | SummaryStrip 组件 |
 | 4 | 持仓表格 | ⬜ | 服务端排序 + 场所胶囊 + sticky |
