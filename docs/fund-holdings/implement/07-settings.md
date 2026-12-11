@@ -111,19 +111,19 @@
 **后端**：
 1. `views.py` 加 `SnapshotRecalculateView`（POST）
 2. 接受 `from_date`、`to_date`（YYYY-MM-DD），`from_date` ≤ `to_date`
-3. 遍历区间内每一天：当日数据完整（无 missing_price 且无 missing_fx）的快照跳过不改写；数据不完整的日期重新结算
-4. 返回结果：`{ recalculated: ["2026-11-20", ...], skipped: [{"date": "2026-11-21", "reason": "数据完整"}, ...], total: N }`
+3. 仅对当前用户，从起日至止日逐日重算（含首尾）；已有快照覆盖，缺失快照补建。价格和汇率齐全的日期同样重算，缺数日期按日常结算规则记录原因。逐日使用前序快照计算收益，写入范围以用户确认的区间为准。
+4. 返回实际重算的日期与总天数。例如连续两天都成功时返回 `{ recalculated: ["2026-11-20", "2026-11-21"], skipped: [], total: 2 }`。
 5. 空区间返回 400；区间超过 365 天返回 400（防止一次重算太久）
-6. 路由：`/api/snapshots/recalculate/`
+6. 路由：`/api/portfolio/snapshots/recalculate/`
 
 **前端**：
 1. `api/portfolio.ts` 加 `recalculateSnapshots(data): Promise<RecalculateResult>`
-2. 创建 `components/settings/RecalculateDialog.vue`：浮层，选起止日期（两个 date input），默认 `to` 为今天、`from` 为 30 天前
-3. 点击「开始重算」前二次确认：「将重算 2026-11-01 至 2026-11-26 的快照。数据完整的日期将被跳过。」
+2. 创建 `components/settings/RecalculateDialog.vue`：从补录提示进入时预填受影响区间，允许调整。从设置页独立进入时，默认选过去 30 天至今天。
+3. 点击「开始重算」前二次确认：「将根据最新流水重新计算所选日期的持仓和收益，覆盖区间内已有的快照。」
 4. 提交后展示结果：重算了 N 天、跳过了 M 天（列出日期与原因）；总天数
 5. 数据卡片中的「重算快照」按钮触发该浮层
 
-**验证**：选 7 天区间重算，返回 3 个 recalculated + 4 个 skipped；选 400 天区间返回 400。
+**验证**：周三、周四已有快照，价格和汇率均齐全。一笔原先待确认的买入于周五补录周三为实际确认日，页面提示自周三起受影响。关闭提示后原快照保留；选择周三至周四并确认，两天均列入 `recalculated`，周三由在途转为持仓，周四按修正后的周三基准计算收益。重复重算结果一致，区间外快照保留。选 400 天区间仍返回 400。
 
 ---
 
@@ -132,11 +132,15 @@
 **后端**：
 1. `views.py` 加 `ExportTransactionsView`（GET）：返回当前用户全部交易流水的 CSV 文件
 2. CSV 列：`trade_date`、`asset_code`、`asset_name`、`type`、`venue`、`channel_name`、`amount`、`currency`、`fx_rate`、`shares`、`nav`、`fee`、`status`、`notes`、`created_at`
+   - 末尾追加 `confirmed_amount`、`refund_amount`、`failed_on`。已确认场外买入按流水口径导出。申购全额失败时导出确认金额 0、全额应退及失败日期。待确认或不适用的结果字段留空，买入的原金额列继续表示实扣金额。
+   - 整笔赎回失败导出原申请份额、`status=failed` 和平台失败日，成交毛额和手续费为 0。申购确认金额及应退款列留空。
+   - 追加 `net_proceeds` 列。场外赎回导出流水中已确认的净款，分次成交填已确认净款的原币合计。整笔失败填 0，尚无成交的待确认申请及其他交易类型留空。保留原有毛额和费用列。
+   - 赎回成交回单未提供费用时，CSV 的 `fee` 单元格留空，回单明确免收时导出 `0.00`。分次赎回合并导出时，仅在各次已成交回单的费用都已知时填写费用合计。净款照常导出。
 3. 金额/份额/价格/汇率等数值列保持原始精度；`Content-Type: text/csv`，`Content-Disposition: attachment`
 4. 路由：`/api/export/transactions/`
-5. `views.py` 加 `DataClearView`（POST）：接受 `confirm_text`，必须与当前用户的确认口令一致
-6. 确认口令为当前用户的 `id` 的字符串形式（写入 uint id 确认）；不匹配返回 400
-7. 清空范围：删除当前用户的所有 Transaction、SIPPlan、Channel、DailySnapshot、UserSettings；保留共享的 Asset、AssetPrice、FxRate
+5. `views.py` 加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
+6. 按功能设计校验固定文字「确认删除」，不匹配时返回 400
+7. 仅删除当前用户的 Transaction、SIPPlan、Channel、DailySnapshot、UserSettings。共享的 Asset、AssetPrice、FxRate 全部保留，包含当前用户手工录入的基金价格和汇率。
 8. 所有删除在同一事务内完成；先返回各表删除计数，再提交事务
 9. 路由：`/api/data/clear/`
 
@@ -146,12 +150,14 @@
 3. 「导出数据」点击直接调 `exportTransactions`，触发 CSV 下载，文件名 `transactions_YYYY-MM-DD.csv`
 4. 「清空所有数据」点击打开确认框：
    - 先调一次数据统计（可复用已有接口或新增 `GET /api/data/stats/` 返回各表计数）展示范围
-   - 若无可复用的统计接口，则在确认框中说明「将删除所有交易、定投计划、渠道与快照，保留资产字典」
-   - 输入框 placeholder「输入用户 ID 以确认」；未输入时「清空」按钮 disabled
+   - 确认框列出本账本将删除的交易、定投计划、渠道、快照和设置，并注明「保留资产字典及全部价格、汇率（含手工录入）」。有统计结果时同时显示对应条数。
+   - 输入框提示「请输入『确认删除』」，输入完全匹配时启用「清空」按钮
    - 输入匹配后调 `clearData`，成功后跳转总览（此时总览为空状态）
 5. 「清空所有数据」按钮用危险色
 
 **验证**：点导出下载 CSV，用 Excel 打开列完整；输入错误 confirm_text 返回 400；输入正确后数据清空、总览显示空状态。
+
+**共享数据保留验收**　在测试账本准备手工录入及自动同步的基金价格和汇率，让另一测试账本使用其中的手工值估值。清空第一个测试账本后，按资产或币种对、日期核对原记录的数值和来源，四类记录均可查，另一账本按原值估值。
 
 ---
 

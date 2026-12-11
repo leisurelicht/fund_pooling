@@ -77,12 +77,23 @@
 ## 步 6：Transaction
 
 **后端**：
-1. 按架构 §3.6 建全部字段：`user`、`asset`、`channel`、`sip_plan`（可空 SET_NULL）、`venue`（exchange/otc）、`transfer_group`（可空）、`trade_date`、`confirm_date`（可空）、`amount`、`fx_rate`、`shares`、`nav`（可空）、`fee`、`realized_gain`（可空）、`status`（pending/confirmed/voided）、`source`（manual/sip）、`client_request_id`（可空）、`notes`
+1. 按架构 §3.6 建全部字段：`user`、`asset`、`channel`、`sip_plan`（可空 SET_NULL）、`venue`（exchange/otc）、`transfer_group`（可空）、`trade_date`、`confirm_date`（可空）、`amount`、`fx_rate`、`shares`、`nav`（可空）、`fee`、`realized_gain`（可空）、`status`（pending/confirmed/failed/voided）、`source`（manual/sip）、`client_request_id`（可空）、`notes`
 2. 类型枚举：opening_balance / buy / sell / cash_dividend / reinvest_dividend / share_adjustment / transfer_out / transfer_in
 3. 约束：`amount >= 0`、`fee >= 0`；`shares >= 0` 仅 adjustment/transfer_out 可负
 4. 唯一：`(user, asset, channel, venue)` × 未撤销的 opening_balance；`(user, client_request_id, type)` × client_request_id 非空
 5. 索引：`(user, trade_date)`、`(user, asset, trade_date)`、`(user, status)`、`transfer_group`
 6. 金额 18,2 / 份额 18,4 / 汇率 18,6 / nav 12,4
+7. 现有迁移将 `shares` 设为非空。第 04 步创建接口前，新增迁移以支持待确认场外买入的未知份额，并保留这类交易作废时的空值。确认场外买入时校验份额和成交净值均已填写。
+8. 场外赎回创建时必须有正的申请份额，未知的成交毛额可为空。将此场景纳入交易字段迁移，保留作废流水的原始空值；确认时须有成交金额。
+9. 为定投交易追加状态操作记录，保存关联交易、操作前后状态、操作时间。每次作废或恢复与原笔状态变更同事务写入。可以按操作记录 ID 区分同一交易的多次作废。已有作废流水优先根据可核实的原状态迁移，无法确定原状态的历史流水保留原样。
+10. 调度使用因作废释放的名额生成补位时，在同一事务关联原作废操作与补位交易。对账记录关联这对流水、用户选择、操作时间及请求幂等键。即使选择「仅补位扣款」，也可在详情追溯本次核对。
+11. 为场外买入新增可空金额 `confirmed_amount`（与 `amount` 同精度）。迁移时，已有已确认场外买入按全额确认回填，待确认记录留空。历史已确认记录读取时也兼容空值，按实扣金额计算。收费包含在确认金额内，应退金额由两者之差推导。
+12. 将交易状态枚举扩充为 pending / confirmed / failed / voided，增加可空日期 `failed_on`。failed 只用于以下两种场外交易，均要求填写失败日期，份额确认日期为空。旧记录保留原状态。
+    - 已扣款申购整笔失败时，实扣金额为正，确认金额为 0，退款按实扣减确认金额推导。
+    - 赎回整笔失败时，要求累计成交为 0，保留正的原申请份额，成交毛额和手续费记 0，成交净值与申购确认金额为空。原申请份额仅用于核对和重放失败日前的占用。
+13. 为分次赎回增加关联原交易的回单明细，字段及精度沿用架构 §3.6。原申请保留申请份额，各次成交单独保存。同一申请内回单请求幂等键唯一。没有明细的历史全额赎回继续按原交易重放。分次赎回每次登记回单后，累计成交、已取消、仍待办理三项之和须等于原申请份额。
+14. 在交易及分次赎回回单上增加可空的 `net_proceeds`（Decimal 18,2，原币）。每笔新成交保存其确认净款，保留毛额和手续费。旧成交取已有毛额减手续费，仅在净款为空时回退。分次赎回由回单汇总，原申请仅作关联。
+15. 迁移交易及分次赎回回单的 `fee` 字段，使场外赎回可以保存 null。新申请未填费用时留空，每次成交的费用独立记录。费用为空的成交必须有本次净款，明确填入的 0.00 是有效费用。迁移保留历史已记录的费用值和其他类型原有的零默认值。
 
 **前端**：无。
 
@@ -95,6 +106,8 @@
 **后端**：
 1. 按架构 §3.7：`user/asset/channel FK`；`amount DECIMAL`；`frequency`（daily/weekly/biweekly/monthly）；`deduction_day`（可空）；`on_non_trading`（postpone/skip，默认 postpone）；`start_date`；`end_type`（unlimited/by_count/by_date）；`end_count/end_date` 可空；`status`（active/paused/ended）；审计字段
 2. 索引：`(user, status)`
+
+定投计划另存可空日期 `last_resumed_on`，仅在从暂停恢复时由服务端写入。首次启用的计划留空，`start_date` 继续用作周期起点。
 
 **前端**：无。
 
