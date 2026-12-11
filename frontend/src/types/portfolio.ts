@@ -93,12 +93,14 @@ export interface Summary {
   daily_gain: string | null
   daily_gain_pct: string | null
   total_gain: string
-  total_gain_pct: string
+  /** cost_basis 为 0（空账户）时后端返回 null：0/0 的收益率无定义。 */
+  total_gain_pct: string | null
   cost_basis: string
   in_transit: string
   holding_days: number
   annualized_return: string | null
-  price_as_of: string
+  /** 一张价格都没有时后端返回 null。 */
+  price_as_of: string | null
   fx_as_of: string | null
   price_missing: number
   fx_missing: number

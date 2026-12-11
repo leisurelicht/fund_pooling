@@ -62,6 +62,21 @@ function gainColorClass(val: string | null | undefined): string {
   return ''
 }
 
+/**
+ * 涨跌金额 + 百分比。
+ *
+ * 百分比为 null 时（如 cost_basis 为 0、缺昨日快照）只显示金额，
+ * 不能把 '--' 拼在金额后面，否则会出现「¥0.00 --」这种半截字符串。
+ */
+function fmtGainWithPct(
+  amount: string | null | undefined,
+  pct: string | null | undefined,
+): string {
+  const money = fmtSignedMoney(amount)
+  if (pct == null || pct === '') return money
+  return `${money} ${fmtPct(pct)}`
+}
+
 /** YYYY-MM-DD → 本地日期（如「12月11日」）。 */
 function fmtDate(val: string | null | undefined): string {
   if (val == null || val === '') return '--'
@@ -107,17 +122,16 @@ const metrics = computed<MetricDef[]>(() => {
     {
       label: '今日涨跌',
       value: () => {
+        // 没有快照时整体无涨跌可言
         if (s.daily_gain == null) return '--'
-        return `${fmtSignedMoney(s.daily_gain)} ${fmtPct(s.daily_gain_pct)}`
+        return fmtGainWithPct(s.daily_gain, s.daily_gain_pct)
       },
       size: 'md',
       colorClass: () => gainColorClass(s.daily_gain),
     },
     {
       label: '累计收益',
-      value: () => {
-        return `${fmtSignedMoney(s.total_gain)} ${fmtPct(s.total_gain_pct)}`
-      },
+      value: () => fmtGainWithPct(s.total_gain, s.total_gain_pct),
       size: 'md',
       colorClass: () => gainColorClass(s.total_gain),
     },
