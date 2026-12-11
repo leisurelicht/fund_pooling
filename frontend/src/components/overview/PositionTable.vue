@@ -9,6 +9,7 @@ import ColumnSettings from '@/components/overview/ColumnSettings.vue'
 import type { Position } from '@/types/portfolio'
 
 const router = useRouter()
+const emit = defineEmits<{ record: [] }>()
 const {
   positions,
   totals,
@@ -211,7 +212,7 @@ function goAsset(code: string): void {
         <button class="pt__btn" type="button" @click="colsOpen = !colsOpen">
           列设置
         </button>
-        <button class="pt__btn pt__btn--primary" type="button" disabled title="记一笔将在下一步实现">
+        <button class="pt__btn pt__btn--primary" type="button" @click="emit('record')">
           记一笔
         </button>
       </div>
