@@ -4,7 +4,8 @@ import { useRouter } from 'vue-router'
 import { useSummary } from '@/composables/useSummary'
 
 const router = useRouter()
-const { summary, loading, error } = useSummary()
+const { summary, loading, error, refresh } = useSummary()
+defineExpose({ refresh })
 const showReturnBasis = ref(false)
 const returnBasisId = useId()
 

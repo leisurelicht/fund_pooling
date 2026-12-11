@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import HoldingActionForm from './HoldingActionForm.vue'
 import type { TransactionType } from '@/types/portfolio'
 
 // ---------------------------------------------------------------------------
 // 状态
 // ---------------------------------------------------------------------------
 
+const emit = defineEmits<{ saved: [] }>()
+const busy = ref(false)
 const open = ref(false)
 const selectedType = ref<TransactionType | ''>('')
 
@@ -60,18 +63,23 @@ const fieldSet = computed<FieldSet>(() => {
     case 'buy':
     case 'sell':
       return { ...base, showVenue: true, showAmount: true, showShares: true, showNav: true, showFee: true, showFxRate: true }
-    case 'cash_dividend':
-      return { ...base, showAmount: true }
-    case 'reinvest_dividend':
-      return { ...base, showAmount: true, showShares: true, showNav: true }
-    case 'share_adjustment':
-      return { ...base, showShares: true }
     case 'opening_balance':
       return { ...base, showVenue: true, showAmount: true, showShares: true, showRealizedGain: true }
     default:
       return base
   }
 })
+
+const actionType = computed(() => {
+  const t = selectedType.value
+  return t === 'cash_dividend' || t === 'reinvest_dividend' || t === 'share_adjustment' ? t : null
+})
+
+function saved() {
+  busy.value = false
+  close()
+  emit('saved')
+}
 
 const hasType = computed(() => selectedType.value !== '')
 
@@ -80,6 +88,7 @@ const hasType = computed(() => selectedType.value !== '')
 // ---------------------------------------------------------------------------
 
 function close(): void {
+  if (busy.value) return
   open.value = false
   selectedType.value = ''
 }
@@ -138,6 +147,7 @@ function onBackdropClick(e: MouseEvent): void {
             <select
               id="re-type"
               v-model="selectedType"
+              :disabled="busy"
               class="re__select"
             >
               <option value="" disabled>选择交易类型</option>
@@ -148,7 +158,8 @@ function onBackdropClick(e: MouseEvent): void {
           </div>
 
           <!-- 骨架字段：占位显示，不实现提交逻辑 -->
-          <template v-if="hasType">
+          <HoldingActionForm v-if="actionType" :key="actionType" :kind="actionType" @cancel="close" @saved="saved" @busy="busy = $event" />
+          <template v-else-if="hasType">
             <div v-if="fieldSet.showAsset" class="re__field">
               <label class="re__label">资产</label>
               <input class="re__input" type="text" placeholder="搜索资产代码或名称…" disabled readonly />
@@ -212,7 +223,7 @@ function onBackdropClick(e: MouseEvent): void {
         </div>
 
         <!-- 底部按钮 -->
-        <div class="re__footer">
+        <div v-if="!actionType" class="re__footer">
           <button class="re__btn re__btn--cancel" type="button" @click="close">
             取消
           </button>

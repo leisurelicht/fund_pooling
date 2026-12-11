@@ -46,5 +46,5 @@ export function useSummary() {
     }
   })
 
-  return { summary, loading, error }
+  return { summary, loading, error, refresh }
 }

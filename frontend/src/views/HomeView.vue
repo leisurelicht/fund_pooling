@@ -1,14 +1,22 @@
 <script setup lang="ts">
+import { useTemplateRef } from 'vue'
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
 import PositionTable from '@/components/overview/PositionTable.vue'
 import RecordEntry from '@/components/overview/RecordEntry.vue'
+const summary = useTemplateRef('summaryStrip')
+const positions = useTemplateRef('positionTable')
+
+function refresh() {
+  void summary.value?.refresh()
+  void positions.value?.refresh()
+}
 </script>
 
 <template>
   <div class="home">
-    <SummaryStrip />
-    <PositionTable />
-    <RecordEntry />
+    <SummaryStrip ref="summaryStrip" />
+    <PositionTable ref="positionTable" />
+    <RecordEntry @saved="refresh" />
   </div>
 </template>
 

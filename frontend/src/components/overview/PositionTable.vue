@@ -27,7 +27,9 @@ const {
   setPage,
   setIncludeZero,
   setGroupBy,
+  refresh,
 } = usePositions()
+defineExpose({ refresh })
 
 const { visibleColumns: selectedColumns } = useColumnSettings()
 const visibleColumns = computed(() => groupBy.value === 'channel'

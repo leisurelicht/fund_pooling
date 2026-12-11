@@ -1,6 +1,8 @@
 import { request } from './client'
 import type {
   Asset,
+  AssetDetail,
+  HoldingOption,
   Channel,
   ChannelSubtotal,
   Paginated,
@@ -43,10 +45,14 @@ export async function fetchTransactions(
   return request('/portfolio/transactions/')
 }
 
+export function fetchHoldingOptions(date: string): Promise<HoldingOption[]> {
+  const params = new URLSearchParams({ trade_date: date })
+  return request(`/portfolio/transactions/holding-options/?${params}`)
+}
+
 export async function createTransaction(
   _payload: Record<string, unknown>,
 ): Promise<Transaction> {
-  // 04-transactions 步 1 实现
   return request('/portfolio/transactions/', { method: 'POST', body: JSON.stringify(_payload) })
 }
 
@@ -133,7 +139,6 @@ export async function createAsset(payload: Record<string, unknown>): Promise<Ass
   return request('/portfolio/assets/', { method: 'POST', body: JSON.stringify(payload) })
 }
 
-export async function fetchAsset(_code: string): Promise<Asset> {
-  // 06-asset-detail 步 1 实现
-  return request(`/portfolio/assets/${_code}/`)
+export async function fetchAsset(code: string): Promise<AssetDetail> {
+  return request(`/portfolio/assets/${encodeURIComponent(code)}/`)
 }

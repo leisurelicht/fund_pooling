@@ -62,7 +62,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     let message = `接口请求失败（HTTP ${response.status}）`
     try {
       const body = (await response.json()) as { detail?: string }
-      if (body?.detail) message = body.detail
+      if (typeof body?.detail === 'string') message = body.detail
+      else if (body && typeof body === 'object') {
+        const errors = Object.values(body).flat().filter(value => typeof value === 'string')
+        if (errors.length) message = errors.join('；')
+      }
     } catch {
       // 非 JSON 响应，保留默认提示
     }

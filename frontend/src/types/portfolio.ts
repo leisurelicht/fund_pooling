@@ -173,3 +173,22 @@ export interface PositionTotals {
   missing_price: number
   missing_fx: number
 }
+
+export type HoldingAction = 'cash_dividend' | 'reinvest_dividend' | 'share_adjustment'
+
+export interface HoldingOption {
+  asset_code: string
+  asset_name: string
+  channel_id: number
+  channel_name: string
+  venue: Venue
+  currency: Currency
+  valuation_fx_rate: string | null
+}
+
+export interface AssetDetail extends Asset {
+  prices: Record<PriceKind, AssetPrice[]>
+  holdings: Position[] | null
+  recent_transactions: Transaction[]
+  annualized_return: string | null
+}
