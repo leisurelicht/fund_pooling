@@ -3,12 +3,13 @@
 import logging
 from datetime import date
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from django.contrib.auth.models import User
 from django.db import models
-from django.db.models import Sum
+from django.db.models import Case, F, Sum, When
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
@@ -16,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
-from portfolio.serializers import AssetSerializer, ChannelSerializer
+from portfolio.serializers import AssetSerializer, ChannelSerializer, SummarySerializer
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,14 @@ class SyncPricesView(APIView):
         return {"success": 0, "failed": 0}
 
 
+class _MarketValueResult(NamedTuple):
+    """``_calc_total_market_value`` 的返回结构。"""
+
+    total: Decimal
+    price_missing: int
+    fx_missing: int
+
+
 class SummaryView(APIView):
     """总览数字与提示位。
 
@@ -206,6 +215,13 @@ class SummaryView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        responses={200: SummarySerializer},
+        description=(
+            "返回总览页所需的全部聚合数字：总市值、当日涨跌（来自快照差分）、累计收益、"
+            "在途金额、持仓天数、年化收益（暂为 null），以及价格/汇率数据新鲜度与缺口计数。"
+        ),
+    )
     def get(self, request: Request) -> Response:
         """聚合总览数据。"""
         user = _current_user(request)
@@ -228,14 +244,10 @@ class SummaryView(APIView):
             total_gain = latest.holding_gain + latest.realized_gain
             cost_basis = latest.remaining_cost
             in_transit = latest.in_transit
-            missing_price = latest.missing_price
-            missing_fx = latest.missing_fx
         else:
             total_gain = Decimal("0.00")
             cost_basis = Decimal("0.00")
             in_transit = Decimal("0.00")
-            missing_price = 0
-            missing_fx = 0
 
         total_gain_pct: str | None
         if cost_basis > 0:
@@ -243,11 +255,11 @@ class SummaryView(APIView):
         else:
             total_gain_pct = None
 
-        # ---- 市值（从已确认交易聚合） ----
-        total_market_value = self._calc_total_market_value(user)
+        # ---- 市值（从已确认交易聚合），同时得出缺价/缺汇率计数 ----
+        mv_result = _calc_total_market_value(user)
 
         # ---- 持仓天数 ----
-        holding_days = self._calc_holding_days(user, today)
+        holding_days = _calc_holding_days(user, today)
 
         # ---- 数据新鲜度 ----
         price_as_of = AssetPrice.objects.aggregate(d=models.Max("date"))["d"]
@@ -255,7 +267,7 @@ class SummaryView(APIView):
 
         return Response(
             {
-                "total_market_value": str(total_market_value),
+                "total_market_value": str(mv_result.total),
                 "daily_gain": daily_gain,
                 "daily_gain_pct": daily_gain_pct,
                 "total_gain": str(total_gain),
@@ -266,64 +278,123 @@ class SummaryView(APIView):
                 "annualized_return": None,
                 "price_as_of": str(price_as_of) if price_as_of else None,
                 "fx_as_of": str(fx_as_of) if fx_as_of else None,
-                "price_missing": missing_price,
-                "fx_missing": missing_fx,
+                "price_missing": mv_result.price_missing,
+                "fx_missing": mv_result.fx_missing,
             }
         )
 
-    @staticmethod
-    def _calc_total_market_value(user: User) -> Decimal:
-        """汇总已确认持仓的 CNY 市值（已清仓不计入）。
 
-        从已确认交易按 (asset, channel, venue) 分组聚合净份额，
-        对每组取最新价格与汇率折算 CNY 后加总。
-        """
-        positions = (
-            Transaction.objects.filter(user=user, status=Transaction.Status.CONFIRMED)
-            .values("asset", "channel", "venue")
-            .annotate(net_shares=Sum("shares"))
-            .filter(net_shares__gt=0)
-        )
+# ---- 纯函数（模块级，方便单测） ----
 
-        total = Decimal("0.00")
-        for pos in positions:
-            asset = Asset.objects.get(pk=pos["asset"])
-            # 取该资产最新价格（任意 kind）
-            price_row = (
-                AssetPrice.objects.filter(asset_id=pos["asset"]).order_by("-date", "kind").first()
-            )
-            if price_row is None:
-                continue
 
-            shares = pos["net_shares"]
-            if asset.currency == "CNY":
-                market_value = shares * price_row.price
-            else:
-                fx_row = (
-                    FxRate.objects.filter(base=asset.currency, quote="CNY")
-                    .order_by("-date")
-                    .first()
+def _calc_total_market_value(user: User) -> _MarketValueResult:
+    """汇总已确认持仓的 CNY 市值，同时统计缺价与缺汇率行数。
+
+    五个口径要点：
+    1. 净份额用 ``Case/When`` 区分正负方向，而不是 ``Sum(shares)``；
+    2. 价格按场所取 kind（场内 → close，场外 → nav）；
+    3. 资产 / 价格 / 汇率批量查询，避免 N+1；
+    4. 缺价或缺汇率行不静默跳过，计入 ``price_missing`` / ``fx_missing``。
+    """
+    # -- 1. 按 (asset, channel, venue) 分组，用 Case/When 算净份额 --
+    pos_list = list(
+        Transaction.objects.filter(user=user, status=Transaction.Status.CONFIRMED)
+        .values("asset", "channel", "venue")
+        .annotate(
+            net_shares=Sum(
+                Case(
+                    # sell 的 shares >=0，需要取反
+                    When(type=Transaction.Type.SELL, then=-F("shares")),
+                    # cash_dividend 始终 share=0，但显式给出 0 以免语义不清
+                    When(type=Transaction.Type.CASH_DIVIDEND, then=Decimal("0")),
+                    # buy / opening_balance / transfer_in / reinvest_dividend 为正
+                    # transfer_out / share_adjustment shares 可能已是负，直接加
+                    default=F("shares"),
+                    output_field=models.DecimalField(max_digits=18, decimal_places=4),
                 )
-                if fx_row is None:
-                    continue
-                market_value = shares * price_row.price * fx_row.rate
-
-            total += market_value
-
-        return total.quantize(Decimal("0.01"))
-
-    @staticmethod
-    def _calc_holding_days(user: User, today: date) -> int:
-        """从首笔已确认交易的交易日到今天的天数。"""
-        first = (
-            Transaction.objects.filter(
-                user=user,
-                status=Transaction.Status.CONFIRMED,
             )
-            .order_by("trade_date")
-            .only("trade_date")
-            .first()
         )
-        if first is None:
-            return 0
-        return (today - first.trade_date).days
+        .filter(net_shares__gt=0)
+        .order_by("asset", "channel", "venue")
+    )
+
+    if not pos_list:
+        return _MarketValueResult(Decimal("0.00"), 0, 0)
+
+    # -- 2. 批量加载资产 --
+    asset_ids = {p["asset"] for p in pos_list}
+    assets_by_id = Asset.objects.in_bulk(asset_ids)
+
+    # -- 3. 批量加载最新价格 (asset, kind) → price --
+    price_rows = (
+        AssetPrice.objects.filter(asset_id__in=asset_ids)
+        .order_by("asset", "kind", "-date")
+        .only("asset_id", "kind", "price", "date")
+    )
+    latest_prices: dict[tuple[int, str], Decimal] = {}
+    for pr in price_rows:
+        key = (pr.asset_id, pr.kind)
+        if key not in latest_prices:
+            latest_prices[key] = pr.price
+
+    # -- 4. 批量加载汇率 --
+    foreign_currencies: set[str] = {
+        a.currency for a in assets_by_id.values() if a.currency != "CNY"
+    }
+    fx_rates: dict[str, FxRate] = {}
+    for cur in foreign_currencies:
+        fx = FxRate.objects.filter(base=cur, quote="CNY").order_by("-date").only("rate").first()
+        if fx is not None:
+            fx_rates[cur] = fx
+
+    # -- 5. 逐行累加市值并统计缺口 --
+    total = Decimal("0.00")
+    price_missing = 0
+    fx_missing = 0
+
+    for pos in pos_list:
+        asset_id = pos["asset"]
+        asset = assets_by_id.get(asset_id)
+        if asset is None:
+            continue
+
+        # 按场所选价格 kind（场内 close、场外 nav）
+        venue = pos["venue"]
+        kind = AssetPrice.Kind.CLOSE if venue == Transaction.Venue.EXCHANGE else AssetPrice.Kind.NAV
+        price = latest_prices.get((asset_id, kind))
+        if price is None:
+            price_missing += 1
+            continue
+
+        shares = cast(Decimal, pos["net_shares"])
+
+        if asset.currency == "CNY":
+            total += shares * price
+        else:
+            fx = fx_rates.get(asset.currency)
+            if fx is None:
+                fx_missing += 1
+                continue
+            total += shares * price * fx.rate
+
+    return _MarketValueResult(
+        total=total.quantize(Decimal("0.01")),
+        price_missing=price_missing,
+        fx_missing=fx_missing,
+    )
+
+
+def _calc_holding_days(user: User, today: date) -> int:
+    """从首笔已确认交易的交易日到今天的天数。"""
+    first = (
+        Transaction.objects.filter(
+            user=user,
+            status=Transaction.Status.CONFIRMED,
+        )
+        .order_by("trade_date")
+        .only("trade_date")
+        .first()
+    )
+    if first is None:
+        return 0
+    return (today - first.trade_date).days

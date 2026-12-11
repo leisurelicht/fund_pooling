@@ -54,3 +54,24 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
                 {"is_default": "默认渠道不能直接取消，请将其他渠道设为默认"}
             )
         return attrs
+
+
+class SummarySerializer(serializers.Serializer[Any]):
+    """总览接口响应结构，供 drf-spectacular 生成 OpenAPI schema。
+
+    本身不参与序列化——SummaryView 手写 dict 返回，只用它声明 schema。
+    """
+
+    total_market_value = serializers.DecimalField(max_digits=20, decimal_places=2)
+    daily_gain = serializers.DecimalField(max_digits=14, decimal_places=2, allow_null=True)
+    daily_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=4, allow_null=True)
+    total_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
+    total_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    cost_basis = serializers.DecimalField(max_digits=20, decimal_places=2)
+    in_transit = serializers.DecimalField(max_digits=14, decimal_places=2)
+    holding_days = serializers.IntegerField(min_value=0)
+    annualized_return = serializers.DecimalField(max_digits=8, decimal_places=4, allow_null=True)
+    price_as_of = serializers.DateField(allow_null=True)
+    fx_as_of = serializers.DateField(allow_null=True)
+    price_missing = serializers.IntegerField(min_value=0)
+    fx_missing = serializers.IntegerField(min_value=0)
