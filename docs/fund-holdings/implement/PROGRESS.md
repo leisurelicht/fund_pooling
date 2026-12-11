@@ -11,7 +11,7 @@
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
 | `02-models` | 10 | 10 | ✅ 已完成 |
 | `02.5-shared-infra` | 6 | 6 | ✅ 已完成 |
-| `03-overview` | 6 | 5 | 🔄 进行中 |
+| `03-overview` | 6 | 6 | ✅ 已完成 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
 | `05-sips` | 7 | 0 | ⬜ 未开始 |
 | `06-asset-detail` | 7 | 0 | ⬜ 未开始 |
@@ -66,7 +66,7 @@
 | 3 | 指标条区域 | ✅ | SummaryStrip.vue：3×2 六格卡片，总资产 34px，涨跌色/汇率缺失提示/上次刷新 HH:MM/骨架屏/窄屏折两列；review 通过 |
 | 4 | 持仓表格 | ✅ | PositionTable.vue：9 列 + sticky 表头/合计行 + 场所胶囊 + 涨跌三编码 + 排序箭头 + 按资产/按渠道切换 + 显示已清仓 + 分页；review 修复：持仓收益排序映射 + 暗色模式遮罩；合计行改由列定义驱动，`totals: false` 的累计收益率/成本价列留空对齐 |
 | 5 | 列设置面板 | ✅ | ColumnSettings.vue：弹出面板 + 15 列开关 + HTML5 拖拽排序 + 重置；useColumnSettings composable（模块级单例 ref 共享状态 + localStorage 持久化）；PositionTable 重构为 visibleColumns 驱动；review 修复：settings ref 从函数作用域提升为模块级单例 |
-| 6 | 记一笔浮层（基础） | ⬜ | 骨架，逻辑在 04 补全 |
+| 6 | 记一笔浮层（基础） | ✅ | RecordEntry.vue：FAB 右下角固定 + Teleport 浮层 + 6 种交易类型下拉驱动不同表单骨架（字段全 disabled，仅类型可选择）；defineExpose 暴露 open() 供 PositionTable 工具栏按钮触发；遮罩关闭重置表单；review 通过，15 项全 PASS |
 
 ## `04-transactions` — 交易
 
