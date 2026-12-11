@@ -62,21 +62,6 @@ function gainColorClass(val: string | null | undefined): string {
   return ''
 }
 
-/**
- * 涨跌金额 + 百分比。
- *
- * 百分比为 null 时（如 cost_basis 为 0、缺昨日快照）只显示金额，
- * 不能把 '--' 拼在金额后面，否则会出现「¥0.00 --」这种半截字符串。
- */
-function fmtGainWithPct(
-  amount: string | null | undefined,
-  pct: string | null | undefined,
-): string {
-  const money = fmtSignedMoney(amount)
-  if (pct == null || pct === '') return money
-  return `${money} ${fmtPct(pct)}`
-}
-
 /** YYYY-MM-DD → 本地日期（如「12月11日」）。 */
 function fmtDate(val: string | null | undefined): string {
   if (val == null || val === '') return '--'
@@ -99,7 +84,12 @@ function fmtTime(d: Date): string {
 /** 六个指标项的配置，value 从 summary 上取值。 */
 interface MetricDef {
   label: string
+  /** 主数值，显示在下方。 */
   value: () => string
+  /** 可选的上方百分比（涨跌类指标用），为 null 时不渲染该行。 */
+  pct?: () => string | null
+  /** 可选的最下方灰色小字说明（如涨跌为空的原因）。 */
+  hint?: () => string | null
   size: 'lg' | 'md'
   /** 可选的颜色 class。 */
   colorClass?: () => string
@@ -124,14 +114,28 @@ const metrics = computed<MetricDef[]>(() => {
       value: () => {
         // 没有快照时整体无涨跌可言
         if (s.daily_gain == null) return '--'
-        return fmtGainWithPct(s.daily_gain, s.daily_gain_pct)
+        return fmtSignedMoney(s.daily_gain)
+      },
+      pct: () => {
+        if (s.daily_gain == null || s.daily_gain_pct == null) return null
+        return fmtPct(s.daily_gain_pct)
+      },
+      hint: () => {
+        // 涨跌为空时，把后端给出的原因显示成灰色小字
+        if (s.daily_gain != null) return null
+        return s.daily_gain_reason
       },
       size: 'md',
       colorClass: () => gainColorClass(s.daily_gain),
     },
     {
       label: '累计收益',
-      value: () => fmtGainWithPct(s.total_gain, s.total_gain_pct),
+      value: () => fmtSignedMoney(s.total_gain),
+      pct: () => {
+        // cost_basis 为 0 时后端返回 null（0/0 无定义），此时不显示百分比行
+        if (s.total_gain_pct == null) return null
+        return fmtPct(s.total_gain_pct)
+      },
       size: 'md',
       colorClass: () => gainColorClass(s.total_gain),
     },
@@ -172,7 +176,9 @@ function goSettings(): void {
           :class="n === 1 ? 'strip__metric--lg' : ''"
         >
           <span class="strip__label strip__label--skeleton" />
-          <span class="strip__value strip__value--skeleton" />
+          <span class="strip__figures">
+            <span class="strip__value strip__value--skeleton" />
+          </span>
         </div>
       </template>
 
@@ -188,7 +194,11 @@ function goSettings(): void {
           ]"
         >
           <span class="strip__label">{{ m.label }}</span>
-          <span class="strip__value">{{ m.value() }}</span>
+          <span class="strip__figures">
+            <span v-if="m.pct?.()" class="strip__pct">{{ m.pct() }}</span>
+            <span class="strip__value">{{ m.value() }}</span>
+            <span v-if="m.hint?.()" class="strip__hint">{{ m.hint() }}</span>
+          </span>
         </div>
       </template>
     </div>
@@ -251,38 +261,80 @@ function goSettings(): void {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 16px 18px;
+  padding: 16px 20px 14px;
   background: var(--surface);
+  /* 数值贴右下角：标签留在左上，数值由 auto 边距推到右下 */
+  min-height: 96px;
+  /* 防止数值把 grid 轨道撑宽，导致整列被 .strip__card 的 overflow:hidden 裁掉 */
+  min-width: 0;
 }
 
 .strip__label {
-  font-size: 12px;
+  align-self: flex-start;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-muted);
   line-height: 1.2;
 }
 
-.strip__value {
-  font-size: 19px;
-  font-weight: 600;
+/* 数值块：整体贴右下角，内部纵向排列「百分比 → 数值」 */
+.strip__figures {
+  margin-top: auto;
+  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  max-width: 100%;
   color: var(--text-strong);
+}
+
+.strip__pct {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/* 数值为 -- 时的原因说明：灰色小字，不继承涨跌色 */
+.strip__hint {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.strip__value {
+  font-size: 22px;
+  font-weight: 600;
+  color: inherit;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
-  white-space: nowrap;
+  /* 放得下不换行；放不下就换行，避免在中等宽度被格子裁掉 */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .strip__metric--lg .strip__value {
-  font-size: 34px;
+  font-size: 40px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-/* 涨跌色 */
-.strip__gain--up .strip__value {
+/* 涨跌色：整块（含百分比）统一染色 */
+.strip__gain--up .strip__figures {
   color: var(--up);
 }
 
-.strip__gain--down .strip__value {
+.strip__gain--down .strip__figures {
   color: var(--down);
 }
 
@@ -300,6 +352,7 @@ function goSettings(): void {
 }
 
 .strip__label--skeleton {
+  align-self: flex-start;
   width: 48px;
   height: 14px;
 }
@@ -307,12 +360,11 @@ function goSettings(): void {
 .strip__value--skeleton {
   width: 120px;
   height: 26px;
-  margin-top: 2px;
 }
 
 .strip__metric--lg .strip__value--skeleton {
   width: 180px;
-  height: 38px;
+  height: 34px;
 }
 
 @keyframes strip-skeleton-pulse {
@@ -329,8 +381,8 @@ function goSettings(): void {
   align-items: center;
   flex-wrap: wrap;
   gap: 0;
-  padding: 8px 4px 0;
-  font-size: 12px;
+  padding: 10px 4px 0;
+  font-size: 13px;
   color: var(--text-muted);
 }
 
@@ -351,7 +403,7 @@ function goSettings(): void {
   border-radius: 8px;
   border: 1px solid var(--warning-soft, rgba(245, 158, 11, 0.18));
   background: var(--warning-soft, rgba(245, 158, 11, 0.1));
-  font-size: 13px;
+  font-size: 14px;
   color: var(--warning, #d97706);
 }
 
@@ -360,7 +412,7 @@ function goSettings(): void {
   padding: 0;
   border: none;
   background: transparent;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: inherit;
   cursor: pointer;
@@ -385,7 +437,7 @@ function goSettings(): void {
   border-radius: 8px;
   border: 1px solid var(--error-soft, rgba(239, 68, 68, 0.15));
   background: var(--error-soft, rgba(239, 68, 68, 0.08));
-  font-size: 13px;
+  font-size: 14px;
   color: var(--error, #ef4444);
 }
 
@@ -394,7 +446,7 @@ function goSettings(): void {
   padding: 0;
   border: none;
   background: transparent;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: inherit;
   cursor: pointer;
@@ -416,7 +468,8 @@ function goSettings(): void {
   }
 
   .strip__metric {
-    padding: 14px 14px;
+    padding: 12px 14px;
+    min-height: 78px;
   }
 
   .strip__metric--lg .strip__value {
@@ -425,6 +478,14 @@ function goSettings(): void {
 
   .strip__value {
     font-size: 17px;
+  }
+
+  .strip__pct {
+    font-size: 13px;
+  }
+
+  .strip__hint {
+    font-size: 10.5px;
   }
 }
 
@@ -439,6 +500,10 @@ function goSettings(): void {
 
   .strip__value {
     font-size: 15px;
+  }
+
+  .strip__pct {
+    font-size: 12px;
   }
 }
 </style>

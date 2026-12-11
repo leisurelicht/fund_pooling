@@ -92,6 +92,8 @@ export interface Summary {
   total_market_value: string
   daily_gain: string | null
   daily_gain_pct: string | null
+  /** 当日涨跌为空的原因（缺价 / 缺汇率 / 转移日 / 无前序快照），有值时前端展示为灰色提示。 */
+  daily_gain_reason: string | null
   total_gain: string
   /** cost_basis 为 0（空账户）时后端返回 null：0/0 的收益率无定义。 */
   total_gain_pct: string | null
@@ -156,6 +158,7 @@ export interface PositionTotals {
   remaining_cost: string
   holding_gain: string
   holding_gain_pct: string
+  realized_gain: string
   missing_price: number
   missing_fx: number
 }
