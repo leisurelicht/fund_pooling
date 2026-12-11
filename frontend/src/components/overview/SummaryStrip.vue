@@ -102,7 +102,7 @@ const metrics = computed<MetricDef[]>(() => {
       { label: '总资产', value: () => '--', size: 'lg' },
       { label: '今日涨跌', value: () => '--', size: 'md' },
       { label: '累计收益', value: () => '--', size: 'md' },
-      { label: '成本基础', value: () => '--', size: 'md' },
+      { label: '剩余持仓成本', value: () => '--', size: 'md' },
       { label: '在途资金', value: () => '--', size: 'md' },
       { label: '持仓天数', value: () => '--', size: 'md' },
     ]
@@ -132,14 +132,13 @@ const metrics = computed<MetricDef[]>(() => {
       label: '累计收益',
       value: () => fmtSignedMoney(s.total_gain),
       pct: () => {
-        // cost_basis 为 0 时后端返回 null（0/0 无定义），此时不显示百分比行
         if (s.total_gain_pct == null) return null
-        return fmtPct(s.total_gain_pct)
+        return `自建账起 ${fmtPct(s.total_gain_pct)}`
       },
       size: 'md',
       colorClass: () => gainColorClass(s.total_gain),
     },
-    { label: '成本基础', value: () => fmtMoney(s.cost_basis), size: 'md' },
+    { label: '剩余持仓成本', value: () => fmtMoney(s.cost_basis), size: 'md' },
     { label: '在途资金', value: () => fmtMoney(s.in_transit), size: 'md' },
     { label: '持仓天数', value: () => `${s.holding_days} 天`, size: 'md' },
   ]

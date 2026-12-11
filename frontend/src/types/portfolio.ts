@@ -45,13 +45,16 @@ export interface Transaction {
   type: TransactionType
   trade_date: string
   confirm_date?: string | null
-  amount: string
+  amount: string | null
+  confirmed_amount?: string | null
+  net_proceeds?: string | null
+  failed_on?: string | null
   fx_rate: string
   shares?: string | null
   nav?: string | null
-  fee: string
+  fee: string | null
   realized_gain?: string | null
-  status: 'pending' | 'confirmed' | 'voided'
+  status: 'pending' | 'confirmed' | 'failed' | 'voided'
   source: 'manual' | 'sip'
   sip_plan_id?: number | null
   transfer_group?: string | null
@@ -69,7 +72,8 @@ export interface Position {
   venue: Venue
   currency: Currency
   shares: string
-  cost_per_share: string
+  available_shares: string
+  cost_per_share: string | null
   remaining_cost: string
   remaining_cost_original: string
   cost_fx_rate: string
@@ -83,7 +87,14 @@ export interface Position {
   realized_gain: string
   holding_days: number
   weight: string
-  fee_total: string
+  fee_total: string | null
+  missing_fee_count: number
+}
+
+export interface ChannelSubtotal {
+  channel_id: number
+  channel_name: string
+  subtotal: PositionTotals
 }
 
 // ---------- 总览 ----------
@@ -95,7 +106,7 @@ export interface Summary {
   /** 当日涨跌为空的原因（缺价 / 缺汇率 / 转移日 / 无前序快照），有值时前端展示为灰色提示。 */
   daily_gain_reason: string | null
   total_gain: string
-  /** cost_basis 为 0（空账户）时后端返回 null：0/0 的收益率无定义。 */
+  /** 自建账起累计收益率，累计投入成本为零时为空。 */
   total_gain_pct: string | null
   cost_basis: string
   in_transit: string

@@ -1,6 +1,6 @@
 import { computed, onMounted, ref } from 'vue'
 import { fetchPositions } from '@/api/portfolio'
-import type { Position, PositionTotals } from '@/types/portfolio'
+import type { ChannelSubtotal, Position, PositionTotals } from '@/types/portfolio'
 
 /** 可排序的列名（对应服务端 ordering 白名单）。 */
 type SortableColumn =
@@ -38,6 +38,7 @@ const PAGE_SIZE = 20
  */
 export function usePositions() {
   const positions = ref<Position[]>([])
+  const channelGroups = ref<ChannelSubtotal[]>([])
   const totals = ref<PositionTotals | null>(null)
   const loading = ref(true)
   const error = ref<string | null>(null)
@@ -53,7 +54,7 @@ export function usePositions() {
 
   /** 是否还有更多页。 */
   const hasMore = computed(() => {
-    return currentPage.value * PAGE_SIZE < totalCount.value
+    return currentPage.value * pageSize.value < totalCount.value
   })
 
   /** 是否展示已清仓持仓（include_zero 参数）。 */
@@ -61,6 +62,8 @@ export function usePositions() {
 
   /** 分组方式：asset（按资产）或 channel（按渠道）。 */
   const groupBy = ref<'asset' | 'channel'>('asset')
+
+  const pageSize = computed(() => groupBy.value === 'channel' ? 1 : PAGE_SIZE)
 
   /**
    * 根据当前排序与页码构建请求参数。
@@ -71,7 +74,7 @@ export function usePositions() {
     return {
       ordering,
       page: String(currentPage.value),
-      page_size: String(PAGE_SIZE),
+      page_size: String(pageSize.value),
       include_zero: includeZero.value ? '1' : '0',
       group: groupBy.value,
     }
@@ -107,18 +110,23 @@ export function usePositions() {
   /**
    * 请求服务端并更新本地状态。
    */
+  let requestVersion = 0
   async function refresh(): Promise<void> {
+    const version = ++requestVersion
     try {
       loading.value = true
       error.value = null
       const data = await fetchPositions(buildParams())
+      if (version !== requestVersion) return
+      channelGroups.value = data.channel_groups ?? []
       positions.value = data.results
       totals.value = data.totals
       totalCount.value = data.count
     } catch (e) {
+      if (version !== requestVersion) return
       error.value = e instanceof Error ? e.message : '加载持仓数据失败'
     } finally {
-      loading.value = false
+      if (version === requestVersion) loading.value = false
     }
   }
 
@@ -170,6 +178,8 @@ export function usePositions() {
 
   return {
     positions,
+    channelGroups,
+    pageSize,
     totals,
     loading,
     error,

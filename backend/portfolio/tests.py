@@ -591,11 +591,8 @@ class PositionReplayTests(TestCase):
         rows, _ = calculate_positions(self.user)
 
         r = rows[0]
-        # holding_gain=0, realized_gain=50, opening_realized_gain=200
-        # cumulative = (0 + 50 - 200) / 1000 * 100 = -15%
-        cumulative = r.cumulative_gain_pct
-        assert cumulative is not None
-        self.assertAlmostEqual(cumulative, Decimal("-15.00"), places=2)
+        self.assertEqual(r.realized_gain, Decimal("250.00"))
+        self.assertEqual(r.cumulative_gain_pct, Decimal("5.00"))
 
     # -- 多 bucket --
 

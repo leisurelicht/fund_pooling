@@ -1,6 +1,7 @@
 """交易流水：持仓与成本收益重放的唯一事实来源。"""
 
 from decimal import Decimal
+from typing import Any
 
 from django.conf import settings
 from django.db import models
@@ -49,12 +50,17 @@ class Transaction(models.Model):
     trade_date = models.DateField()
     confirm_date = models.DateField(null=True, blank=True)
 
-    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    confirmed_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    net_proceeds = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    failed_on = models.DateField(null=True, blank=True)
     fx_rate = models.DecimalField(max_digits=18, decimal_places=6, default=Decimal("1.0"))
 
-    shares = models.DecimalField(max_digits=18, decimal_places=4)
+    shares = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
     nav = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
-    fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    fee = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True, default=Decimal("0.00")
+    )
 
     realized_gain = models.DecimalField(
         max_digits=18,
@@ -79,6 +85,7 @@ class Transaction(models.Model):
 
         PENDING = "pending", "待确认"
         CONFIRMED = "confirmed", "已确认"
+        FAILED = "failed", "整笔失败"
         VOIDED = "voided", "已撤销"
 
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
@@ -110,6 +117,68 @@ class Transaction(models.Model):
             models.Index(fields=["transfer_group"]),
         ]
         constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__isnull=False)
+                | Q(type="sell", venue="otc", status__in=["pending", "voided"]),
+                name="amount_required_except_otc_sell",
+            ),
+            models.CheckConstraint(
+                condition=Q(shares__isnull=False)
+                | (Q(type="buy", venue="otc") & ~Q(status="confirmed")),
+                name="settled_transaction_requires_shares",
+            ),
+            models.CheckConstraint(
+                condition=Q(fee__isnull=False) | Q(type="sell", venue="otc"),
+                name="fee_required_except_otc_sell",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status="confirmed", type="sell", fee__isnull=True)
+                | Q(net_proceeds__isnull=False),
+                name="settled_sell_requires_fee_or_net",
+            ),
+            models.CheckConstraint(
+                condition=Q(confirmed_amount__isnull=True)
+                | Q(
+                    type="buy",
+                    venue="otc",
+                    confirmed_amount__gte=0,
+                    confirmed_amount__lte=models.F("amount"),
+                ),
+                name="valid_subscription_amount",
+            ),
+            models.CheckConstraint(condition=Q(net_proceeds__gte=0), name="net_non_negative"),
+            models.CheckConstraint(
+                condition=~Q(status="failed")
+                | (
+                    Q(
+                        venue="otc",
+                        failed_on__isnull=False,
+                        failed_on__gte=models.F("trade_date"),
+                        confirm_date__isnull=True,
+                    )
+                    & (
+                        Q(
+                            type="buy",
+                            amount__gt=0,
+                            confirmed_amount__isnull=False,
+                            confirmed_amount=0,
+                        )
+                        | Q(
+                            type="sell",
+                            shares__gt=0,
+                            amount__isnull=False,
+                            amount=0,
+                            fee__isnull=False,
+                            fee=0,
+                            confirmed_amount__isnull=True,
+                            nav__isnull=True,
+                            net_proceeds=0,
+                            net_proceeds__isnull=False,
+                        )
+                    )
+                ),
+                name="valid_failed_otc_transaction",
+            ),
             models.CheckConstraint(condition=models.Q(amount__gte=0), name="amount_non_negative"),
             models.CheckConstraint(condition=models.Q(fee__gte=0), name="fee_non_negative"),
             models.CheckConstraint(
@@ -129,5 +198,105 @@ class Transaction(models.Model):
             ),
         ]
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Default an unreported OTC redemption fee to unknown on new applications."""
+        if (
+            not args
+            and kwargs.get("type") == self.Type.SELL
+            and kwargs.get("venue") == self.Venue.OTC
+        ):
+            kwargs.setdefault("fee", None)
+        super().__init__(*args, **kwargs)
+
     def __str__(self) -> str:
         return f"{self.user.username} {self.type} {self.asset.code} {self.trade_date}"
+
+
+class RedemptionReceipt(models.Model):
+    """One settled fill of an OTC redemption application, in the asset currency."""
+
+    class Remainder(models.TextChoices):
+        """Platform disposition of the unfilled shares."""
+
+        COMPLETE = "complete", "全部成交"
+        CANCEL = "cancel", "余量取消"
+        DEFER = "defer", "余量延期"
+
+    transaction = models.ForeignKey(Transaction, on_delete=models.CASCADE, related_name="receipts")
+    client_request_id = models.UUIDField()
+    confirm_date = models.DateField()
+    shares = models.DecimalField(max_digits=18, decimal_places=4)
+    nav = models.DecimalField(max_digits=12, decimal_places=4)
+    amount = models.DecimalField(max_digits=18, decimal_places=2)
+    fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    net_proceeds = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    fx_rate = models.DecimalField(max_digits=18, decimal_places=6)
+    remainder = models.CharField(max_length=8, choices=Remainder.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        """Identify retries within the same application and validate settlement values."""
+
+        ordering = ["confirm_date", "created_at", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["transaction", "client_request_id"], name="unique_redemption_receipt"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    shares__gt=0,
+                    nav__gt=0,
+                    amount__gte=0,
+                    fx_rate__gt=0,
+                    net_proceeds__gte=0,
+                    fee__gte=0,
+                )
+                & (Q(fee__isnull=False) | Q(net_proceeds__isnull=False)),
+                name="valid_receipt_amounts",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.transaction_id} {self.confirm_date} {self.shares}"
+
+
+class SIPStatusChange(models.Model):
+    """A verifiable state transition of an individual SIP deduction."""
+
+    transaction = models.ForeignKey(
+        Transaction, on_delete=models.CASCADE, related_name="status_changes"
+    )
+    previous_status = models.CharField(max_length=12, choices=Transaction.Status.choices)
+    new_status = models.CharField(max_length=12, choices=Transaction.Status.choices)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+    replacement = models.ForeignKey(
+        Transaction,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="replaced_changes",
+    )
+
+    def __str__(self) -> str:
+        return f"{self.transaction_id} {self.previous_status} → {self.new_status}"
+
+
+class SIPReconciliation(models.Model):
+    """The user's platform-statement decision for one void operation and its replacement."""
+
+    class Decision(models.TextChoices):
+        """Which platform deductions occurred."""
+
+        ORIGINAL = "original", "仅原笔扣款"
+        REPLACEMENT = "replacement", "仅补位扣款"
+        BOTH = "both", "两笔均扣款"
+
+    change = models.OneToOneField(
+        SIPStatusChange, on_delete=models.CASCADE, related_name="reconciliation"
+    )
+    decision = models.CharField(max_length=12, choices=Decision.choices)
+    client_request_id = models.UUIDField()
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f"{self.change_id} {self.decision}"

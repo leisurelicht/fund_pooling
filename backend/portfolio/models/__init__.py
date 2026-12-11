@@ -9,7 +9,12 @@ from portfolio.models.channel import Channel
 from portfolio.models.fx import FxRate
 from portfolio.models.sip import SIPPlan
 from portfolio.models.snapshot import DailySnapshot, TradingHoliday, UserSettings
-from portfolio.models.transaction import Transaction
+from portfolio.models.transaction import (
+    RedemptionReceipt,
+    SIPReconciliation,
+    SIPStatusChange,
+    Transaction,
+)
 
 __all__ = [
     "Asset",
@@ -17,7 +22,10 @@ __all__ = [
     "Channel",
     "DailySnapshot",
     "FxRate",
+    "RedemptionReceipt",
     "SIPPlan",
+    "SIPReconciliation",
+    "SIPStatusChange",
     "TradingHoliday",
     "Transaction",
     "UserSettings",

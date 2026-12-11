@@ -287,8 +287,7 @@ class Command(BaseCommand):
         """写入托管转出的源渠道交易：一笔 opening_balance + 一笔 sell。
 
         sell 的 amount 取 ``legacy_shares × legacy_sell_nav``，费用为零。
-        持仓重放完后源渠道份额归零，其已实现收益会被跨渠道归集到主渠道的
-        累计收益率中。
+        持仓重放后源渠道份额归零，其已实现收益仍计入按资产合并的累计收益。
         """
         assert fund.legacy_shares is not None
         assert fund.legacy_sell_nav is not None

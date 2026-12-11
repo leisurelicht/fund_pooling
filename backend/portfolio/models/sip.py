@@ -46,6 +46,7 @@ class SIPPlan(models.Model):
         default=OnNonTrading.POSTPONE,
     )
 
+    last_resumed_on = models.DateField(null=True, blank=True)
     start_date = models.DateField()
 
     class EndType(models.TextChoices):

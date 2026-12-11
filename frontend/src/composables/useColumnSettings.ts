@@ -31,7 +31,7 @@ const ALL_COLUMNS: ColumnDef[] = [
   { key: 'market_value', label: '市值', sortable: true, align: 'right', format: 'money' },
   { key: 'holding_gain', label: '持仓收益', sortable: true, align: 'right', format: 'signedMoney' },
   { key: 'holding_gain_pct', label: '收益率', sortable: true, align: 'right', format: 'pct' },
-  { key: 'cumulative_gain_pct', label: '累计收益率', sortable: false, align: 'right', format: 'pct', totals: false },
+  { key: 'cumulative_gain_pct', label: '自建账起累计收益率', sortable: false, align: 'right', format: 'pct', totals: false },
   { key: 'cost_per_share', label: '成本价', sortable: false, align: 'right', format: 'money', totals: false },
   // 以下默认隐藏
   { key: 'remaining_cost', label: '成本', sortable: false, align: 'right', format: 'money', defaultVisible: false },
@@ -39,7 +39,7 @@ const ALL_COLUMNS: ColumnDef[] = [
   { key: 'realized_gain', label: '已实现收益', sortable: false, align: 'right', format: 'signedMoney', defaultVisible: false },
   { key: 'holding_days', label: '天数', sortable: false, align: 'right', format: 'days', defaultVisible: false },
   { key: 'weight', label: '占比', sortable: false, align: 'right', format: 'pct', defaultVisible: false },
-  { key: 'fee_total', label: '费用', sortable: false, align: 'right', format: 'money', defaultVisible: false },
+  { key: 'fee_total', label: '累计手续费', sortable: false, align: 'right', format: 'money', defaultVisible: false },
 ]
 
 const STORAGE_KEY = 'portfolio-columns'

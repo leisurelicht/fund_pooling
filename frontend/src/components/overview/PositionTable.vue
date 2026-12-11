@@ -11,6 +11,8 @@ import type { Position } from '@/types/portfolio'
 const router = useRouter()
 const {
   positions,
+  channelGroups,
+  pageSize,
   totals,
   loading,
   error,
@@ -27,7 +29,10 @@ const {
   setGroupBy,
 } = usePositions()
 
-const { visibleColumns } = useColumnSettings()
+const { visibleColumns: selectedColumns } = useColumnSettings()
+const visibleColumns = computed(() => groupBy.value === 'channel'
+  ? selectedColumns.value.filter(col => col.key !== 'channel_name')
+  : selectedColumns.value)
 
 /** 列设置面板开关。 */
 const colsOpen = ref(false)
@@ -109,6 +114,13 @@ function gainArrow(val: string | null | undefined): string {
 // ---------------------------------------------------------------------------
 
 function cellValue(row: Position, col: ColumnDef): string {
+  if (col.key === 'fee_total') {
+    const missing = row.missing_fee_count
+    if (row.fee_total === null) return `未提供（${missing} 笔）`
+    const unit = row.currency === 'CNY' ? '元' : row.currency
+    const known = `${row.fee_total} ${unit}`
+    return missing ? `已知 ${known}（${missing} 笔未提供）` : known
+  }
   const raw = (row as unknown as Record<string, unknown>)[col.key] as string | null | undefined
   switch (col.format) {
     case 'money':
@@ -163,7 +175,14 @@ const totalsGainPctClass = computed(() => {
 // 分页
 // ---------------------------------------------------------------------------
 
-const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / 20)))
+const sections = computed(() => channelGroups.value.length
+  ? channelGroups.value.map(group => ({
+      group,
+      rows: positions.value.filter(row => row.channel_id === group.channel_id),
+    }))
+  : [{ group: null, rows: positions.value }])
+
+const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / pageSize.value)))
 
 // ---------------------------------------------------------------------------
 // 行点击跳转资产详情
@@ -257,27 +276,41 @@ function goAsset(code: string): void {
           </tr>
         </thead>
         <tbody>
-          <tr
-            v-for="row in positions"
-            :key="`${row.asset_code}-${row.channel_id ?? 'x'}-${row.venue}`"
-            class="pt__row"
-            @click="goAsset(row.asset_code)"
-          >
-            <td
-              v-for="col in visibleColumns"
-              :key="col.key"
-              :class="cellClass(row, col)"
+          <template v-for="section in sections" :key="section.group?.channel_id ?? 'all'">
+            <tr v-if="section.group" class="pt__channel">
+              <th :colspan="visibleColumns.length" scope="rowgroup">
+                {{ section.group.channel_name }}
+              </th>
+            </tr>
+            <tr
+              v-for="row in section.rows"
+              :key="`${row.asset_code}-${row.channel_id ?? 'x'}-${row.venue}`"
+              class="pt__row"
+              :class="{ 'pt__row--closed': Number(row.shares) === 0 }"
+              @click="goAsset(row.asset_code)"
             >
-              <template v-if="col.format === 'capsule'">
-                <span class="pt__capsule" :class="`pt__capsule--${row.venue}`">
-                  {{ venueLabel(row.venue) }}
-                </span>
-              </template>
-              <template v-else>
-                {{ cellValue(row, col) }}
-              </template>
-            </td>
-          </tr>
+              <td
+                v-for="col in visibleColumns"
+                :key="col.key"
+                :class="cellClass(row, col)"
+              >
+                <template v-if="col.format === 'capsule'">
+                  <span class="pt__capsule" :class="`pt__capsule--${row.venue}`">
+                    {{ venueLabel(row.venue) }}
+                  </span>
+                </template>
+                <template v-else>
+                  {{ cellValue(row, col) }}
+                </template>
+              </td>
+            </tr>
+            <tr v-if="section.group" class="pt__channel">
+              <td :colspan="visibleColumns.length">
+                市值小计 {{ fmtMoney(section.group.subtotal.market_value) }}
+                · 持仓收益 {{ fmtSignedMoney(section.group.subtotal.holding_gain) }}
+              </td>
+            </tr>
+          </template>
         </tbody>
         <tfoot class="pt__tfoot">
           <tr v-if="totals">
@@ -321,7 +354,7 @@ function goAsset(code: string): void {
     <!-- ================================================================ -->
     <!-- 分页                                                             -->
     <!-- ================================================================ -->
-    <div v-if="totalCount > 20" class="pt__pagination">
+    <div v-if="totalPages > 1" class="pt__pagination">
       <button
         class="pt__page-btn"
         type="button"
@@ -614,6 +647,16 @@ td:first-child {
 .pt__tfoot tr {
   background: var(--surface-muted);
   border-top: 2px solid var(--border-strong);
+}
+
+.pt__row--closed {
+  opacity: 0.65;
+}
+
+.pt__channel th,
+.pt__channel td {
+  text-align: left;
+  padding: 8px 12px;
 }
 
 .pt__totals-cell {

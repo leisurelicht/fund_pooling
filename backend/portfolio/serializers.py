@@ -92,6 +92,7 @@ class PositionSerializer(serializers.Serializer[Any]):
     venue = serializers.CharField(max_length=16)
     currency = serializers.CharField(max_length=3)
     shares = serializers.DecimalField(max_digits=18, decimal_places=4)
+    available_shares = serializers.DecimalField(max_digits=18, decimal_places=4)
     cost_per_share = serializers.DecimalField(max_digits=18, decimal_places=4, allow_null=True)
     remaining_cost = serializers.DecimalField(max_digits=20, decimal_places=2)
     remaining_cost_original = serializers.DecimalField(max_digits=20, decimal_places=2)
@@ -108,7 +109,8 @@ class PositionSerializer(serializers.Serializer[Any]):
     realized_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     holding_days = serializers.IntegerField(min_value=0)
     weight = serializers.DecimalField(max_digits=5, decimal_places=2, allow_null=True)
-    fee_total = serializers.DecimalField(max_digits=18, decimal_places=2)
+    fee_total = serializers.DecimalField(max_digits=18, decimal_places=2, allow_null=True)
+    missing_fee_count = serializers.IntegerField(min_value=0)
 
 
 class PositionTotalsSerializer(serializers.Serializer[Any]):
@@ -124,6 +126,14 @@ class PositionTotalsSerializer(serializers.Serializer[Any]):
     missing_fx = serializers.IntegerField(min_value=0)
 
 
+class ChannelSubtotalSerializer(serializers.Serializer[Any]):
+    """Subtotal for a whole channel on the current page."""
+
+    channel_id = serializers.IntegerField()
+    channel_name = serializers.CharField()
+    subtotal = PositionTotalsSerializer()
+
+
 class PositionPaginatedResponseSerializer(serializers.Serializer[Any]):
     """持仓分页响应信封，供 drf-spectacular 生成正确的 OpenAPI schema。
 
@@ -134,6 +144,7 @@ class PositionPaginatedResponseSerializer(serializers.Serializer[Any]):
     count = serializers.IntegerField(min_value=0)
     next = serializers.CharField(allow_null=True)
     previous = serializers.CharField(allow_null=True)
+    channel_groups = ChannelSubtotalSerializer(many=True, required=False)
     results = PositionSerializer(many=True)
     totals = PositionTotalsSerializer()
 

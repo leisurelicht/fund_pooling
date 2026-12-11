@@ -8,9 +8,9 @@
 
 口径以架构文档 §3.8 为唯一来源：
 
-    净流入 = Σ(buy 金额 + 手续费，含 pending，按 trade_date)
-           − Σ(sell 到账 − 手续费，按 confirm_date)      CNY 折算
-    在途   = Σ(pending buy 金额)                          CNY
+    净流入 = Σ(买入实扣金额，含费，按付款日)
+           − Σ(净赎回款及应退款，按回单日)      CNY 折算
+    在途   = Σ(截至当日已付款尚未确认或退款的金额)                          CNY
     当日收益 = (今日市值 + 今日在途) − (昨日市值 + 昨日在途)
              + 当日现金分红 − 当日净流入 − 当日转移手续费
 
@@ -30,13 +30,11 @@ from typing import Any
 
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.db import models
 from django.utils import timezone
 
+from portfolio.domain.ledger import CENT, load_ledger
 from portfolio.domain.position import calculate_positions
-from portfolio.models import DailySnapshot, Transaction
-
-ZERO = Decimal("0.00")
+from portfolio.models import DailySnapshot
 
 # daily_gain_reason 的文案（最多 64 字符，见 DailySnapshot.daily_gain_reason）
 # 前端会原样展示在「今日涨跌」的 -- 下方，因此保持简短。
@@ -117,14 +115,13 @@ class Command(BaseCommand):
             return False
 
         # ---- 持仓聚合（与总览 / 持仓表格同一套重放实现）----
-        _rows, totals = calculate_positions(user, day, include_zero=True)
-
-        # ---- 资金口径 ----
-        in_transit = self._in_transit(user, day)
-        net_inflow = self._net_inflow(user, day)
-        dividend = self._cash_dividend(user, day)
-        has_transfer = self._has_transfer(user, day)
-        transfer_fee = self._transfer_fee(user, day)
+        ledger = load_ledger(user, day)
+        _, totals = calculate_positions(user, day, group="asset", ledger=ledger)
+        in_transit = ledger.in_transit.quantize(CENT)
+        net_inflow = ledger.net_inflow.quantize(CENT)
+        dividend = ledger.cash_dividend
+        has_transfer = ledger.has_transfer
+        transfer_fee = ledger.transfer_fee
 
         # ---- 当日涨跌：判定能否计算，以及原因 ----
         previous = DailySnapshot.objects.filter(user=user, date__lt=day).order_by("-date").first()
@@ -190,81 +187,9 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------
 
     def _in_transit(self, user: User, day: dt.date) -> Decimal:
-        """在途 = Σ(pending buy 金额)，CNY，只算「钱已付、份额未确认」的买入。
-
-        按 ``trade_date__lte=day`` 截止，保证补跑历史日期时得到的是当日的在途。
-        """
-        total = Transaction.objects.filter(
-            user=user,
-            status=Transaction.Status.PENDING,
-            type=Transaction.Type.BUY,
-            trade_date__lte=day,
-        ).aggregate(total=models.Sum(models.F("amount") * models.F("fx_rate")))["total"]
-        return Decimal(total or ZERO).quantize(Decimal("0.01"))
+        """查询结算日仍在途的已扣款金额。"""
+        return load_ledger(user, day).in_transit.quantize(CENT)
 
     def _net_inflow(self, user: User, day: dt.date) -> Decimal:
-        """净流入：买入含手续费按 trade_date，卖出到账（扣手续费）按 confirm_date。
-
-        ``confirm_date`` 允许为空（录入时未必填），此时退回按 ``trade_date``
-        归属——否则份额已经离场、钱却不进净流入，当日涨跌会凭空少一大截。
-        """
-        bought = (
-            Transaction.objects.filter(
-                user=user,
-                type=Transaction.Type.BUY,
-                trade_date=day,
-            )
-            .exclude(status=Transaction.Status.VOIDED)
-            .aggregate(
-                total=models.Sum((models.F("amount") + models.F("fee")) * models.F("fx_rate"))
-            )["total"]
-        )
-        sold = (
-            Transaction.objects.filter(
-                user=user,
-                type=Transaction.Type.SELL,
-                status=Transaction.Status.CONFIRMED,
-            )
-            .filter(
-                models.Q(confirm_date=day) | models.Q(confirm_date__isnull=True, trade_date=day)
-            )
-            .aggregate(
-                total=models.Sum((models.F("amount") - models.F("fee")) * models.F("fx_rate"))
-            )["total"]
-        )
-        return (Decimal(bought or ZERO) - Decimal(sold or ZERO)).quantize(Decimal("0.01"))
-
-    def _cash_dividend(self, user: User, day: dt.date) -> Decimal:
-        """当日现金分红，按除息日（trade_date）计入，CNY。红利再投不进公式。"""
-        total = Transaction.objects.filter(
-            user=user,
-            type=Transaction.Type.CASH_DIVIDEND,
-            status=Transaction.Status.CONFIRMED,
-            trade_date=day,
-        ).aggregate(total=models.Sum(models.F("amount") * models.F("fx_rate")))["total"]
-        return Decimal(total or ZERO).quantize(Decimal("0.01"))
-
-    def _has_transfer(self, user: User, day: dt.date) -> bool:
-        """当日是否发生过转移（场内外切换会改变取价口径）。"""
-        return (
-            Transaction.objects.filter(
-                user=user,
-                type__in=[Transaction.Type.TRANSFER_OUT, Transaction.Type.TRANSFER_IN],
-                trade_date=day,
-            )
-            .exclude(status=Transaction.Status.VOIDED)
-            .exists()
-        )
-
-    def _transfer_fee(self, user: User, day: dt.date) -> Decimal:
-        """当日转移手续费，CNY。"""
-        total = (
-            Transaction.objects.filter(
-                user=user,
-                type__in=[Transaction.Type.TRANSFER_OUT, Transaction.Type.TRANSFER_IN],
-                trade_date=day,
-            )
-            .exclude(status=Transaction.Status.VOIDED)
-            .aggregate(total=models.Sum(models.F("fee") * models.F("fx_rate")))["total"]
-        )
-        return Decimal(total or ZERO).quantize(Decimal("0.01"))
+        """查询结算日实扣减净赎回款及应退款。"""
+        return load_ledger(user, day).net_inflow.quantize(CENT)

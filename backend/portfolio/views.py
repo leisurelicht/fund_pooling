@@ -1,13 +1,11 @@
 """持仓管理 API 接口。"""
 
 import logging
-from datetime import date
 from decimal import Decimal
 from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import models
-from django.db.models import F
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, permissions, status
@@ -17,8 +15,16 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.domain.position import PositionTotals, calculate_positions
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
+from portfolio.domain.ledger import CENT, load_ledger
+from portfolio.domain.position import (
+    PositionRow,
+    PositionTotals,
+    calculate_positions,
+    percentage,
+    position_totals,
+)
+from portfolio.domain.returns import annualized_return
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate
 from portfolio.serializers import (
     AssetSerializer,
     ChannelSerializer,
@@ -228,7 +234,7 @@ class SummaryView(APIView):
         responses={200: SummarySerializer},
         description=(
             "返回总览页所需的全部聚合数字：总市值、当日涨跌（来自快照差分）、累计收益、"
-            "在途金额、持仓天数、年化收益（暂为 null），以及价格/汇率数据新鲜度与缺口计数。"
+            "在途金额、持仓天数、年化收益（现金流样本不足时为空），以及价格/汇率数据新鲜度与缺口计数。"
             "daily_gain_reason 说明当日涨跌为空的原因（缺价 / 缺汇率 / 转移日 / 无前序快照）。"
         ),
     )
@@ -238,7 +244,7 @@ class SummaryView(APIView):
         today = timezone.localdate()
 
         # ---- 快照：当日涨跌与原因 ----
-        latest = DailySnapshot.objects.filter(user=user).order_by("-date").first()
+        latest = DailySnapshot.objects.filter(user=user, date__lte=today).order_by("-date").first()
 
         daily_gain: str | None = None
         daily_gain_pct: str | None = None
@@ -253,32 +259,29 @@ class SummaryView(APIView):
                 daily_gain_reason = latest.daily_gain_reason or None
 
         # ---- 持仓聚合：与持仓表格同一套算法 ----
-        rows, totals = calculate_positions(user, today, include_zero=True)
-
-        # 累计收益 = 持仓浮盈 + 已实现收益（含已清仓行的历史收益）
+        ledger = load_ledger(user, today)
+        held_rows, totals = calculate_positions(user, today, group="asset", ledger=ledger)
         total_gain = totals.holding_gain + totals.realized_gain
-        cost_basis = totals.remaining_cost
-
-        total_gain_pct: str | None
-        if cost_basis > 0:
-            total_gain_pct = str(round(total_gain / cost_basis * 100, 2))
-        else:
-            total_gain_pct = None
-
-        # ---- 在途：pending 买入的金额（钱已付、份额未确认）----
-        pending_total = Transaction.objects.filter(
-            user=user,
-            status=Transaction.Status.PENDING,
-            type=Transaction.Type.BUY,
-        ).aggregate(total=models.Sum(F("amount") * F("fx_rate")))["total"]
-        in_transit = (pending_total or Decimal("0.00")).quantize(Decimal("0.01"))
-
-        # ---- 持仓天数 ----
-        holding_days = _calc_holding_days(user, today)
-
-        # ---- 数据新鲜度 ----
-        price_as_of = AssetPrice.objects.aggregate(d=models.Max("date"))["d"]
-        fx_as_of = FxRate.objects.aggregate(d=models.Max("date"))["d"]
+        total_gain_pct = percentage(total_gain - totals.opening_gain, totals.invested_cost)
+        in_transit = ledger.in_transit.quantize(CENT)
+        annualized = None
+        if not totals.missing_price and not totals.missing_fx:
+            annualized = annualized_return(ledger.investor_flows, today, totals.market_value)
+        held_assets = {row.asset_id for row in held_rows}
+        first_buy = min(
+            (
+                event.day
+                for event in ledger.settlements
+                if event.order.asset_id in held_assets
+                and event.order.type in {"opening_balance", "buy"}
+            ),
+            default=today,
+        )
+        holding_days = (today - first_buy).days
+        price_as_of = AssetPrice.objects.filter(date__lte=today).aggregate(d=models.Max("date"))[
+            "d"
+        ]
+        fx_as_of = FxRate.objects.filter(date__lte=today).aggregate(d=models.Max("date"))["d"]
 
         return Response(
             {
@@ -287,11 +290,11 @@ class SummaryView(APIView):
                 "daily_gain_pct": daily_gain_pct,
                 "daily_gain_reason": daily_gain_reason,
                 "total_gain": str(total_gain),
-                "total_gain_pct": total_gain_pct,
-                "cost_basis": str(cost_basis),
+                "total_gain_pct": str(total_gain_pct) if total_gain_pct is not None else None,
+                "cost_basis": str(totals.remaining_cost),
                 "in_transit": str(in_transit),
                 "holding_days": holding_days,
-                "annualized_return": None,
+                "annualized_return": str(annualized) if annualized is not None else None,
                 "price_as_of": str(price_as_of) if price_as_of else None,
                 "fx_as_of": str(fx_as_of) if fx_as_of else None,
                 "price_missing": totals.missing_price,
@@ -300,36 +303,13 @@ class SummaryView(APIView):
         )
 
 
-# ---- 纯函数（模块级，方便单测） ----
-
-
-def _calc_holding_days(user: User, today: date) -> int:
-    """从首笔已确认交易的交易日到今天的天数。"""
-    first = (
-        Transaction.objects.filter(
-            user=user,
-            status=Transaction.Status.CONFIRMED,
-        )
-        .order_by("trade_date")
-        .only("trade_date")
-        .first()
-    )
-    if first is None:
-        return 0
-    return (today - first.trade_date).days
-
-
-# ---------------------------------------------------------------------------
-# 持仓列表
-# ---------------------------------------------------------------------------
-
-ORDERING_MAP: dict[str, str] = {
-    "asset_name": "sort_key_asset_name",
-    "shares": "sort_key_shares",
-    "market_value": "sort_key_market_value",
-    "holding_gain": "sort_key_holding_gain",
-    "holding_gain_pct": "sort_key_holding_gain_pct",
-    "channel_name": "sort_key_channel_name",
+ORDERING_FIELDS = {
+    "asset_name",
+    "shares",
+    "market_value",
+    "holding_gain",
+    "holding_gain_pct",
+    "channel_name",
 }
 DEFAULT_ORDERING = "-market_value"
 
@@ -340,7 +320,7 @@ def _parse_ordering(raw: str | None) -> tuple[str, bool]:
         raw = DEFAULT_ORDERING
     reverse = raw.startswith("-")
     field = raw.lstrip("-")
-    sort_key = ORDERING_MAP.get(field, "sort_key_market_value")
+    sort_key = field if field in ORDERING_FIELDS else "market_value"
     return sort_key, reverse
 
 
@@ -352,6 +332,7 @@ class PositionPagination(PageNumberPagination):
 
     page_size = 20
     page_size_query_param = "page_size"
+    max_page_size = 100
 
     def __init__(self, totals: PositionTotals | None = None) -> None:
         """存储 totals，供 ``get_paginated_response`` 注入响应。"""
@@ -415,39 +396,54 @@ class PositionListView(APIView):
         user = _current_user(request)
         today = timezone.localdate()
 
-        # 1. include_zero —— 下传到重放层
-        include_zero = request.query_params.get("include_zero", "0") == "1"
-
-        # 2. 计算持仓
-        rows, totals = calculate_positions(user, today, include_zero=include_zero)
-
-        # 3. group —— 决定次级排序键，让同组行聚在一起
-        group = request.query_params.get("group", "asset")
-        secondary_key: str
-        if group == "channel":
-            secondary_key = "sort_key_channel_name"
-        else:
-            secondary_key = "sort_key_asset_name"
-
-        # 4. 排序：先按次级键稳定排序，再按主键排序，保证同主键下行按组聚集
-        sort_key, reverse = _parse_ordering(request.query_params.get("ordering"))
-        rows.sort(key=lambda r: getattr(r, secondary_key))
-        rows.sort(key=lambda r: getattr(r, sort_key), reverse=reverse)
-
-        # 5. 分页
-        paginator = PositionPagination(totals=totals)
-        page = paginator.paginate_queryset(rows, request)
-        if page is not None:
-            return paginator.get_paginated_response(
-                cast(list[Any], PositionSerializer(page, many=True).data)
-            )
-
-        return Response(
-            {
-                "count": len(rows),
-                "next": None,
-                "previous": None,
-                "results": cast(list[Any], PositionSerializer(rows, many=True).data),
-                "totals": PositionTotalsSerializer(totals).data,
-            }
+        include_zero = request.query_params.get("include_zero", "").lower() in {"1", "true"}
+        group = "channel" if request.query_params.get("group") == "channel" else "asset"
+        rows, totals = calculate_positions(user, today, include_zero=True, group=group)
+        field, reverse = _parse_ordering(request.query_params.get("ordering"))
+        # Stable tie-breakers keep equally valued positions on the same page across requests.
+        rows.sort(key=lambda row: (row.asset_code, row.venue, row.channel_id or 0))
+        rows.sort(
+            key=lambda row: (getattr(row, field) is not None, getattr(row, field)), reverse=reverse
         )
+        paginator = PositionPagination(totals=totals)
+        if group == "channel":
+            return self._channels(request, paginator, rows, include_zero, field, reverse)
+        visible = [row for row in rows if include_zero or row.shares > 0]
+        page = paginator.paginate_queryset(visible, request)
+        return paginator.get_paginated_response(list(PositionSerializer(page, many=True).data))
+
+    @staticmethod
+    def _channels(  # noqa: PLR0913, PLR0917
+        request: Request,
+        paginator: PositionPagination,
+        rows: list[PositionRow],
+        include_zero: bool,
+        field: str,
+        reverse: bool,
+    ) -> Response:
+        """Page whole channels and return the subtotals alongside their flat position rows."""
+        channels: dict[int | None, list[PositionRow]] = {}
+        for row in rows:
+            channels.setdefault(row.channel_id, []).append(row)
+        subtotals = {key: position_totals(items) for key, items in channels.items()}
+        ids = [key for key in channels if include_zero or subtotals[key].count]
+        ids.sort(key=lambda key: (channels[key][0].channel_name or "", key))
+        if field in {"market_value", "holding_gain", "holding_gain_pct"}:
+            ids.sort(key=lambda key: getattr(subtotals[key], field) or Decimal(0), reverse=reverse)
+        elif field == "channel_name":
+            ids.sort(key=lambda key: channels[key][0].channel_name or "", reverse=reverse)
+        paginator.page_size = 1
+        page = paginator.paginate_queryset(ids, request) or []
+        selected = [r for key in page for r in channels[key] if include_zero or r.shares > 0]
+        response = paginator.get_paginated_response(
+            list(PositionSerializer(selected, many=True).data)
+        )
+        response.data["channel_groups"] = [
+            {
+                "channel_id": key,
+                "channel_name": channels[key][0].channel_name,
+                "subtotal": PositionTotalsSerializer(subtotals[key]).data,
+            }
+            for key in page
+        ]
+        return response

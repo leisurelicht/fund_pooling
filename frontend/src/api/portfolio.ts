@@ -2,6 +2,7 @@ import { request } from './client'
 import type {
   Asset,
   Channel,
+  ChannelSubtotal,
   Paginated,
   PositionTotals,
   Position,
@@ -28,7 +29,7 @@ export async function fetchSummary(): Promise<Summary> {
 
 export async function fetchPositions(
   params: Record<string, string> = {},
-): Promise<Paginated<Position> & { totals: PositionTotals }> {
+): Promise<Paginated<Position> & { totals: PositionTotals; channel_groups?: ChannelSubtotal[] }> {
   const qs = new URLSearchParams(params).toString()
   return request(`/portfolio/positions/${qs ? '?' + qs : ''}`)
 }
