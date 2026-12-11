@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSummary } from '@/composables/useSummary'
 
 const router = useRouter()
 const { summary, loading, error } = useSummary()
+const showReturnBasis = ref(false)
+const returnBasisId = useId()
 
 /** 上次成功刷新的时刻，用于展示「上次刷新 HH:MM」。 */
 const lastRefresh = ref<Date | null>(null)
@@ -12,8 +14,6 @@ const lastRefresh = ref<Date | null>(null)
 watch(summary, (val) => {
   if (val !== null) lastRefresh.value = new Date()
 })
-
-
 
 // ---------------------------------------------------------------------------
 // 格式化工具
@@ -84,63 +84,38 @@ function fmtTime(d: Date): string {
 /** 六个指标项的配置，value 从 summary 上取值。 */
 interface MetricDef {
   label: string
-  /** 主数值，显示在下方。 */
-  value: () => string
-  /** 可选的上方百分比（涨跌类指标用），为 null 时不渲染该行。 */
-  pct?: () => string | null
-  /** 可选的最下方灰色小字说明（如涨跌为空的原因）。 */
-  hint?: () => string | null
-  size: 'lg' | 'md'
-  /** 可选的颜色 class。 */
-  colorClass?: () => string
+  value: string
+  size?: 'lg'
+  valueColor?: string
+  pct?: string
+  pctColor?: string
+  explainRate?: boolean
+  hint?: string | null
 }
 
 const metrics = computed<MetricDef[]>(() => {
   const s = summary.value
-  if (!s) {
-    return [
-      { label: '总资产', value: () => '--', size: 'lg' },
-      { label: '今日涨跌', value: () => '--', size: 'md' },
-      { label: '累计收益', value: () => '--', size: 'md' },
-      { label: '剩余持仓成本', value: () => '--', size: 'md' },
-      { label: '在途资金', value: () => '--', size: 'md' },
-      { label: '持仓天数', value: () => '--', size: 'md' },
-    ]
-  }
   return [
-    { label: '总资产', value: () => fmtMoney(s.total_market_value), size: 'lg' },
+    { label: '总资产', value: fmtMoney(s?.total_market_value), size: 'lg' },
     {
       label: '今日涨跌',
-      value: () => {
-        // 没有快照时整体无涨跌可言
-        if (s.daily_gain == null) return '--'
-        return fmtSignedMoney(s.daily_gain)
-      },
-      pct: () => {
-        if (s.daily_gain == null || s.daily_gain_pct == null) return null
-        return fmtPct(s.daily_gain_pct)
-      },
-      hint: () => {
-        // 涨跌为空时，把后端给出的原因显示成灰色小字
-        if (s.daily_gain != null) return null
-        return s.daily_gain_reason
-      },
-      size: 'md',
-      colorClass: () => gainColorClass(s.daily_gain),
+      value: fmtSignedMoney(s?.daily_gain),
+      valueColor: gainColorClass(s?.daily_gain),
+      pct: s?.daily_gain != null && s.daily_gain_pct != null ? fmtPct(s.daily_gain_pct) : undefined,
+      pctColor: gainColorClass(s?.daily_gain_pct),
+      hint: s?.daily_gain == null ? s?.daily_gain_reason : null,
     },
     {
       label: '累计收益',
-      value: () => fmtSignedMoney(s.total_gain),
-      pct: () => {
-        if (s.total_gain_pct == null) return null
-        return `自建账起 ${fmtPct(s.total_gain_pct)}`
-      },
-      size: 'md',
-      colorClass: () => gainColorClass(s.total_gain),
+      value: fmtSignedMoney(s?.total_gain),
+      valueColor: gainColorClass(s?.total_gain),
+      pct: s?.total_gain_pct != null ? fmtPct(s.total_gain_pct) : undefined,
+      pctColor: gainColorClass(s?.total_gain_pct),
+      explainRate: true,
     },
-    { label: '剩余持仓成本', value: () => fmtMoney(s.cost_basis), size: 'md' },
-    { label: '在途资金', value: () => fmtMoney(s.in_transit), size: 'md' },
-    { label: '持仓天数', value: () => `${s.holding_days} 天`, size: 'md' },
+    { label: '剩余持仓成本', value: fmtMoney(s?.cost_basis) },
+    { label: '在途资金', value: fmtMoney(s?.in_transit) },
+    { label: '持仓天数', value: s ? `${s.holding_days} 天` : '--' },
   ]
 })
 
@@ -187,18 +162,34 @@ function goSettings(): void {
           v-for="m in metrics"
           :key="m.label"
           class="strip__metric"
-          :class="[
-            m.size === 'lg' ? 'strip__metric--lg' : '',
-            m.colorClass?.() ?? '',
-          ]"
+          :class="{ 'strip__metric--lg': m.size === 'lg' }"
         >
           <span class="strip__label">{{ m.label }}</span>
-          <span class="strip__figures">
-            <span v-if="m.pct?.()" class="strip__pct">{{ m.pct() }}</span>
-            <span class="strip__value">{{ m.value() }}</span>
-            <span v-if="m.hint?.()" class="strip__hint">{{ m.hint() }}</span>
-          </span>
+          <div class="strip__figures">
+            <span class="strip__value" :class="m.valueColor">{{ m.value }}</span>
+            <button
+              v-if="m.explainRate && m.pct"
+              type="button"
+              class="strip__rate-toggle"
+              :aria-controls="returnBasisId"
+              :aria-expanded="showReturnBasis"
+              @click="showReturnBasis = !showReturnBasis"
+            >
+              <span>收益率</span>
+              <span class="strip__pct" :class="m.pctColor">{{ m.pct }}</span>
+              <span class="strip__chevron" aria-hidden="true" />
+            </button>
+            <span v-else-if="m.pct" class="strip__pct" :class="m.pctColor">{{ m.pct }}</span>
+            <span v-if="m.hint" class="strip__hint">{{ m.hint }}</span>
+          </div>
         </div>
+        <p
+          v-show="showReturnBasis && summary?.total_gain_pct != null"
+          :id="returnBasisId"
+          class="strip__basis"
+        >
+          累计收益包含建账前已实现的收益。计算收益率时，先扣除这部分收益，再除以累计投入成本。
+        </p>
       </template>
     </div>
 
@@ -276,7 +267,7 @@ function goSettings(): void {
   line-height: 1.2;
 }
 
-/* 数值块：整体贴右下角，内部纵向排列「百分比 → 数值」 */
+/* 金额为主，收益率及缺数原因排在下一行。 */
 .strip__figures {
   margin-top: auto;
   align-self: flex-end;
@@ -289,13 +280,59 @@ function goSettings(): void {
 }
 
 .strip__pct {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  max-width: 100%;
+  line-height: 1.4;
+}
+
+.strip__rate-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 4px;
+  margin-right: -4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.strip__rate-toggle:hover,
+.strip__rate-toggle[aria-expanded="true"] {
+  background: var(--surface-muted);
+}
+
+.strip__rate-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.strip__chevron {
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.strip__rate-toggle[aria-expanded="true"] .strip__chevron {
+  transform: translateY(1px) rotate(225deg);
+}
+
+.strip__basis {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 10px 20px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 /* 数值为 -- 时的原因说明：灰色小字，不继承涨跌色 */
@@ -328,12 +365,12 @@ function goSettings(): void {
   letter-spacing: -0.01em;
 }
 
-/* 涨跌色：整块（含百分比）统一染色 */
-.strip__gain--up .strip__figures {
+/* 金额和收益率的方向可能不同，分别着色。 */
+.strip__gain--up {
   color: var(--up);
 }
 
-.strip__gain--down .strip__figures {
+.strip__gain--down {
   color: var(--down);
 }
 
@@ -479,30 +516,22 @@ function goSettings(): void {
     font-size: 17px;
   }
 
-  .strip__pct {
-    font-size: 13px;
-  }
-
   .strip__hint {
     font-size: 10.5px;
   }
 }
 
 @media (max-width: 400px) {
-  .strip__card {
-    grid-template-columns: 1fr 1fr;
+  .strip__metric {
+    padding-inline: 10px;
   }
 
   .strip__metric--lg .strip__value {
-    font-size: 24px;
+    font-size: clamp(20px, 6vw, 24px);
   }
 
   .strip__value {
     font-size: 15px;
-  }
-
-  .strip__pct {
-    font-size: 12px;
   }
 }
 </style>
