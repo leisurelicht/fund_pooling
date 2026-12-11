@@ -9,15 +9,23 @@ from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import Case, F, Sum, When
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import APIException
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from portfolio.domain.position import PositionTotals, calculate_positions
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
-from portfolio.serializers import AssetSerializer, ChannelSerializer, SummarySerializer
+from portfolio.serializers import (
+    AssetSerializer,
+    ChannelSerializer,
+    PositionSerializer,
+    PositionTotalsSerializer,
+    SummarySerializer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -398,3 +406,133 @@ def _calc_holding_days(user: User, today: date) -> int:
     if first is None:
         return 0
     return (today - first.trade_date).days
+
+
+# ---------------------------------------------------------------------------
+# 持仓列表
+# ---------------------------------------------------------------------------
+
+ORDERING_MAP: dict[str, str] = {
+    "asset_name": "sort_key_asset_name",
+    "shares": "sort_key_shares",
+    "market_value": "sort_key_market_value",
+    "holding_gain": "sort_key_holding_gain",
+    "holding_gain_pct": "sort_key_holding_gain_pct",
+    "channel_name": "sort_key_channel_name",
+}
+DEFAULT_ORDERING = "-market_value"
+
+
+def _parse_ordering(raw: str | None) -> tuple[str, bool]:
+    """解析排序参数，返回 (sort_key, reverse)。"""
+    if not raw:
+        raw = DEFAULT_ORDERING
+    reverse = raw.startswith("-")
+    field = raw.lstrip("-")
+    sort_key = ORDERING_MAP.get(field, "sort_key_market_value")
+    return sort_key, reverse
+
+
+class PositionPagination(PageNumberPagination):
+    """持仓分页：响应体追加 ``totals``。
+
+    注意 totals 已经在上层算好了，这里只负责把序列化结果挂到响应里。
+    """
+
+    page_size = 20
+    page_size_query_param = "page_size"
+
+    def __init__(self, totals: PositionTotals | None = None) -> None:
+        """存储 totals，供 ``get_paginated_response`` 注入响应。"""
+        super().__init__()
+        self._totals = totals
+
+    def get_paginated_response(self, data: list[Any]) -> Response:
+        """在标准分页结构外追加 ``totals`` 字段。"""
+        assert self.page is not None, (
+            "paginate_queryset must be called before get_paginated_response"
+        )
+        return Response(
+            {
+                "count": self.page.paginator.count,
+                "next": self.get_next_link(),
+                "previous": self.get_previous_link(),
+                "results": data,
+                "totals": PositionTotalsSerializer(self._totals).data if self._totals else None,
+            }
+        )
+
+
+class PositionListView(APIView):
+    """持仓列表（分页、排序、分组）。
+
+    GET /api/portfolio/positions/
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        responses={200: PositionSerializer(many=True)},
+        parameters=[
+            OpenApiParameter(
+                name="ordering",
+                description="排序字段：market_value | holding_gain | holding_gain_pct | "
+                "asset_name | shares | channel_name，前加 - 倒序",
+                required=False,
+                type=str,
+            ),
+            OpenApiParameter(
+                name="include_zero",
+                description="是否包含 0 份额行，默认 false",
+                required=False,
+                type=bool,
+            ),
+            OpenApiParameter(
+                name="group",
+                description="分组方式：asset（默认）或 channel",
+                required=False,
+                type={"type": "string", "enum": ["asset", "channel"]},
+            ),
+        ],
+        description=(
+            "返回当前用户全部持仓行，支持分页、排序与按资产/渠道分组。"
+            "响应额外包含 totals（全量合计，不受分页影响）。"
+        ),
+    )
+    def get(self, request: Request) -> Response:
+        """计算持仓并分页返回。"""
+        user = _current_user(request)
+        today = timezone.localdate()
+
+        # 1. 计算持仓
+        rows, totals = calculate_positions(user, today)
+
+        # 2. include_zero
+        include_zero = request.query_params.get("include_zero", "0") == "1"
+        if not include_zero:
+            rows = [r for r in rows if r.shares > 0]
+
+        # 3. group
+        group = request.query_params.get("group", "asset")  # noqa: F841  # 预留，步 4 前端切换用
+
+        # 4. 排序
+        sort_key, reverse = _parse_ordering(request.query_params.get("ordering"))
+        rows.sort(key=lambda r: getattr(r, sort_key), reverse=reverse)
+
+        # 5. 分页
+        paginator = PositionPagination(totals=totals)
+        page = paginator.paginate_queryset(rows, request)
+        if page is not None:
+            return paginator.get_paginated_response(
+                cast(list[Any], PositionSerializer(page, many=True).data)
+            )
+
+        return Response(
+            {
+                "count": len(rows),
+                "next": None,
+                "previous": None,
+                "results": cast(list[Any], PositionSerializer(rows, many=True).data),
+                "totals": PositionTotalsSerializer(totals).data,
+            }
+        )

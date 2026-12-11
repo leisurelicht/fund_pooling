@@ -75,3 +75,48 @@ class SummarySerializer(serializers.Serializer[Any]):
     fx_as_of = serializers.DateField(allow_null=True)
     price_missing = serializers.IntegerField(min_value=0)
     fx_missing = serializers.IntegerField(min_value=0)
+
+
+class PositionSerializer(serializers.Serializer[Any]):
+    """持仓行序列化器，字段与架构 §5.5 对齐。
+
+    金额/份额/价格全部序列化为字符串（Decimal），null 表示缺失（非 0）。
+    """
+
+    asset_code = serializers.CharField(max_length=8)
+    asset_name = serializers.CharField(max_length=128)
+    asset_type = serializers.CharField(max_length=16)
+    channel_id = serializers.IntegerField(allow_null=True)
+    channel_name = serializers.CharField(max_length=64, allow_null=True)
+    venue = serializers.CharField(max_length=16)
+    currency = serializers.CharField(max_length=3)
+    shares = serializers.DecimalField(max_digits=18, decimal_places=4)
+    cost_per_share = serializers.DecimalField(max_digits=18, decimal_places=4, allow_null=True)
+    remaining_cost = serializers.DecimalField(max_digits=20, decimal_places=2)
+    remaining_cost_original = serializers.DecimalField(max_digits=20, decimal_places=2)
+    cost_fx_rate = serializers.DecimalField(max_digits=18, decimal_places=6)
+    latest_price = serializers.DecimalField(max_digits=12, decimal_places=4, allow_null=True)
+    price_date = serializers.CharField(max_length=10, allow_null=True)
+    market_value = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
+    market_value_original = serializers.DecimalField(
+        max_digits=20, decimal_places=2, allow_null=True
+    )
+    holding_gain = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
+    holding_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    cumulative_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    realized_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
+    holding_days = serializers.IntegerField(min_value=0)
+    weight = serializers.DecimalField(max_digits=5, decimal_places=2, allow_null=True)
+    fee_total = serializers.DecimalField(max_digits=18, decimal_places=2)
+
+
+class PositionTotalsSerializer(serializers.Serializer[Any]):
+    """持仓 totals，作为分页响应的附加字段。"""
+
+    count = serializers.IntegerField(min_value=0)
+    market_value = serializers.DecimalField(max_digits=20, decimal_places=2)
+    remaining_cost = serializers.DecimalField(max_digits=20, decimal_places=2)
+    holding_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
+    holding_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    missing_price = serializers.IntegerField(min_value=0)
+    missing_fx = serializers.IntegerField(min_value=0)
