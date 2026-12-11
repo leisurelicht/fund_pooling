@@ -1,5 +1,7 @@
 """定投计划：扣款周期、非交易日策略与起止条件。"""
 
+from typing import Any
+
 from django.conf import settings
 from django.db import models
 
@@ -78,9 +80,29 @@ class SIPPlan(models.Model):
         verbose_name = "定投计划"
         verbose_name_plural = verbose_name
         ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(frequency="daily")
+                | models.Q(deduction_day__isnull=True, on_non_trading="postpone"),
+                name="daily_sip_schedule_fields",
+            ),
+        ]
         indexes = [
             models.Index(fields=["user", "status"]),
         ]
 
     def __str__(self) -> str:
         return f"{self.user.username} {self.asset.code} {self.frequency}"
+
+    def save(self, **kwargs: Any) -> None:
+        """Daily plans run on open days; normalize unused scheduling inputs on write."""
+        fields = kwargs.get("update_fields")
+        schedule_fields = {"frequency", "deduction_day", "on_non_trading"}
+        if self.frequency == self.Frequency.DAILY and (
+            fields is None or schedule_fields.intersection(fields)
+        ):
+            self.on_non_trading = self.OnNonTrading.POSTPONE
+            self.deduction_day = None
+            if fields is not None:
+                kwargs["update_fields"] = set(fields) | {"deduction_day", "on_non_trading"}
+        super().save(**kwargs)

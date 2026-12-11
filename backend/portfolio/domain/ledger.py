@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from django.contrib.auth.models import User
 
-from portfolio.models import RedemptionReceipt, Transaction
+from portfolio.models import Asset, RedemptionReceipt, Transaction
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
@@ -40,6 +40,8 @@ class Ledger:
     reserved_shares: dict[tuple[int, int, str], Decimal] = field(
         default_factory=lambda: defaultdict(Decimal)
     )
+    # (effective day, booking time, order id) to signed changes in reserved shares.
+    reservations: list[tuple[date, datetime, Transaction, Decimal]] = field(default_factory=list)
     investor_flows: dict[date, Decimal] = field(default_factory=lambda: defaultdict(Decimal))
 
     def cash(self, day: date, inflow: Decimal) -> None:
@@ -87,17 +89,28 @@ class Ledger:
     def redemption(self, tx: Transaction) -> None:
         """Replay confirmations and reserve only the shares still awaiting a platform result."""
         remaining = tx.shares or ZERO
+
+        def reserve(day: date, booked: datetime, change: Decimal) -> None:
+            if tx.venue == Transaction.Venue.OTC and change:
+                self.reservations.append((day, booked, tx, change))
+                self.reserved_shares[(tx.asset_id, tx.channel_id, tx.venue)] += change
+
+        reserve(tx.trade_date, tx.created_at, remaining)
         receipts = list(tx.receipts.all())
         if tx.status == Transaction.Status.FAILED:
             if tx.failed_on is not None and tx.failed_on <= self.day:
-                remaining = ZERO
+                reserve(tx.failed_on, tx.created_at, -remaining)
         elif receipts:
             for receipt in receipts:
                 if receipt.confirm_date <= self.day:
                     self.sell(tx, receipt, receipt.confirm_date)
-                    remaining -= receipt.shares
-                    if receipt.remainder != RedemptionReceipt.Remainder.DEFER:
-                        remaining = ZERO
+                    released = (
+                        receipt.shares
+                        if receipt.remainder == RedemptionReceipt.Remainder.DEFER
+                        else remaining
+                    )
+                    reserve(receipt.confirm_date, receipt.created_at, -released)
+                    remaining -= released
         elif tx.status == Transaction.Status.CONFIRMED:
             effective = (
                 tx.confirm_date
@@ -106,9 +119,7 @@ class Ledger:
             )
             if effective <= self.day:
                 self.sell(tx, tx, effective)
-                remaining = ZERO
-        if tx.venue == Transaction.Venue.OTC:
-            self.reserved_shares[(tx.asset_id, tx.channel_id, tx.venue)] += remaining
+                reserve(effective, tx.created_at, -remaining)
 
     def record(self, tx: Transaction) -> None:
         """Apply a transaction, using child receipts in place of the parent settlement."""
@@ -141,7 +152,7 @@ class Ledger:
                 self.transfer_fee += fee
 
 
-def load_ledger(user: User, day: date) -> Ledger:
+def load_ledger(user: User, day: date, *, asset: Asset | None = None) -> Ledger:
     """Replay non-void applications and settled receipts through day, in accounting order."""
     ledger = Ledger(day)
     orders = (
@@ -151,6 +162,8 @@ def load_ledger(user: User, day: date) -> Ledger:
         .prefetch_related("receipts")
         .order_by("created_at", "pk")
     )
+    if asset is not None:
+        orders = orders.filter(asset=asset)
     for order in orders:
         ledger.record(order)
     ledger.settlements.sort(key=lambda event: (event.day, event.booked_at, event.order.pk))

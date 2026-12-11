@@ -1,14 +1,18 @@
 """Replay channel-level cost pools before valuing individual or combined positions."""
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from uuid import UUID
 
 from django.contrib.auth.models import User
 from django.utils import timezone
 
 from portfolio.domain.ledger import CENT, ZERO, Ledger, Settlement, load_ledger
 from portfolio.models import Asset, AssetPrice, Channel, FxRate, Transaction
+
+TRANSFER_LEGS = 2
 
 
 @dataclass
@@ -25,6 +29,7 @@ class PositionRow:
     currency: str
     shares: Decimal
     available_shares: Decimal
+    valuation_fx_rate: Decimal | None
     cost_per_share: Decimal | None
     remaining_cost: Decimal
     remaining_cost_original: Decimal
@@ -33,6 +38,7 @@ class PositionRow:
     price_date: str | None
     market_value: Decimal | None
     market_value_original: Decimal | None
+    unrounded_market_value: Decimal | None
     holding_gain: Decimal | None
     holding_gain_pct: Decimal | None
     cumulative_gain_pct: Decimal | None
@@ -59,6 +65,7 @@ class PositionTotals:
     missing_fx: int
     invested_cost: Decimal
     opening_gain: Decimal
+    opening_market_value: Decimal | None = ZERO
 
 
 def percentage(gain: Decimal | None, cost: Decimal) -> Decimal | None:
@@ -85,7 +92,7 @@ class Balance:
     known_fees: int = 0
     missing_fees: int = 0
 
-    def apply(self, event: Settlement) -> None:
+    def apply(self, event: Settlement, destination: "Balance | None" = None) -> None:
         """Apply one effective settlement to this channel's weighted-average cost pool."""
         kind = event.order.type
         amount_cny = event.amount * event.fx
@@ -110,24 +117,35 @@ class Balance:
                 self.opening += history
                 self.realized += history
         elif kind in (Transaction.Type.SELL, Transaction.Type.TRANSFER_OUT):
-            removed = abs(event.shares)
-            ratio = removed / self.shares if self.shares > 0 else ZERO
-            cost_removed = self.cost * ratio
-            self.cost -= cost_removed
-            self.original_cost -= self.original_cost * ratio
-            self.shares -= removed
-            if kind == Transaction.Type.SELL:
-                self.realized += amount_cny - cost_removed
-            else:
-                self.invested -= amount_cny
-                self.realized -= (event.fee or ZERO) * event.fx
+            self._remove_shares(event, destination)
         elif kind == Transaction.Type.CASH_DIVIDEND:
             self.realized += amount_cny
         elif kind in (Transaction.Type.REINVEST_DIVIDEND, Transaction.Type.SHARE_ADJUSTMENT):
-            if kind == Transaction.Type.SHARE_ADJUSTMENT and self.shares > 0:
-                self.cost += self.cost * event.shares / self.shares
-                self.original_cost += self.original_cost * event.shares / self.shares
             self.shares += event.shares
+
+    def _remove_shares(self, event: Settlement, destination: "Balance | None") -> None:
+        """Move both cost pools at the effective date, before display rounding."""
+        removed = abs(event.shares)
+        ratio = removed / self.shares if self.shares > 0 else ZERO
+        cost = self.cost * ratio
+        original_cost = self.original_cost * ratio
+        self.cost -= cost
+        self.original_cost -= original_cost
+        self.shares -= removed
+        if event.order.type == Transaction.Type.SELL:
+            self.realized += event.amount * event.fx - cost
+            return
+
+        self.realized -= (event.fee or ZERO) * event.fx
+        if destination is None:
+            # Historical unpaired legs retain their recorded investment allocation.
+            self.invested -= event.amount * event.fx
+            return
+        self.invested -= cost
+        destination.shares += removed
+        destination.original_cost += original_cost
+        destination.cost += cost
+        destination.invested += cost
 
     def merge(self, other: "Balance") -> None:
         """Add finished channel pools for the same asset and venue, before rounding."""
@@ -162,6 +180,7 @@ class Balance:
             channel_name=self.channel.name if self.channel else None,
             shares=self.shares,
             available_shares=self.shares - self.reserved,
+            valuation_fx_rate=fx,
             remaining_cost=self.cost.quantize(CENT),
             remaining_cost_original=self.original_cost.quantize(CENT),
             cost_per_share=(self.original_cost / self.shares).quantize(Decimal("0.0001"))
@@ -173,6 +192,7 @@ class Balance:
             latest_price=price.price if price else None,
             price_date=str(price.date) if price else None,
             market_value=value.quantize(CENT) if value is not None else None,
+            unrounded_market_value=value,
             market_value_original=original_value.quantize(CENT)
             if original_value is not None
             else None,
@@ -211,6 +231,51 @@ def position_totals(rows: list[PositionRow]) -> PositionTotals:
     )
 
 
+def _transfer_destinations(events: list[Settlement]) -> dict[int, Settlement]:
+    """Match complete transfers without inferring a partner for legacy single legs."""
+    groups: dict[UUID, list[Settlement]] = defaultdict(list)
+    for event in events:
+        if event.order.transfer_group is not None:
+            groups[event.order.transfer_group].append(event)
+    destinations = {}
+    for legs in groups.values():
+        if len(legs) != TRANSFER_LEGS:
+            continue
+        outgoing, incoming = sorted(legs, key=lambda leg: leg.shares)
+        if (
+            outgoing.order.type == Transaction.Type.TRANSFER_OUT
+            and incoming.order.type == Transaction.Type.TRANSFER_IN
+            and outgoing.order.asset_id == incoming.order.asset_id
+            and outgoing.day == incoming.day
+            and -outgoing.shares == incoming.shares > 0
+        ):
+            destinations[outgoing.order.pk] = incoming
+    return destinations
+
+
+def _replay_balances(ledger: Ledger) -> list[Balance]:
+    """Apply both legs of each transfer at the outgoing leg's place in the replay."""
+    buckets: dict[tuple[int, int, str], Balance] = {}
+
+    def balance_for(event: Settlement) -> Balance:
+        tx = event.order
+        key = (tx.asset_id, tx.channel_id, tx.venue)
+        if key not in buckets:
+            buckets[key] = Balance(tx.asset, tx.channel, tx.venue, event.day)
+        return buckets[key]
+
+    destinations = _transfer_destinations(ledger.settlements)
+    incoming_ids = {leg.order.pk for leg in destinations.values()}
+    for event in ledger.settlements:
+        if event.order.pk in incoming_ids:
+            continue
+        incoming = destinations.get(event.order.pk)
+        balance_for(event).apply(event, balance_for(incoming) if incoming is not None else None)
+    for key, balance in buckets.items():
+        balance.reserved = ledger.reserved_shares.get(key, ZERO)
+    return list(buckets.values())
+
+
 def calculate_positions(
     user: User,
     today: date | None = None,
@@ -222,17 +287,7 @@ def calculate_positions(
     """Replay each channel independently and optionally combine costs per asset and venue."""
     day = today or timezone.localdate()
     ledger = ledger or load_ledger(user, day)
-    buckets: dict[tuple[int, int, str], Balance] = {}
-    for event in ledger.settlements:
-        tx = event.order
-        key = (tx.asset_id, tx.channel_id, tx.venue)
-        if key not in buckets:
-            buckets[key] = Balance(tx.asset, tx.channel, tx.venue, event.day)
-        buckets[key].apply(event)
-
-    for key, balance in buckets.items():
-        balance.reserved = ledger.reserved_shares.get(key, ZERO)
-    balances = list(buckets.values())
+    balances = _replay_balances(ledger)
     if group == "asset":
         combined: dict[tuple[int, str], Balance] = {}
         for b in balances:
@@ -274,7 +329,30 @@ def calculate_positions(
             )
         )
     totals = position_totals(rows)
+    totals.opening_market_value = _opening_market_value(ledger, prices, rates)
     for row in rows:
         row.weight = percentage(row.market_value, totals.market_value) or ZERO
     rows.sort(key=lambda r: r.market_value or ZERO, reverse=True)
     return [row for row in rows if include_zero or row.shares > 0], totals
+
+
+def _opening_market_value(
+    ledger: Ledger, prices: dict[tuple[int, str], AssetPrice], rates: dict[str, Decimal]
+) -> Decimal | None:
+    """Value newly imported shares at the same closing marks as the snapshot."""
+    shares: dict[tuple[int, str, str], Decimal] = defaultdict(Decimal)
+    for event in ledger.settlements:
+        tx = event.order
+        if event.day == ledger.day and tx.type == Transaction.Type.OPENING_BALANCE and event.shares:
+            kind = (
+                AssetPrice.Kind.NAV if tx.venue == Transaction.Venue.OTC else AssetPrice.Kind.CLOSE
+            )
+            shares[tx.asset_id, kind, tx.asset.currency] += event.shares
+    total = ZERO
+    for (asset_id, kind_name, currency), quantity in shares.items():
+        price = prices.get((asset_id, kind_name))
+        rate = rates.get(currency)
+        if price is None or rate is None:
+            return None
+        total += (quantity * price.price * rate).quantize(CENT)
+    return total

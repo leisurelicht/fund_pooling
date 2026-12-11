@@ -1,11 +1,13 @@
 """持仓管理 API 接口。"""
 
 import logging
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import models
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, permissions, status
@@ -23,9 +25,10 @@ from portfolio.domain.position import (
     percentage,
     position_totals,
 )
-from portfolio.domain.returns import annualized_return
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate
+from portfolio.domain.returns import ledger_return
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
 from portfolio.serializers import (
+    AssetDetailSerializer,
     AssetSerializer,
     ChannelSerializer,
     PositionPaginatedResponseSerializer,
@@ -264,9 +267,7 @@ class SummaryView(APIView):
         total_gain = totals.holding_gain + totals.realized_gain
         total_gain_pct = percentage(total_gain - totals.opening_gain, totals.invested_cost)
         in_transit = ledger.in_transit.quantize(CENT)
-        annualized = None
-        if not totals.missing_price and not totals.missing_fx:
-            annualized = annualized_return(ledger.investor_flows, today, totals.market_value)
+        annualized = ledger_return(ledger, held_rows)
         held_assets = {row.asset_id for row in held_rows}
         first_buy = min(
             (
@@ -447,3 +448,36 @@ class PositionListView(APIView):
             for key in page
         ]
         return response
+
+
+class AssetDetailView(APIView):
+    """Return the public asset and the authenticated user's holdings and cash flows."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(responses=AssetDetailSerializer)
+    def get(self, request: Request, code: str) -> Response:
+        """Compute the return using only this asset's positions and payments in transit."""
+        asset = get_object_or_404(Asset, code=code)
+        user = _current_user(request)
+        day = timezone.localdate()
+        ledger = load_ledger(user, day, asset=asset)
+        rows, _ = calculate_positions(user, day, ledger=ledger)
+        prices: dict[str, list[AssetPrice]] = {kind: [] for kind in AssetPrice.Kind.values}
+        for price in asset.prices.filter(date__range=(day - timedelta(days=29), day)).order_by(
+            "-date"
+        ):
+            prices[price.kind].append(price)
+        recent = (
+            Transaction.objects.filter(user=user, asset=asset)
+            .select_related("asset", "channel")
+            .order_by("-trade_date", "-pk")[:10]
+        )
+        data = {
+            **AssetSerializer(asset).data,
+            "prices": prices,
+            "holdings": rows or None,
+            "recent_transactions": recent,
+            "annualized_return": ledger_return(ledger, rows),
+        }
+        return Response(AssetDetailSerializer(data).data)

@@ -417,7 +417,7 @@ class PositionReplayTests(TestCase):
     # -- 份额调整 --
 
     def test_share_adjustment_positive(self) -> None:
-        """正份额调整按比例增加成本。"""
+        """拆分增加份额，总成本不变。"""
         self._tx(amount=Decimal("1000"), shares=Decimal("100"))
         self._tx(
             type=Transaction.Type.SHARE_ADJUSTMENT,
@@ -430,11 +430,11 @@ class PositionReplayTests(TestCase):
 
         r = rows[0]
         self.assertEqual(r.shares, Decimal("120.0000"))
-        self.assertEqual(r.remaining_cost, Decimal("1200.00"))
-        # 成本随份额等比例增加，成本单价不变
+        self.assertEqual(r.remaining_cost, Decimal("1000.00"))
+        self.assertEqual(r.cost_per_share, Decimal("8.3333"))
 
     def test_share_adjustment_negative(self) -> None:
-        """负份额调整按比例减少成本。"""
+        """合并减少份额，总成本不变。"""
         self._tx(amount=Decimal("1000"), shares=Decimal("100"))
         self._tx(
             type=Transaction.Type.SHARE_ADJUSTMENT,
@@ -447,7 +447,8 @@ class PositionReplayTests(TestCase):
 
         r = rows[0]
         self.assertEqual(r.shares, Decimal("80.0000"))
-        self.assertEqual(r.remaining_cost, Decimal("800.00"))
+        self.assertEqual(r.remaining_cost, Decimal("1000.00"))
+        self.assertEqual(r.cost_per_share, Decimal("12.5000"))
 
     # -- 缺价 --
 

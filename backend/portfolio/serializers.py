@@ -1,10 +1,12 @@
 """持仓管理的 DRF 序列化器。"""
 
+from __future__ import annotations
+
 from typing import Any
 
 from rest_framework import serializers
 
-from portfolio.models import Asset, Channel
+from portfolio.models import Asset, AssetPrice, Channel, Transaction
 
 
 class AssetSerializer(serializers.ModelSerializer[Asset]):
@@ -155,3 +157,68 @@ class SyncPricesResponseSerializer(serializers.Serializer[Any]):
     price = serializers.DictField()
     fx = serializers.DictField()
     as_of = serializers.DateTimeField()
+
+
+class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
+    """A posted ledger entry with its asset, channel, currency and venue."""
+
+    asset_code = serializers.CharField(source="asset.code")
+    asset_name = serializers.CharField(source="asset.name")
+    asset_type = serializers.CharField(source="asset.type")
+    currency = serializers.CharField(source="asset.currency")
+    channel_name = serializers.CharField(source="channel.name")
+
+    class Meta:
+        """Transaction facts used by the entry confirmation and asset detail."""
+
+        model = Transaction
+        fields = [
+            "id",
+            "asset_code",
+            "asset_name",
+            "asset_type",
+            "currency",
+            "channel_id",
+            "channel_name",
+            "venue",
+            "type",
+            "trade_date",
+            "status",
+            "amount",
+            "shares",
+            "nav",
+            "fee",
+            "fx_rate",
+            "source",
+            "notes",
+            "confirm_date",
+            "sip_plan_id",
+            "confirmed_amount",
+            "net_proceeds",
+            "transfer_group",
+            "realized_gain",
+            "failed_on",
+        ]
+
+
+class PriceSerializer(serializers.ModelSerializer[AssetPrice]):
+    """One dated price in the asset's own currency."""
+
+    class Meta:
+        """Price history fields."""
+
+        model = AssetPrice
+        fields = ["date", "price", "kind", "source"]
+
+
+class AssetDetailSerializer(serializers.Serializer[dict[str, Any]]):
+    """Asset-level prices, positions, recent transactions and scoped investor return."""
+
+    prices = serializers.DictField(child=PriceSerializer(many=True))
+    holdings = PositionSerializer(many=True, allow_null=True)
+    recent_transactions = TransactionRowSerializer(many=True)
+    annualized_return = serializers.CharField(allow_null=True)
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        """Keep the same public asset fields as the catalog."""
+        return {**AssetSerializer().get_fields(), **super().get_fields()}

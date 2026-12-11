@@ -12,7 +12,7 @@
            − Σ(净赎回款及应退款，按回单日)      CNY 折算
     在途   = Σ(截至当日已付款尚未确认或退款的金额)                          CNY
     当日收益 = (今日市值 + 今日在途) − (昨日市值 + 昨日在途)
-             + 当日现金分红 − 当日净流入 − 当日转移手续费
+             + 当日现金分红 − 当日净流入 − 当日转移手续费 − 当日新增初始持仓估值
 
 「昨日」取最近一个有快照的日期，不是严格的日历昨天。当日有转移、缺价或缺汇率时
 ``daily_gain`` 置空并写入 ``daily_gain_reason``，快照本身照常落库——否则次日会拿
@@ -32,17 +32,76 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
-from portfolio.domain.ledger import CENT, load_ledger
-from portfolio.domain.position import calculate_positions
-from portfolio.models import DailySnapshot
+from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
+from portfolio.domain.position import PositionTotals, calculate_positions
+from portfolio.models import DailySnapshot, Transaction
 
 # daily_gain_reason 的文案（最多 64 字符，见 DailySnapshot.daily_gain_reason）
 # 前端会原样展示在「今日涨跌」的 -- 下方，因此保持简短。
+REASON_OPENING = "初始持仓缺少估值价格或汇率"
 REASON_TRANSFER = "当日发生转移，涨跌不计算"
 REASON_MISSING_PRICE = "当日缺价格，涨跌无法计算"
 REASON_MISSING_FX = "当日缺汇率，涨跌无法计算"
 REASON_NO_PREVIOUS = "缺少前一日快照"
 REASON_PREV_INCOMPLETE = "前一日快照缺数据"
+
+
+def _between_snapshots(user: User, previous: dt.date, ledger: Ledger) -> tuple[Decimal, str]:
+    """Remove capital movements on intervening dates when a daily snapshot was missed."""
+    if (ledger.day - previous).days <= 1:
+        return ZERO, ""
+    adjustment = sum(
+        (amount for day, amount in ledger.investor_flows.items() if previous < day < ledger.day),
+        ZERO,
+    )
+    opening_costs: dict[dt.date, Decimal] = {}
+    for event in ledger.settlements:
+        if not previous < event.day < ledger.day:
+            continue
+        if event.order.type in (Transaction.Type.TRANSFER_OUT, Transaction.Type.TRANSFER_IN):
+            return ZERO, "两次快照间发生转移，涨跌不计算"
+        if event.order.type == Transaction.Type.OPENING_BALANCE:
+            opening_costs[event.day] = opening_costs.get(event.day, ZERO) + event.amount * event.fx
+    for day, cost in opening_costs.items():
+        _, totals = calculate_positions(user, day, group="asset")
+        if totals.opening_market_value is None:
+            return ZERO, REASON_OPENING
+        # Investor flows already subtract opening cost. Substitute the mark on the entry date.
+        adjustment += cost - totals.opening_market_value
+    return adjustment, ""
+
+
+def _daily_change(
+    user: User, ledger: Ledger, totals: PositionTotals, previous: DailySnapshot | None
+) -> tuple[Decimal | None, Decimal | None, str]:
+    """Separate price changes from cash flows and newly recorded opening balances."""
+    if ledger.has_transfer:
+        return None, None, REASON_TRANSFER
+    if totals.opening_market_value is None:
+        return None, None, REASON_OPENING
+    if totals.missing_price or totals.missing_fx:
+        return None, None, REASON_MISSING_PRICE if totals.missing_price else REASON_MISSING_FX
+    if previous is None or previous.missing_price or previous.missing_fx:
+        return None, None, REASON_NO_PREVIOUS if previous is None else REASON_PREV_INCOMPLETE
+
+    between, reason = _between_snapshots(user, previous.date, ledger)
+    if reason:
+        return None, None, reason
+    previous_base = previous.total_market_value + previous.in_transit
+    gain = (
+        totals.market_value
+        + ledger.in_transit.quantize(CENT)
+        - previous_base
+        + ledger.cash_dividend
+        - ledger.net_inflow.quantize(CENT)
+        - ledger.transfer_fee
+        - totals.opening_market_value
+        + between
+    ).quantize(CENT)
+    percent = (
+        (gain / previous_base * 100).quantize(Decimal("0.0001")) if previous_base > 0 else None
+    )
+    return gain, percent, ""
 
 
 class Command(BaseCommand):
@@ -119,37 +178,8 @@ class Command(BaseCommand):
         _, totals = calculate_positions(user, day, group="asset", ledger=ledger)
         in_transit = ledger.in_transit.quantize(CENT)
         net_inflow = ledger.net_inflow.quantize(CENT)
-        dividend = ledger.cash_dividend
-        has_transfer = ledger.has_transfer
-        transfer_fee = ledger.transfer_fee
-
-        # ---- 当日涨跌：判定能否计算，以及原因 ----
         previous = DailySnapshot.objects.filter(user=user, date__lt=day).order_by("-date").first()
-
-        daily_gain: Decimal | None = None
-        daily_gain_pct: Decimal | None = None
-        reason = ""
-
-        if has_transfer:
-            # 场外转场内会切换取价口径，折溢价差不是收益
-            reason = REASON_TRANSFER
-        elif totals.missing_price > 0:
-            reason = REASON_MISSING_PRICE
-        elif totals.missing_fx > 0:
-            reason = REASON_MISSING_FX
-        elif previous is None:
-            reason = REASON_NO_PREVIOUS
-        elif previous.missing_price > 0 or previous.missing_fx > 0:
-            # 前一日自己就缺数据，市值不完整，拿来做基准会把缺口算成当天涨跌
-            reason = REASON_PREV_INCOMPLETE
-        else:
-            today_base = totals.market_value + in_transit
-            previous_base = previous.total_market_value + previous.in_transit
-            daily_gain = (
-                today_base - previous_base + dividend - net_inflow - transfer_fee
-            ).quantize(Decimal("0.01"))
-            if previous_base > 0:
-                daily_gain_pct = (daily_gain / previous_base * 100).quantize(Decimal("0.0001"))
+        daily_gain, daily_gain_pct, reason = _daily_change(user, ledger, totals, previous)
 
         fields: dict[str, Any] = {
             "total_market_value": totals.market_value,

@@ -3,6 +3,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
@@ -20,7 +21,9 @@ from portfolio.models import (
     AssetPrice,
     Channel,
     DailySnapshot,
+    FxRate,
     RedemptionReceipt,
+    SIPPlan,
     Transaction,
 )
 
@@ -64,6 +67,245 @@ class SettlementExamples(TestCase):
         """结算或重算后从数据库读取快照。"""
         Command()._settle_user(self.user, day, force=True)
         return DailySnapshot.objects.get(user=self.user, date=day)
+
+    def test_midstream_opening_uses_dated_market_value(self) -> None:
+        """新增外币场内持仓按收盘价和估值汇率剔除，原有持仓当日收益仍可见。"""
+        self.order("buy", 1000, 100)
+        self.settle(self.first)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.second, price=11)
+        self.asset = Asset.objects.create(code="LOF", currency="USD", is_listed=True)
+        self.order("opening_balance", 30, 10, fx_rate=6, trade_date=self.second, venue="exchange")
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.second, price=8)
+        AssetPrice.objects.create(asset=self.asset, kind="close", date=self.second, price=5)
+        FxRate.objects.create(base="USD", quote="CNY", date=self.third, rate=9)
+        missing = self.settle(self.second)
+        self.assertIsNone(missing.daily_gain)
+        self.assertIn("汇率", missing.daily_gain_reason)
+        FxRate.objects.create(base="USD", quote="CNY", date=self.second, rate=7)
+        snap = self.settle(self.second)
+        self.assertEqual((snap.total_market_value, snap.net_inflow), (1450, 0))
+        self.assertEqual((snap.daily_gain, snap.daily_gain_pct), (100, 10))
+        self.assertEqual(self.settle(self.third).daily_gain, 100)
+
+    def test_intervening_opening_is_valued_on_its_own_date(self) -> None:
+        """中间漏结一天，按建仓日价格扣除新增市值，并保留其后实际涨幅。"""
+        self.order("buy", 1000, 100)
+        self.settle(self.first)
+        self.asset = Asset.objects.create(code="GAP")
+        self.order("opening_balance", 150, 10, trade_date=self.second)
+        self.order("buy", 200, 10, trade_date=self.second)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=21)
+        self.assertIsNone(self.settle(self.third).daily_gain)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.second, price=20)
+        snap = self.settle(self.third)
+        self.assertEqual((snap.total_market_value, snap.net_inflow, snap.daily_gain), (1420, 0, 20))
+
+    def test_same_day_disposal_still_requires_opening_mark(self) -> None:
+        """新持仓当日即清仓，仍需开仓估值来分离资金变动。"""
+        self.order("buy", 1000, 100)
+        self.settle(self.first)
+        self.asset = Asset.objects.create(code="NEW")
+        self.order("opening_balance", 60, 10, trade_date=self.second)
+        self.order("sell", 100, 10, trade_date=self.second, fee=0)
+        self.assertIsNone(self.settle(self.second).daily_gain)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.second, price=9)
+        self.assertEqual(self.settle(self.second).daily_gain, 10)
+
+    def test_in_transit_return_scoped_through_confirmation_and_refund(self) -> None:
+        """末日在途、部分确认和退款分别只计一次，详情只取本基金的资产与现金流。"""
+        day = self.first + timedelta(days=365)
+        self.order("buy", 1000, 100)
+        pending = self.order("buy", 500, None, status="pending", trade_date=day)
+        detail = reverse("portfolio:asset-detail", args=[self.asset.code])
+        with patch("portfolio.views.timezone.localdate", return_value=day):
+            self.assertEqual(self.summary()["annualized_return"], "0.0000")
+        other = Asset.objects.create(code="OTHER")
+        Transaction.objects.create(
+            user=self.user,
+            asset=other,
+            channel=self.channel,
+            venue="otc",
+            type="buy",
+            amount=200,
+            shares=2,
+            status="confirmed",
+            trade_date=self.first,
+        )
+        AssetPrice.objects.create(asset=other, kind="nav", date=day, price=200)
+        with patch("portfolio.views.timezone.localdate", return_value=day):
+            self.assertEqual(self.summary()["in_transit"], "500.00")
+            self.assertEqual(self.summary()["annualized_return"], "16.6667")
+            self.assertEqual(self.client.get(detail).json()["annualized_return"], "0.0000")
+            pending.status, pending.confirm_date = "confirmed", day
+            pending.shares, pending.confirmed_amount = 40, 400
+            pending.save()
+            self.assertEqual(self.summary()["in_transit"], "0.00")
+            self.assertEqual(self.client.get(detail).json()["annualized_return"], "0.0000")
+            pending.status, pending.failed_on, pending.confirm_date = "failed", day, None
+            pending.shares, pending.confirmed_amount = None, 0
+            pending.save()
+            self.assertEqual(self.client.get(detail).json()["annualized_return"], "0.0000")
+            AssetPrice.objects.filter(asset=other).delete()
+            self.assertIsNone(self.summary()["annualized_return"])
+            self.assertEqual(self.client.get(detail).json()["annualized_return"], "0.0000")
+
+    def test_asset_return_rounds_after_combining_channels(self) -> None:
+        """跨渠道先合并未舍入市值，单资产详情和整个组合得到一致的终值。"""
+        self.asset = Asset.objects.create(code="ROUND")
+        day = self.first + timedelta(days=365)
+        second = Channel.objects.create(user=self.user, name="渠道二")
+        for channel in (self.channel, second):
+            Transaction.objects.create(
+                user=self.user,
+                asset=self.asset,
+                channel=channel,
+                venue="otc",
+                type="buy",
+                status="confirmed",
+                trade_date=self.first,
+                amount=Decimal("0.01"),
+                shares=1,
+            )
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=Decimal("0.0050"))
+        with patch("portfolio.views.timezone.localdate", return_value=day):
+            summary = self.summary()
+            detail = self.client.get(
+                reverse("portfolio:asset-detail", args=[self.asset.code])
+            ).json()
+        self.assertEqual(summary["total_market_value"], "0.01")
+        self.assertEqual(summary["annualized_return"], "-50.0000")
+        self.assertEqual(detail["annualized_return"], summary["annualized_return"])
+
+    def test_split_and_reverse_preserve_both_cost_pools(self) -> None:
+        """按折算后净值重算两天快照，两种币种的成本、累计投入及收益均保持一致。"""
+        self.asset.currency = "USD"
+        self.asset.save()
+        FxRate.objects.create(base="USD", quote="CNY", date=self.first, rate=7)
+        self.order("opening_balance", 1000, 100, fx_rate=7, realized_gain=30)
+        self.settle(self.first)
+        for day, delta, price, units in [(self.second, 100, 5, 200), (self.third, -100, 10, 100)]:
+            self.order("share_adjustment", 0, delta, trade_date=day, fx_rate=6)
+            AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=price)
+            ledger = load_ledger(self.user, day)
+            rows, totals = calculate_positions(self.user, day, ledger=ledger)
+            row = rows[0]
+            self.assertEqual((row.shares, row.cost_per_share), (units, price))
+            self.assertEqual((row.remaining_cost_original, row.remaining_cost), (1000, 7000))
+            self.assertEqual((totals.invested_cost, totals.realized_gain), (7000, 30))
+            self.assertEqual(dict(ledger.investor_flows), {self.first: -7000})
+            snap = self.settle(day)
+            self.assertEqual((snap.daily_gain, snap.net_inflow, snap.remaining_cost), (0, 0, 7000))
+        self.assertEqual(self.summary()["total_gain"], "30.00")
+
+    def test_record_dated_foreign_actions_on_selected_venue(self) -> None:
+        """同渠道双场所的三种录入可选历史持仓，成交汇率可以覆盖当日建议值。"""
+        self.asset.currency, self.asset.is_listed = "USD", True
+        self.asset.save()
+        FxRate.objects.create(base="USD", quote="CNY", date=self.first, rate=7)
+        for venue in ["otc", "exchange"]:
+            self.order("buy", 1000, 100, venue=venue, fx_rate=6)
+        self.order("sell", 1000, 100, venue="exchange", trade_date=self.third, fee=0)
+        options = reverse("portfolio:holding-options")
+        choices = self.client.get(options, {"trade_date": self.second.isoformat()}).json()
+        self.assertEqual({row["venue"] for row in choices}, {"otc", "exchange"})
+        self.assertEqual({row["valuation_fx_rate"] for row in choices}, {"7.000000"})
+        self.assertEqual(
+            len(self.client.get(options, {"trade_date": self.third.isoformat()}).json()), 1
+        )
+        url = reverse("portfolio:transaction-create")
+        base = dict(
+            asset_code=self.asset.code,
+            channel_id=self.channel.pk,
+            trade_date=str(self.second),
+            venue="exchange",
+            fx_rate="6.5",
+        )
+        for kind, values in [
+            ("cash_dividend", {"amount": "10"}),
+            ("reinvest_dividend", {"amount": "20", "shares": "2", "nav": "10"}),
+            ("share_adjustment", {"shares": "1"}),
+        ]:
+            payload = dict(base, type=kind, client_request_id=str(uuid4()), **values)
+            response = self.client.post(url, payload, content_type="application/json")
+            self.assertEqual(response.status_code, 201, response.content)
+            posted = response.json()
+            self.assertEqual(
+                (posted["venue"], posted["fx_rate"], posted["status"]),
+                ("exchange", "6.500000", "confirmed"),
+            )
+            retry = self.client.post(url, payload, content_type="application/json")
+            self.assertEqual((retry.status_code, retry.json()["id"]), (200, posted["id"]))
+        rows, _ = calculate_positions(self.user, self.second)
+        by_venue = {r.venue: r for r in rows}
+        self.assertEqual(
+            (by_venue["exchange"].shares, by_venue["exchange"].realized_gain), (103, 65)
+        )
+        self.assertEqual((by_venue["otc"].shares, by_venue["otc"].realized_gain), (100, 0))
+        for rate in [None, "0", "-1"]:
+            invalid = dict(base, type="cash_dividend", amount=1, fx_rate=rate)
+            self.assertEqual(
+                self.client.post(url, invalid, content_type="application/json").status_code, 400
+            )
+        stranger = User.objects.create_user("other", email="other@example.test")
+        self.client.force_login(stranger)
+        self.assertEqual(
+            self.client.get(options, {"trade_date": self.second.isoformat()}).json(), []
+        )
+        invalid = dict(base, type="cash_dividend", amount=1)
+        self.assertEqual(
+            self.client.post(url, invalid, content_type="application/json").status_code, 400
+        )
+
+    def test_backdated_consolidation_respects_subsequent_reservations(self) -> None:
+        """减少历史份额若与后续占用冲突则拒绝，刚好保留足额则允许。"""
+        self.order("buy", 1000, 100)
+        self.order("sell", None, 80, status="pending", trade_date=self.third)
+        url = reverse("portfolio:transaction-create")
+        payload = dict(
+            type="share_adjustment",
+            asset_code=self.asset.code,
+            channel_id=self.channel.pk,
+            venue="otc",
+            trade_date=str(self.second),
+            shares="-21",
+        )
+        conflict = self.client.post(url, payload, content_type="application/json")
+        self.assertEqual(conflict.status_code, 409)
+        self.assertIn(str(self.third), conflict.json()["detail"])
+        self.assertFalse(Transaction.objects.filter(type="share_adjustment").exists())
+        payload["shares"] = "-20"
+        self.assertEqual(
+            self.client.post(
+                url, dict(payload, fx_rate=2), content_type="application/json"
+            ).status_code,
+            400,
+        )
+        result = self.client.post(url, payload, content_type="application/json")
+        self.assertEqual(result.status_code, 201, result.content)
+        self.assertEqual(result.json()["fx_rate"], "1.000000")
+        self.assertEqual(calculate_positions(self.user, self.third)[0][0].available_shares, 0)
+
+    def test_daily_sip_storage_and_frequency_changes(self) -> None:
+        """每日忽略传入策略及扣款日，固定周期保留用户的 skip 或 postpone。"""
+        base = dict(
+            user=self.user, asset=self.asset, channel=self.channel, start_date=self.first, amount=10
+        )
+        for provided in ["skip", "postpone"]:
+            plan = SIPPlan.objects.create(
+                **base, frequency="daily", on_non_trading=provided, deduction_day=7
+            )
+            plan.refresh_from_db()
+            self.assertEqual((plan.deduction_day, plan.on_non_trading), (None, "postpone"))
+        for provided in ["skip", "postpone"]:
+            plan = SIPPlan.objects.create(
+                **base, frequency="weekly", deduction_day=3, on_non_trading=provided
+            )
+            plan.refresh_from_db()
+            self.assertEqual((plan.deduction_day, plan.on_non_trading), (3, provided))
+            plan.frequency = "daily"
+            plan.save(update_fields=["frequency"])
+            plan.refresh_from_db()
+            self.assertEqual((plan.deduction_day, plan.on_non_trading), (None, "postpone"))
 
     def test_partial_then_full_redemption(self) -> None:
         """部分卖出用原投入算 15%；清仓后收益率仍有定义。"""
@@ -243,6 +485,51 @@ class SettlementExamples(TestCase):
         )
         self.assertEqual(load_ledger(self.user, self.third).investor_flows[self.third], -14)
 
+    def test_backdated_purchase_revalues_both_transfer_legs(self) -> None:
+        """补记转移前的买入后，两侧按同一成本结转，后续赎回按修正成本计收益。"""
+        other = Channel.objects.create(user=self.user, name="银行", type="bank")
+        pair = dict(transfer_group=uuid4(), trade_date=self.third)
+        self.order("buy", 1000, 100)
+        self.order("transfer_out", 500, -50, **pair)
+        self.order("transfer_in", 500, 50, channel=other, **pair)
+        self.assertEqual(self.settle(self.third).remaining_cost, 1000)
+        self.order("buy", 2000, 100, trade_date=self.second)
+        rows, totals = calculate_positions(self.user, self.third)
+        self.assertEqual(
+            {r.channel_id: (r.remaining_cost, r.invested_cost) for r in rows},
+            {self.channel.pk: (2250, 2250), other.pk: (750, 750)},
+        )
+        self.assertEqual(totals.invested_cost, 3000)
+        self.assertEqual(self.settle(self.third).remaining_cost, 3000)
+        self.order("sell", 800, 50, channel=other, fee=0, trade_date=self.third)
+        self.assertEqual(self.summary()["total_gain"], "-700.00")  # 浮亏 750，已实现 50。
+        self.assertEqual(self.settle(self.third).realized_gain, 50)
+
+    def test_chained_transfers_carry_both_currency_pools(self) -> None:
+        """转入先写入也按同组转出配对，两段转移沿用原币和人民币成本池。"""
+        self.asset.currency = "USD"
+        self.asset.save()
+        middle = Channel.objects.create(user=self.user, name="银行", type="bank")
+        last = Channel.objects.create(user=self.user, name="券商", type="broker")
+        first_pair = dict(transfer_group=uuid4(), trade_date=self.third, fx_rate=6)
+        next_pair = dict(transfer_group=uuid4(), trade_date=self.third, fx_rate=6)
+        self.order("buy", 100, 100, fx_rate=6)
+        self.order("transfer_in", 50, 50, channel=middle, **first_pair)
+        self.order("transfer_out", 50, -50, fee=1, **first_pair)
+        self.order("transfer_out", 25, -25, channel=middle, **next_pair)
+        self.order("transfer_in", 25, 25, channel=last, **next_pair)
+        self.order("buy", 200, 100, fx_rate=8, trade_date=self.second)
+        rows, totals = calculate_positions(self.user, self.third)
+        self.assertEqual(
+            {r.channel_id: (r.remaining_cost_original, r.remaining_cost) for r in rows},
+            {
+                self.channel.pk: (225, 1650),
+                middle.pk: (Decimal("37.50"), 275),
+                last.pk: (Decimal("37.50"), 275),
+            },
+        )
+        self.assertEqual((totals.realized_gain, totals.invested_cost), (-6, 2200))
+
     def test_known_and_unreported_fees(self) -> None:
         """有已知费时列出已知合计和缺失笔数，明确的零费用属于已知。"""
         self.order("opening_balance", 1000, 100)
@@ -292,16 +579,19 @@ class AnnualizedReturnExamples(SimpleTestCase):
 class SettlementMigrationTests(TransactionTestCase):
     """Upgrade legacy confirmed, pending and voided orders in the isolated test database."""
 
+    before_settlements = [
+        ("portfolio", "0002_tradingholiday_channel_dailysnapshot_fxrate_sipplan_and_more")
+    ]
+    merged = [("portfolio", "0003_settlement_receipts_and_sip_history")]
+
     def test_only_confirmed_otc_subscriptions_are_backfilled(self) -> None:
         """Preserve historical fees, dates and statuses while migrating old full confirmations."""
-        previous = [
-            ("portfolio", "0002_tradingholiday_channel_dailysnapshot_fxrate_sipplan_and_more")
-        ]
-        current = [("portfolio", "0003_settlement_receipts_and_sip_history")]
         executor = MigrationExecutor(connection)
-        executor.migrate(previous)
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(current))
-        old = executor.loader.project_state(previous).apps
+        executor.migrate(self.before_settlements)
+        self.addCleanup(
+            lambda: MigrationExecutor(connection).migrate(executor.loader.graph.leaf_nodes())
+        )
+        old = executor.loader.project_state(self.before_settlements).apps
         user = User.objects.create_user("pre-migration", email="before@example.test")
         fund = old.get_model("portfolio", "Asset").objects.create(code="PRE0001", name="旧基金")
         channel = old.get_model("portfolio", "Channel").objects.create(
@@ -333,7 +623,7 @@ class SettlementMigrationTests(TransactionTestCase):
             shares=10,
             fee=0,
         )
-        MigrationExecutor(connection).migrate(current)
+        MigrationExecutor(connection).migrate(self.merged)
         actual = {
             t.status: (t.confirmed_amount, t.confirm_date, t.fee)
             for t in Transaction.objects.filter(user=user, type="buy")
@@ -349,3 +639,35 @@ class SettlementMigrationTests(TransactionTestCase):
         )
         rows, _ = calculate_positions(user, date(2025, 1, 2))
         self.assertEqual((rows[0].shares, rows[0].remaining_cost), (40, 400))
+
+    def test_existing_daily_schedules_are_normalized(self) -> None:
+        """既有每日计划的休市策略和扣款日统一，周定投的选择仍可照常执行。"""
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        executor.migrate(self.before_settlements)
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        old = executor.loader.project_state(self.before_settlements).apps
+        user = User.objects.create_user("old-sip", email="old-sip@example.test")
+        asset = old.get_model("portfolio", "Asset").objects.create(code="PRE")
+        channel = old.get_model("portfolio", "Channel").objects.create(
+            user_id=user.pk, name="旧渠道"
+        )
+        plans = old.get_model("portfolio", "SIPPlan").objects
+        for frequency in ("daily", "weekly"):
+            plans.create(
+                user_id=user.pk,
+                asset_id=asset.pk,
+                channel_id=channel.pk,
+                frequency=frequency,
+                amount=100,
+                start_date=date(2025, 1, 1),
+                on_non_trading="skip",
+                deduction_day=2,
+            )
+        MigrationExecutor(connection).migrate(self.merged)
+        self.assertEqual(
+            set(SIPPlan.objects.values_list("frequency", "on_non_trading", "deduction_day")),
+            {("daily", "postpone", None), ("weekly", "skip", 2)},
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            SIPPlan.objects.filter(frequency="daily").update(on_non_trading="skip")

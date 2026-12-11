@@ -1,8 +1,23 @@
 """Money-weighted return from dated investor cash flows (XIRR, expressed as a percent)."""
 
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal, localcontext
 from math import exp, fsum
+
+from portfolio.domain.ledger import CENT, ZERO, Ledger
+from portfolio.domain.position import PositionRow
+
+
+def ledger_return(ledger: Ledger, positions: list[PositionRow]) -> Decimal | None:
+    """Combine channels before rounding each asset/venue mark, as on the overview."""
+    values: dict[tuple[int, str], Decimal] = defaultdict(Decimal)
+    for row in positions:
+        if row.unrounded_market_value is None:
+            return None
+        values[row.asset_id, row.venue] += row.unrounded_market_value
+    holdings = sum((value.quantize(CENT) for value in values.values()), ZERO)
+    return annualized_return(ledger.investor_flows, ledger.day, holdings + ledger.in_transit)
 
 
 def annualized_return(
