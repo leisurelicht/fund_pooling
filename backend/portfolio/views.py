@@ -504,19 +504,23 @@ class PositionListView(APIView):
         user = _current_user(request)
         today = timezone.localdate()
 
-        # 1. 计算持仓
-        rows, totals = calculate_positions(user, today)
-
-        # 2. include_zero
+        # 1. include_zero —— 下传到重放层
         include_zero = request.query_params.get("include_zero", "0") == "1"
-        if not include_zero:
-            rows = [r for r in rows if r.shares > 0]
 
-        # 3. group
-        group = request.query_params.get("group", "asset")  # noqa: F841  # 预留，步 4 前端切换用
+        # 2. 计算持仓
+        rows, totals = calculate_positions(user, today, include_zero=include_zero)
 
-        # 4. 排序
+        # 3. group —— 决定次级排序键，让同组行聚在一起
+        group = request.query_params.get("group", "asset")
+        secondary_key: str
+        if group == "channel":
+            secondary_key = "sort_key_channel_name"
+        else:
+            secondary_key = "sort_key_asset_name"
+
+        # 4. 排序：先按次级键稳定排序，再按主键排序，保证同主键下行按组聚集
         sort_key, reverse = _parse_ordering(request.query_params.get("ordering"))
+        rows.sort(key=lambda r: getattr(r, secondary_key))
         rows.sort(key=lambda r: getattr(r, sort_key), reverse=reverse)
 
         # 5. 分页

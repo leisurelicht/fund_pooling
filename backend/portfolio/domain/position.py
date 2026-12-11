@@ -63,13 +63,17 @@ class PositionTotals:
 
 
 def calculate_positions(  # noqa: PLR0912
-    user: Any, today: Any = None
+    user: Any,
+    today: Any = None,
+    *,
+    include_zero: bool = False,
 ) -> tuple[list["PositionRow"], "PositionTotals"]:
     """计算用户当前全部持仓行与合计。
 
     Args:
         user: 目标用户（Django User）。
         today: ``datetime.date``，缺省取当天。用于 holding_days 和价格日期比较。
+        include_zero: 为 True 时保留已清仓的 0 份额行（含已实现收益与费用合计）。
 
     Returns:
         (rows, totals)：rows 按默认排序（市值降序），totals 为全量合计。
@@ -131,7 +135,16 @@ def calculate_positions(  # noqa: PLR0912
             continue
         channel = channels_by_id.get(channel_id) if channel_id is not None else None
 
-        row = _replay_bucket(asset, channel, venue, txs, latest_prices, fx_by_currency, today)
+        row = _replay_bucket(
+            asset,
+            channel,
+            venue,
+            txs,
+            latest_prices,
+            fx_by_currency,
+            today,
+            include_zero=include_zero,
+        )
         if row is not None:
             rows.append(row)
 
@@ -163,14 +176,18 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
     latest_prices: dict[tuple[int, str], tuple[Decimal, str]],
     fx_by_currency: dict[str, FxRate],
     today: Any,
+    *,
+    include_zero: bool = False,
 ) -> PositionRow | None:
     """重放一组 (asset, channel, venue) 的交易，返回一条持仓行。
 
-    份额为 0 时返回 None（已清仓）。
+    份额为 0 时默认返回 None（已清仓）；若 ``include_zero=True`` 则保留 0 份额行，
+    其已实现收益与费用仍会体现在返回行中。
     """
     shares = Decimal("0.00")
     cost_cny = Decimal("0.00")
     cost_original = Decimal("0.00")
+    cost_of_sold_cny = Decimal("0.00")
     realized_gain = Decimal("0.00")
     opening_realized_gain = Decimal("0.00")
     fee_total = Decimal("0.00")
@@ -205,6 +222,7 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
                 cost_reduced_cny = cost_cny * sell_ratio
                 cost_cny -= cost_reduced_cny
                 cost_original -= cost_original * sell_ratio
+                cost_of_sold_cny += cost_reduced_cny
                 realized_gain += tx_amount * tx_fx - cost_reduced_cny - tx_fee
             shares -= tx_shares
 
@@ -231,7 +249,22 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
 
     # 已清仓
     if shares <= 0:
-        return None
+        if not include_zero:
+            return None
+        # include_zero 模式：构建一条 0 份额行，保留已实现收益与费用
+        return _build_zero_share_row(
+            asset=asset,
+            channel=channel,
+            venue=venue,
+            realized_gain=realized_gain,
+            fee_total=fee_total,
+            opening_realized_gain=opening_realized_gain,
+            cost_of_sold_cny=cost_of_sold_cny,
+            first_trade_date=first_trade_date,
+            today=today,
+            latest_prices=latest_prices,
+            fx_by_currency=fx_by_currency,
+        )
 
     # ---- 价格 ----
     kind = AssetPrice.Kind.CLOSE if venue == Transaction.Venue.EXCHANGE else AssetPrice.Kind.NAV
@@ -251,7 +284,8 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
     market_value_original: Decimal | None = None
     if latest_price is not None:
         market_value_original = shares * latest_price
-        market_value_cny = market_value_original * fx_rate
+        if asset.currency == "CNY" or asset.currency in fx_by_currency:
+            market_value_cny = market_value_original * fx_rate
 
     # ---- 成本 ----
     cost_per_share = (cost_original / shares).quantize(Decimal("0.0001")) if shares > 0 else None
@@ -272,11 +306,13 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
         holding_gain = (market_value_cny - cost_cny).quantize(Decimal("0.01"))
         holding_gain_pct = (holding_gain / cost_cny * 100).quantize(Decimal("0.01"))
 
-    cumulative_gain_pct: Decimal | None = None
-    # cumulative = (holding_gain + realized_gain - opening_realized_gain) /
-    #              (remaining_cost + cost_of_sold) * 100
-    # 考虑到 cost_of_sold 需要跨 bucket 追踪，初版留空
-    # 后续可加一个两阶段计算（先算所有 bucket 的已实现+已实现比，再回填）
+    cumulative_gain_pct = _compute_cumulative_gain_pct(
+        holding_gain=holding_gain,
+        realized_gain=realized_gain,
+        opening_realized_gain=opening_realized_gain,
+        remaining_cost_cny=cost_cny,
+        cost_of_sold_cny=cost_of_sold_cny,
+    )
 
     # ---- 持仓天数 ----
     holding_days = (today - first_trade_date).days if first_trade_date else 0
@@ -313,6 +349,102 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
         sort_key_holding_gain_pct=holding_gain_pct or Decimal("0"),
         sort_key_asset_name=asset.name or "",
         sort_key_shares=shares,
+        sort_key_channel_name=channel.name if channel else "",
+    )
+
+
+def _compute_cumulative_gain_pct(
+    *,
+    holding_gain: Decimal | None,
+    realized_gain: Decimal,
+    opening_realized_gain: Decimal,
+    remaining_cost_cny: Decimal,
+    cost_of_sold_cny: Decimal,
+) -> Decimal | None:
+    """按公式计算累计收益率。
+
+    cumulative = (holding_gain + realized_gain - opening_realized_gain)
+               / (remaining_cost + cost_of_sold) * 100
+
+    ``opening_realized_gain`` 是建仓时已经计入的历史已实现收益，
+    从分子中扣除以避免重复计算。
+
+    当分母为 0 或 holding_gain 缺失时返回 None。
+    """
+    if holding_gain is None:
+        return None
+    denominator = remaining_cost_cny + cost_of_sold_cny
+    if denominator <= 0:
+        return None
+    numerator = holding_gain + realized_gain - opening_realized_gain
+    return (numerator / denominator * 100).quantize(Decimal("0.01"))
+
+
+def _build_zero_share_row(  # noqa: PLR0913,PLR0917
+    *,
+    asset: Asset,
+    channel: Channel | None,
+    venue: str,
+    realized_gain: Decimal,
+    fee_total: Decimal,
+    opening_realized_gain: Decimal,
+    cost_of_sold_cny: Decimal,
+    first_trade_date: Any,
+    today: Any,
+    latest_prices: dict[tuple[int, str], tuple[Decimal, str]],
+    fx_by_currency: dict[str, FxRate],
+) -> PositionRow:
+    """构建一条已清仓的 0 份额持仓行（``include_zero`` 模式）。
+
+    份额、成本、市值、持仓收益全部归零；保留已实现收益、费用合计与累计收益率。
+    """
+    holding_days = (today - first_trade_date).days if first_trade_date else 0
+
+    # 价格仍然取最新，供前端展示参考
+    kind = AssetPrice.Kind.CLOSE if venue == Transaction.Venue.EXCHANGE else AssetPrice.Kind.NAV
+    price_info = latest_prices.get((asset.pk, kind))
+    latest_price: Decimal | None = None
+    price_date: str | None = None
+    if price_info is not None:
+        latest_price, price_date = price_info
+
+    cumulative_gain_pct = _compute_cumulative_gain_pct(
+        holding_gain=Decimal("0.00"),
+        realized_gain=realized_gain,
+        opening_realized_gain=opening_realized_gain,
+        remaining_cost_cny=Decimal("0.00"),
+        cost_of_sold_cny=cost_of_sold_cny,
+    )
+
+    return PositionRow(
+        asset_code=asset.code,
+        asset_name=asset.name,
+        asset_type=asset.type,
+        channel_id=channel.pk if channel else None,
+        channel_name=channel.name if channel else None,
+        venue=venue,
+        currency=asset.currency,
+        shares=Decimal("0.0000"),
+        cost_per_share=None,
+        remaining_cost=Decimal("0.00"),
+        remaining_cost_original=Decimal("0.00"),
+        cost_fx_rate=Decimal("1.0"),
+        latest_price=latest_price.quantize(Decimal("0.0001")) if latest_price else None,
+        price_date=price_date,
+        market_value=Decimal("0.00"),
+        market_value_original=Decimal("0.00"),
+        holding_gain=Decimal("0.00"),
+        holding_gain_pct=None,
+        cumulative_gain_pct=cumulative_gain_pct,
+        realized_gain=realized_gain.quantize(Decimal("0.01")),
+        holding_days=holding_days,
+        weight=Decimal("0.00"),
+        fee_total=fee_total.quantize(Decimal("0.01")),
+        sort_key_market_value=Decimal("0"),
+        sort_key_holding_gain=Decimal("0"),
+        sort_key_holding_gain_pct=Decimal("0"),
+        sort_key_asset_name=asset.name or "",
+        sort_key_shares=Decimal("0"),
         sort_key_channel_name=channel.name if channel else "",
     )
 
