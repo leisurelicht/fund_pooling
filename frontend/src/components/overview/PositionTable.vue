@@ -9,7 +9,6 @@ import ColumnSettings from '@/components/overview/ColumnSettings.vue'
 import type { Position } from '@/types/portfolio'
 
 const router = useRouter()
-const emit = defineEmits<{ record: [] }>()
 const {
   positions,
   totals,
@@ -212,9 +211,6 @@ function goAsset(code: string): void {
         <button class="pt__btn" type="button" @click="colsOpen = !colsOpen">
           列设置
         </button>
-        <button class="pt__btn pt__btn--primary" type="button" @click="emit('record')">
-          记一笔
-        </button>
       </div>
     </div>
 
@@ -389,10 +385,10 @@ function goAsset(code: string): void {
 }
 
 .pt__toggle {
-  padding: 5px 14px;
+  padding: 7px 16px;
   border: 1px solid var(--border);
   background: var(--surface);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-muted);
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
@@ -423,26 +419,26 @@ function goAsset(code: string): void {
 .pt__checkbox-label {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 13px;
+  gap: 6px;
+  font-size: 14px;
   color: var(--text-muted);
   cursor: pointer;
   user-select: none;
 }
 
 .pt__checkbox {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   accent-color: var(--accent);
   cursor: pointer;
 }
 
 .pt__btn {
-  padding: 5px 14px;
+  padding: 7px 16px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text);
   cursor: pointer;
   transition: background 0.15s ease;
@@ -455,17 +451,6 @@ function goAsset(code: string): void {
 .pt__btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-.pt__btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 500;
-}
-
-.pt__btn--primary:hover:not(:disabled) {
-  opacity: 0.9;
 }
 
 /* ------------------------------------------------------------------ */
@@ -497,7 +482,7 @@ function goAsset(code: string): void {
 .pt__table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: 15px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -511,8 +496,8 @@ function goAsset(code: string): void {
 }
 
 .pt__th {
-  padding: 10px 14px;
-  font-size: 11.5px;
+  padding: 12px 16px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-muted);
   text-transform: none;
@@ -549,7 +534,7 @@ function goAsset(code: string): void {
 .pt__row {
   cursor: pointer;
   transition: background 0.12s ease;
-  height: 40px;
+  height: 46px;
 }
 
 .pt__row:hover {
@@ -570,7 +555,7 @@ function goAsset(code: string): void {
 }
 
 td {
-  padding: 10px 14px;
+  padding: 12px 16px;
   color: var(--text);
   white-space: nowrap;
 }
@@ -599,9 +584,9 @@ td:first-child {
 
 .pt__capsule {
   display: inline-block;
-  padding: 1px 8px;
+  padding: 2px 9px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.6;
 }
@@ -632,8 +617,8 @@ td:first-child {
 }
 
 .pt__totals-cell {
-  padding: 10px 14px;
-  font-size: 13px;
+  padding: 13px 16px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-strong);
   white-space: nowrap;
@@ -671,11 +656,11 @@ td:first-child {
 }
 
 .pt__page-btn {
-  padding: 5px 14px;
+  padding: 7px 16px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text);
   cursor: pointer;
 }
@@ -690,7 +675,7 @@ td:first-child {
 }
 
 .pt__page-info {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }

@@ -19,11 +19,12 @@ export interface ColumnDef {
 }
 
 // ---------------------------------------------------------------------------
-// 全量列目录（9 列默认可见 + 6 列默认隐藏 = 15 列）
+// 全量列目录（10 列默认可见 + 6 列默认隐藏 = 16 列）
 // ---------------------------------------------------------------------------
 
 const ALL_COLUMNS: ColumnDef[] = [
   { key: 'asset_name', label: '资产', sortable: true, align: 'left', format: 'text' },
+  { key: 'asset_code', label: '基金代码', sortable: false, align: 'left', format: 'text', totals: false },
   { key: 'venue', label: '场所', sortable: false, align: 'left', format: 'capsule' },
   { key: 'channel_name', label: '渠道', sortable: true, align: 'left', format: 'text' },
   { key: 'shares', label: '份额', sortable: true, align: 'right', format: 'shares' },
@@ -62,13 +63,26 @@ function loadOrder(): StoredColumn[] {
     if (!raw) return defaultOrder()
     const parsed: StoredColumn[] = JSON.parse(raw)
     if (!Array.isArray(parsed) || parsed.length === 0) return defaultOrder()
-    // 只保留 catalog 中存在的 key，忽略未知 key；缺失的 key 补到末尾
+    // 只保留 catalog 中存在的 key，忽略已下线的 key
     const knownKeys = new Set(ALL_COLUMNS.map((c) => c.key))
     const merged = parsed.filter((s) => knownKeys.has(s.key))
-    for (const c of ALL_COLUMNS) {
-      if (!merged.some((s) => s.key === c.key)) {
-        merged.push({ key: c.key, visible: c.defaultVisible !== false })
+    // 新增的列按 catalog 顺序插到「前一个已存在的列」之后，
+    // 而不是一律追加到末尾——否则老用户新增的列会跑到表格最右端。
+    for (let i = 0; i < ALL_COLUMNS.length; i++) {
+      const col = ALL_COLUMNS[i]
+      if (merged.some((s) => s.key === col.key)) continue
+      let insertAt = 0
+      for (let j = i - 1; j >= 0; j--) {
+        const prevIdx = merged.findIndex((s) => s.key === ALL_COLUMNS[j].key)
+        if (prevIdx !== -1) {
+          insertAt = prevIdx + 1
+          break
+        }
       }
+      merged.splice(insertAt, 0, {
+        key: col.key,
+        visible: col.defaultVisible !== false,
+      })
     }
     return merged
   } catch {

@@ -9,9 +9,6 @@ import type { TransactionType } from '@/types/portfolio'
 const open = ref(false)
 const selectedType = ref<TransactionType | ''>('')
 
-/** 暴露给父组件：外部按钮可通过 template ref 调用此方法打开面板。 */
-defineExpose({ open: () => { open.value = true } })
-
 // ---------------------------------------------------------------------------
 // 类型选项
 // ---------------------------------------------------------------------------
