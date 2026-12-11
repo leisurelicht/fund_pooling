@@ -11,7 +11,7 @@
 | `01-page-frame` | 6 | 6 | ✅ 已完成 |
 | `02-models` | 10 | 10 | ✅ 已完成 |
 | `02.5-shared-infra` | 6 | 6 | ✅ 已完成 |
-| `03-overview` | 6 | 1 | 🔄 进行中 |
+| `03-overview` | 6 | 2 | 🔄 进行中 |
 | `04-transactions` | 7 | 0 | ⬜ 未开始 |
 | `05-sips` | 7 | 0 | ⬜ 未开始 |
 | `06-asset-detail` | 7 | 0 | ⬜ 未开始 |
@@ -62,7 +62,7 @@
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
 | 1 | 总览接口 | ✅ | SummaryView(APIView) + @extend_schema + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null；评审修复：Case/When 算净份额、场内close/场外nav取价、批量查询防N+1、缺价/缺汇率计入计数、SummarySerializer 声明 schema |
-| 2 | 持仓接口 | ⬜ | 分页 + 排序 + totals + 场所标签 |
+| 2 | 持仓接口 | ✅ | domain/position.py (重放计算 + _replay_bucket) + PositionSerializer + PositionPagination(totals) + PositionListView + OpenApiParameter + /api/positions/ + fetchPositions 带 query string + usePositions (排序映射/sessionStorage恢复/分页) |
 | 3 | 指标条区域 | ⬜ | SummaryStrip 组件 |
 | 4 | 持仓表格 | ⬜ | 服务端排序 + 场所胶囊 + sticky |
 | 5 | 列设置面板 | ⬜ | 开关 + 拖拽排序 + localStorage |
