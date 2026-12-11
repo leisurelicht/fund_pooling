@@ -120,3 +120,25 @@ class PositionTotalsSerializer(serializers.Serializer[Any]):
     holding_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
     missing_price = serializers.IntegerField(min_value=0)
     missing_fx = serializers.IntegerField(min_value=0)
+
+
+class PositionPaginatedResponseSerializer(serializers.Serializer[Any]):
+    """持仓分页响应信封，供 drf-spectacular 生成正确的 OpenAPI schema。
+
+    PositionListView 手写分页结构（count/next/previous/results/totals），
+    不用 DRF 默认的 ``PageNumberPagination`` 序列化路径。
+    """
+
+    count = serializers.IntegerField(min_value=0)
+    next = serializers.CharField(allow_null=True)
+    previous = serializers.CharField(allow_null=True)
+    results = PositionSerializer(many=True)
+    totals = PositionTotalsSerializer()
+
+
+class SyncPricesResponseSerializer(serializers.Serializer[Any]):
+    """手工同步价格的响应结构。"""
+
+    price = serializers.DictField()
+    fx = serializers.DictField()
+    as_of = serializers.DateTimeField()

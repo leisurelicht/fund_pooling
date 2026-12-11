@@ -22,9 +22,11 @@ from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, 
 from portfolio.serializers import (
     AssetSerializer,
     ChannelSerializer,
+    PositionPaginatedResponseSerializer,
     PositionSerializer,
     PositionTotalsSerializer,
     SummarySerializer,
+    SyncPricesResponseSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -177,6 +179,13 @@ class SyncPricesView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        responses={200: SyncPricesResponseSerializer},
+        description=(
+            "手动触发持仓资产的最新价格与外币汇率同步。"
+            "返回两个数据源的同步结果（成功/失败计数与失败清单），以及同步截止时间 as_of。"
+        ),
+    )
     def post(self, request: Request) -> Response:
         """执行同步并返回结果。
 
@@ -472,7 +481,7 @@ class PositionListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
-        responses={200: PositionSerializer(many=True)},
+        responses={200: PositionPaginatedResponseSerializer},
         parameters=[
             OpenApiParameter(
                 name="ordering",
@@ -483,7 +492,7 @@ class PositionListView(APIView):
             ),
             OpenApiParameter(
                 name="include_zero",
-                description="是否包含 0 份额行，默认 false",
+                description="是否包含 0 份额行（已清仓持仓），默认 false",
                 required=False,
                 type=bool,
             ),
