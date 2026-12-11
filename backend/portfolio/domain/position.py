@@ -13,12 +13,22 @@ from portfolio.models import Asset, AssetPrice, Channel, FxRate, Transaction
 
 
 @dataclass
+class _OrphanedBucket:
+    """零份额 bucket 中仍需跨渠道归集的已实现收益数据。"""
+
+    realized_gain: Decimal
+    opening_realized_gain: Decimal
+    cost_of_sold_cny: Decimal
+
+
+@dataclass
 class PositionRow:
     """单条持仓行，字段与架构 §5.5 对齐。"""
 
     asset_code: str
     asset_name: str
     asset_type: str
+    asset_id: int
     channel_id: int | None
     channel_name: str | None
     venue: str
@@ -47,6 +57,10 @@ class PositionRow:
     sort_key_asset_name: str = ""
     sort_key_shares: Decimal = Decimal("0")
     sort_key_channel_name: str = ""
+
+    # 累计收益率计算所需（内部字段，不序列化）
+    _opening_realized_gain: Decimal = Decimal("0")
+    _cost_of_sold_cny: Decimal = Decimal("0")
 
 
 @dataclass
@@ -128,6 +142,7 @@ def calculate_positions(  # noqa: PLR0912
 
     # -- 第 3 步：逐 bucket 重放交易，计算成本与收益 --
     rows: list[PositionRow] = []
+    orphaned: dict[int, list[_OrphanedBucket]] = {}
 
     for (asset_id, channel_id, venue), txs in buckets.items():
         asset = assets_by_id.get(asset_id)
@@ -144,9 +159,12 @@ def calculate_positions(  # noqa: PLR0912
             fx_by_currency,
             today,
             include_zero=include_zero,
+            orphaned=orphaned,
         )
         if row is not None:
             rows.append(row)
+
+    _distribute_orphaned(rows, orphaned)
 
     # -- 第 4 步：计算权重 --
     total_mv = sum((r.market_value or Decimal("0.00")) for r in rows)
@@ -168,6 +186,63 @@ def calculate_positions(  # noqa: PLR0912
 # ---------------------------------------------------------------------------
 
 
+def _distribute_orphaned(
+    rows: list[PositionRow],
+    orphaned: dict[int, list[_OrphanedBucket]],
+) -> None:
+    """将零份额 bucket 的已实现收益跨渠道归集到同资产剩余持仓行。
+
+    过户转出等跨渠道操作在源渠道产生已实现收益后份额归零，源渠道的 bucket
+    不产生 PositionRow，但其 ``realized_gain`` / ``cost_of_sold`` 必须计入
+    该资产剩余持仓的累计收益率中，否则累计收益率会偏小。
+
+    分发规则：
+    - 同资产只有一个非零行时，全部归入该行。
+    - 多个非零行时，按 ``remaining_cost`` 比例分配；remaining_cost 全为零时
+      均分。
+    """
+    if not orphaned:
+        return
+
+    for asset_id, orphans in orphaned.items():
+        # 该资产下的非零持仓行
+        targets = [r for r in rows if r.asset_id == asset_id and r.shares > 0]
+        if not targets:
+            continue
+
+        total_realized = sum((o.realized_gain for o in orphans), Decimal("0.00"))
+        total_opening = sum((o.opening_realized_gain for o in orphans), Decimal("0.00"))
+        total_sold = sum((o.cost_of_sold_cny for o in orphans), Decimal("0.00"))
+
+        total_rc = sum((r.remaining_cost for r in targets), Decimal("0.00"))
+
+        for row in targets:
+            if total_realized == 0 and total_opening == 0 and total_sold == 0:
+                continue
+
+            if total_rc > 0:
+                ratio = row.remaining_cost / total_rc
+            else:
+                ratio = Decimal("1.0") / len(targets)
+
+            add_realized = (total_realized * ratio).quantize(Decimal("0.01"))
+            add_opening = (total_opening * ratio).quantize(Decimal("0.01"))
+            add_sold = (total_sold * ratio).quantize(Decimal("0.01"))
+
+            row.realized_gain += add_realized
+
+            # 累计收益率 = (holding + 全部 realized − 全部 opening)
+            #              / (remaining_cost + 全部 cost_of_sold)
+            # 其中「全部」= 本行自身 + 跨渠道孤儿
+            row.cumulative_gain_pct = _compute_cumulative_gain_pct(
+                holding_gain=row.holding_gain,
+                realized_gain=row.realized_gain,
+                opening_realized_gain=row._opening_realized_gain + add_opening,
+                remaining_cost_cny=row.remaining_cost,
+                cost_of_sold_cny=row._cost_of_sold_cny + add_sold,
+            )
+
+
 def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
     asset: Asset,
     channel: Channel | None,
@@ -178,11 +253,14 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
     today: Any,
     *,
     include_zero: bool = False,
+    orphaned: dict[int, list[_OrphanedBucket]] | None = None,
 ) -> PositionRow | None:
     """重放一组 (asset, channel, venue) 的交易，返回一条持仓行。
 
-    份额为 0 时默认返回 None（已清仓）；若 ``include_zero=True`` 则保留 0 份额行，
-    其已实现收益与费用仍会体现在返回行中。
+    份额为 0 时默认返回 None（已清仓）。若提供 ``orphaned``，此 bucket 的
+    已实现收益 / opening_realized_gain / cost_of_sold 会被收集进去，由外层
+    跨渠道归集到同资产的其他持仓行上，这样托管转出等跨渠道操作产生的已实现
+    收益不会因为份额归零而丢失。
     """
     shares = Decimal("0.00")
     cost_cny = Decimal("0.00")
@@ -249,6 +327,16 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
 
     # 已清仓
     if shares <= 0:
+        if orphaned is not None and (
+            realized_gain != 0 or cost_of_sold_cny != 0 or opening_realized_gain != 0
+        ):
+            orphaned.setdefault(asset.pk, []).append(
+                _OrphanedBucket(
+                    realized_gain=realized_gain,
+                    opening_realized_gain=opening_realized_gain,
+                    cost_of_sold_cny=cost_of_sold_cny,
+                )
+            )
         if not include_zero:
             return None
         # include_zero 模式：构建一条 0 份额行，保留已实现收益与费用
@@ -321,6 +409,7 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
         asset_code=asset.code,
         asset_name=asset.name,
         asset_type=asset.type,
+        asset_id=asset.pk,
         channel_id=channel.pk if channel else None,
         channel_name=channel.name if channel else None,
         venue=venue,
@@ -350,6 +439,8 @@ def _replay_bucket(  # noqa: PLR0913,PLR0912,PLR0915,PLR0917
         sort_key_asset_name=asset.name or "",
         sort_key_shares=shares,
         sort_key_channel_name=channel.name if channel else "",
+        _opening_realized_gain=opening_realized_gain,
+        _cost_of_sold_cny=cost_of_sold_cny,
     )
 
 
@@ -420,6 +511,7 @@ def _build_zero_share_row(  # noqa: PLR0913,PLR0917
         asset_code=asset.code,
         asset_name=asset.name,
         asset_type=asset.type,
+        asset_id=asset.pk,
         channel_id=channel.pk if channel else None,
         channel_name=channel.name if channel else None,
         venue=venue,
@@ -446,6 +538,8 @@ def _build_zero_share_row(  # noqa: PLR0913,PLR0917
         sort_key_asset_name=asset.name or "",
         sort_key_shares=Decimal("0"),
         sort_key_channel_name=channel.name if channel else "",
+        _opening_realized_gain=opening_realized_gain,
+        _cost_of_sold_cny=cost_of_sold_cny,
     )
 
 
