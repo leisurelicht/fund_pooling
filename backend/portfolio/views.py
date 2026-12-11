@@ -1,10 +1,13 @@
 """持仓管理 API 接口。"""
 
 import logging
+from datetime import date
+from decimal import Decimal
 from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import models
+from django.db.models import Sum
 from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import APIException
@@ -12,7 +15,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.models import Asset, Channel
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
 from portfolio.serializers import AssetSerializer, ChannelSerializer
 
 logger = logging.getLogger(__name__)
@@ -190,3 +193,137 @@ class SyncPricesView(APIView):
         """汇率同步（一期返回空成功）。"""
         logger.info("汇率同步：适配器未实现，返回空结果")
         return {"success": 0, "failed": 0}
+
+
+class SummaryView(APIView):
+    """总览数字与提示位。
+
+    GET /api/portfolio/summary/
+
+    快照数据优先读取 ``DailySnapshot``，无快照时返回零值或 null。
+    市值从已确认交易的持仓聚合得出，已清仓不计入。
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request: Request) -> Response:
+        """聚合总览数据。"""
+        user = _current_user(request)
+        today = timezone.localdate()
+
+        # ---- 快照 ----
+        latest = DailySnapshot.objects.filter(user=user).order_by("-date").first()
+
+        daily_gain: str | None
+        daily_gain_pct: str | None
+        if latest is not None and latest.daily_gain is not None:
+            daily_gain = str(latest.daily_gain)
+            dgp = latest.daily_gain_pct
+            daily_gain_pct = str(dgp) if dgp is not None else None
+        else:
+            daily_gain = None
+            daily_gain_pct = None
+
+        if latest is not None:
+            total_gain = latest.holding_gain + latest.realized_gain
+            cost_basis = latest.remaining_cost
+            in_transit = latest.in_transit
+            missing_price = latest.missing_price
+            missing_fx = latest.missing_fx
+        else:
+            total_gain = Decimal("0.00")
+            cost_basis = Decimal("0.00")
+            in_transit = Decimal("0.00")
+            missing_price = 0
+            missing_fx = 0
+
+        total_gain_pct: str | None
+        if cost_basis > 0:
+            total_gain_pct = str(round(total_gain / cost_basis * 100, 2))
+        else:
+            total_gain_pct = None
+
+        # ---- 市值（从已确认交易聚合） ----
+        total_market_value = self._calc_total_market_value(user)
+
+        # ---- 持仓天数 ----
+        holding_days = self._calc_holding_days(user, today)
+
+        # ---- 数据新鲜度 ----
+        price_as_of = AssetPrice.objects.aggregate(d=models.Max("date"))["d"]
+        fx_as_of = FxRate.objects.aggregate(d=models.Max("date"))["d"]
+
+        return Response(
+            {
+                "total_market_value": str(total_market_value),
+                "daily_gain": daily_gain,
+                "daily_gain_pct": daily_gain_pct,
+                "total_gain": str(total_gain),
+                "total_gain_pct": total_gain_pct,
+                "cost_basis": str(cost_basis),
+                "in_transit": str(in_transit),
+                "holding_days": holding_days,
+                "annualized_return": None,
+                "price_as_of": str(price_as_of) if price_as_of else None,
+                "fx_as_of": str(fx_as_of) if fx_as_of else None,
+                "price_missing": missing_price,
+                "fx_missing": missing_fx,
+            }
+        )
+
+    @staticmethod
+    def _calc_total_market_value(user: User) -> Decimal:
+        """汇总已确认持仓的 CNY 市值（已清仓不计入）。
+
+        从已确认交易按 (asset, channel, venue) 分组聚合净份额，
+        对每组取最新价格与汇率折算 CNY 后加总。
+        """
+        positions = (
+            Transaction.objects.filter(user=user, status=Transaction.Status.CONFIRMED)
+            .values("asset", "channel", "venue")
+            .annotate(net_shares=Sum("shares"))
+            .filter(net_shares__gt=0)
+        )
+
+        total = Decimal("0.00")
+        for pos in positions:
+            asset = Asset.objects.get(pk=pos["asset"])
+            # 取该资产最新价格（任意 kind）
+            price_row = (
+                AssetPrice.objects.filter(asset_id=pos["asset"]).order_by("-date", "kind").first()
+            )
+            if price_row is None:
+                continue
+
+            shares = pos["net_shares"]
+            if asset.currency == "CNY":
+                market_value = shares * price_row.price
+            else:
+                fx_row = (
+                    FxRate.objects.filter(base=asset.currency, quote="CNY")
+                    .order_by("-date")
+                    .first()
+                )
+                if fx_row is None:
+                    continue
+                market_value = shares * price_row.price * fx_row.rate
+
+            total += market_value
+
+        return total.quantize(Decimal("0.01"))
+
+    @staticmethod
+    def _calc_holding_days(user: User, today: date) -> int:
+        """从首笔已确认交易的交易日到今天的天数。"""
+        first = (
+            Transaction.objects.filter(
+                user=user,
+                status=Transaction.Status.CONFIRMED,
+            )
+            .order_by("trade_date")
+            .only("trade_date")
+            .first()
+        )
+        if first is None:
+            return 0
+        return (today - first.trade_date).days

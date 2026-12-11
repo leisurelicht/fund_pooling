@@ -6,12 +6,14 @@ from portfolio.views import (
     AssetListCreateView,
     ChannelDetailView,
     ChannelListCreateView,
+    SummaryView,
     SyncPricesView,
 )
 
 app_name = "portfolio"
 
 urlpatterns = [
+    path("summary/", SummaryView.as_view(), name="summary"),
     path("assets/", AssetListCreateView.as_view(), name="asset-list"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
     path("channels/", ChannelListCreateView.as_view(), name="channel-list"),
