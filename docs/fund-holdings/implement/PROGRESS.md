@@ -54,16 +54,16 @@
 | 2 | 渠道 CRUD 接口 | ✅ | ChannelListCreateView + ChannelDetailView + ChannelSerializer |
 | 3 | 交易日历工具函数 | ✅ | is_trading_day(market,date) + CN(chinesecalendar) + US(NYSE规则) |
 | 4 | 价格与汇率同步端点 | ✅ | SyncPricesView 骨架 + 空结果；适配器后续实现 |
-| 5 | 每日结算命令 | ✅ | 骨架已就绪（--date 参数可用，重放逻辑在 03-overview 实现后回来填） |
+| 5 | 每日结算命令 | ✅ | 完整重放：as-of 截止（交易/价格/汇率均按结算日过滤）、净流入（买入含费按 trade_date、卖出扣费按 confirm_date 且空值时退回 trade_date）、在途、现金分红、转移费、daily_gain 差分与 reason 归因（缺价/缺汇率/转移日/无前序/前序不完整）、--force 覆盖、单用户失败隔离；新增 8 个结算测试 |
 | 6 | 共享 UI 组件 | ✅ | AssetSearchSelect（防抖搜索）+ ChannelDropdown（过滤未归档） |
 
 ## `03-overview` — 总览
 
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
-| 1 | 总览接口 | ✅ | SummaryView(APIView) + @extend_schema + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null；评审修复：Case/When 算净份额、场内close/场外nav取价、批量查询防N+1、缺价/缺汇率计入计数、SummarySerializer 声明 schema |
+| 1 | 总览接口 | ✅ | SummaryView(APIView) + @extend_schema + /api/portfolio/summary/ + fetchSummary + useSummary(60s 轮询)；空态返回全零/null；评审修复：Case/When 算净份额、场内close/场外nav取价、批量查询防N+1、缺价/缺汇率计入计数、SummarySerializer 声明 schema；后续修订：改用 calculate_positions 与持仓表格共用一套算法（消除 ¥0.01 分位偏差）、暴露 daily_gain_reason、PositionTotals 增加 realized_gain 并修正跨渠道重复计算 |
 | 2 | 持仓接口 | ✅ | domain/position.py (重放计算 + _replay_bucket) + PositionSerializer + PositionPagination(totals) + PositionListView + OpenApiParameter + /api/positions/ + fetchPositions 带 query string + usePositions (排序映射/sessionStorage恢复/分页) |
-| 3 | 指标条区域 | ✅ | SummaryStrip.vue：3×2 六格卡片，总资产 34px，涨跌色/汇率缺失提示/上次刷新 HH:MM/骨架屏/窄屏折两列；review 通过 |
+| 3 | 指标条区域 | ✅ | SummaryStrip.vue：3×2 六格卡片，总资产 40px、数值贴右下角，涨跌上下两行（百分比在上/金额在下），涨跌色/汇率缺失提示/上次刷新 HH:MM/骨架屏/窄屏折两列；今日涨跌为空时展示灰色小字原因；review 通过 |
 | 4 | 持仓表格 | ✅ | PositionTable.vue：9 列 + sticky 表头/合计行 + 场所胶囊 + 涨跌三编码 + 排序箭头 + 按资产/按渠道切换 + 显示已清仓 + 分页；review 修复：持仓收益排序映射 + 暗色模式遮罩；合计行改由列定义驱动，`totals: false` 的累计收益率/成本价列留空对齐 |
 | 5 | 列设置面板 | ✅ | ColumnSettings.vue：弹出面板 + 15 列开关 + HTML5 拖拽排序 + 重置；useColumnSettings composable（模块级单例 ref 共享状态 + localStorage 持久化）；PositionTable 重构为 visibleColumns 驱动；review 修复：settings ref 从函数作用域提升为模块级单例 |
 | 6 | 记一笔浮层（基础） | ✅ | RecordEntry.vue：FAB 右下角固定 + Teleport 浮层 + 6 种交易类型下拉驱动不同表单骨架（字段全 disabled，仅类型可选择）；defineExpose 暴露 open() 供 PositionTable 工具栏按钮触发；遮罩关闭重置表单；review 通过，15 项全 PASS |
