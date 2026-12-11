@@ -36,6 +36,8 @@ interface ColumnDef {
   sortable: boolean
   align: 'left' | 'right'
   format: ColumnFormat
+  /** 合计行是否渲染此列；默认 true。设为 false 时仅表头/数据行有该列，合计行留空对齐。 */
+  totals?: boolean
 }
 
 const columns: ColumnDef[] = [
@@ -46,8 +48,8 @@ const columns: ColumnDef[] = [
   { key: 'market_value', label: '市值', sortable: true, align: 'right', format: 'money' },
   { key: 'holding_gain', label: '持仓收益', sortable: true, align: 'right', format: 'signedMoney' },
   { key: 'holding_gain_pct', label: '收益率', sortable: true, align: 'right', format: 'pct' },
-  { key: 'cumulative_gain_pct', label: '累计收益率', sortable: false, align: 'right', format: 'pct' },
-  { key: 'cost_per_share', label: '成本价', sortable: false, align: 'right', format: 'money' },
+  { key: 'cumulative_gain_pct', label: '累计收益率', sortable: false, align: 'right', format: 'pct', totals: false },
+  { key: 'cost_per_share', label: '成本价', sortable: false, align: 'right', format: 'money', totals: false },
 ]
 
 // ---------------------------------------------------------------------------
@@ -300,29 +302,38 @@ function goAsset(code: string): void {
         </tbody>
         <tfoot class="pt__tfoot">
           <tr v-if="totals">
-            <td class="pt__cell--left pt__totals-cell">
-              持仓 {{ totals.count }} 只
-              <span v-if="totals.missing_price > 0" class="pt__missing-badge">
-                缺价 {{ totals.missing_price }}
-              </span>
-              <span v-if="totals.missing_fx > 0" class="pt__missing-badge">
-                缺汇率 {{ totals.missing_fx }}
-              </span>
+            <td
+              v-for="col in columns"
+              :key="col.key"
+              class="pt__totals-cell"
+              :class="[
+                col.align === 'right' ? 'pt__cell--right' : 'pt__cell--left',
+                col.key === 'holding_gain' ? totalsGainClass : '',
+                col.key === 'holding_gain_pct' ? totalsGainPctClass : '',
+              ]"
+            >
+              <template v-if="col.totals === false">
+                <!-- 合计语义为空：保留单元格维持列对齐，不渲染内容 -->
+              </template>
+              <template v-else-if="col.key === 'asset_name'">
+                持仓 {{ totals.count }} 只
+                <span v-if="totals.missing_price > 0" class="pt__missing-badge">
+                  缺价 {{ totals.missing_price }}
+                </span>
+                <span v-if="totals.missing_fx > 0" class="pt__missing-badge">
+                  缺汇率 {{ totals.missing_fx }}
+                </span>
+              </template>
+              <template v-else-if="col.key === 'market_value'">
+                {{ fmtMoney(totals.market_value) }}
+              </template>
+              <template v-else-if="col.key === 'holding_gain'">
+                {{ fmtSignedMoney(totals.holding_gain) }}{{ gainArrow(totals.holding_gain) }}
+              </template>
+              <template v-else-if="col.key === 'holding_gain_pct'">
+                {{ fmtPct(totals.holding_gain_pct) }}{{ gainArrow(totals.holding_gain_pct) }}
+              </template>
             </td>
-            <td class="pt__cell--left pt__totals-cell" />
-            <td class="pt__cell--left pt__totals-cell" />
-            <td class="pt__cell--right pt__totals-cell" />
-            <td class="pt__cell--right pt__totals-cell">
-              {{ fmtMoney(totals.market_value) }}
-            </td>
-            <td class="pt__cell--right pt__totals-cell" :class="totalsGainClass">
-              {{ fmtSignedMoney(totals.holding_gain) }}{{ gainArrow(totals.holding_gain) }}
-            </td>
-            <td class="pt__cell--right pt__totals-cell" :class="totalsGainPctClass">
-              {{ fmtPct(totals.holding_gain_pct) }}{{ gainArrow(totals.holding_gain_pct) }}
-            </td>
-            <td class="pt__cell--right pt__totals-cell" />
-            <td class="pt__cell--right pt__totals-cell" />
           </tr>
         </tfoot>
       </table>
