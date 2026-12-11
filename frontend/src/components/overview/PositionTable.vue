@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePositions } from '@/composables/usePositions'
+import { useColumnSettings } from '@/composables/useColumnSettings'
+import type { ColumnDef } from '@/composables/useColumnSettings'
 import EmptyState from '@/components/shared/EmptyState.vue'
+import ColumnSettings from '@/components/overview/ColumnSettings.vue'
 import type { Position } from '@/types/portfolio'
 
 const router = useRouter()
@@ -24,33 +27,10 @@ const {
   setGroupBy,
 } = usePositions()
 
-// ---------------------------------------------------------------------------
-// 列定义
-// ---------------------------------------------------------------------------
+const { visibleColumns } = useColumnSettings()
 
-type ColumnFormat = 'text' | 'money' | 'signedMoney' | 'pct' | 'capsule' | 'shares'
-
-interface ColumnDef {
-  key: string
-  label: string
-  sortable: boolean
-  align: 'left' | 'right'
-  format: ColumnFormat
-  /** 合计行是否渲染此列；默认 true。设为 false 时仅表头/数据行有该列，合计行留空对齐。 */
-  totals?: boolean
-}
-
-const columns: ColumnDef[] = [
-  { key: 'asset_name', label: '资产', sortable: true, align: 'left', format: 'text' },
-  { key: 'venue', label: '场所', sortable: false, align: 'left', format: 'capsule' },
-  { key: 'channel_name', label: '渠道', sortable: true, align: 'left', format: 'text' },
-  { key: 'shares', label: '份额', sortable: true, align: 'right', format: 'shares' },
-  { key: 'market_value', label: '市值', sortable: true, align: 'right', format: 'money' },
-  { key: 'holding_gain', label: '持仓收益', sortable: true, align: 'right', format: 'signedMoney' },
-  { key: 'holding_gain_pct', label: '收益率', sortable: true, align: 'right', format: 'pct' },
-  { key: 'cumulative_gain_pct', label: '累计收益率', sortable: false, align: 'right', format: 'pct', totals: false },
-  { key: 'cost_per_share', label: '成本价', sortable: false, align: 'right', format: 'money', totals: false },
-]
+/** 列设置面板开关。 */
+const colsOpen = ref(false)
 
 // ---------------------------------------------------------------------------
 // 格式化工具
@@ -139,6 +119,8 @@ function cellValue(row: Position, col: ColumnDef): string {
       return fmtPct(raw) + gainArrow(raw)
     case 'shares':
       return fmtShares(raw)
+    case 'days':
+      return raw != null ? `${raw} 天` : '--'
     default:
       return raw ?? '--'
   }
@@ -226,7 +208,7 @@ function goAsset(code: string): void {
           />
           显示已清仓
         </label>
-        <button class="pt__btn" type="button" disabled title="列设置将在下一步实现">
+        <button class="pt__btn" type="button" @click="colsOpen = !colsOpen">
           列设置
         </button>
         <button class="pt__btn pt__btn--primary" type="button" disabled title="记一笔将在下一步实现">
@@ -257,7 +239,7 @@ function goAsset(code: string): void {
         <thead class="pt__thead">
           <tr>
             <th
-              v-for="col in columns"
+              v-for="col in visibleColumns"
               :key="col.key"
               class="pt__th"
               :class="{
@@ -285,7 +267,7 @@ function goAsset(code: string): void {
             @click="goAsset(row.asset_code)"
           >
             <td
-              v-for="col in columns"
+              v-for="col in visibleColumns"
               :key="col.key"
               :class="cellClass(row, col)"
             >
@@ -303,7 +285,7 @@ function goAsset(code: string): void {
         <tfoot class="pt__tfoot">
           <tr v-if="totals">
             <td
-              v-for="col in columns"
+              v-for="col in visibleColumns"
               :key="col.key"
               class="pt__totals-cell"
               :class="[
@@ -370,6 +352,11 @@ function goAsset(code: string): void {
     <div v-if="loading && positions.length > 0" class="pt__loading-overlay">
       <span class="pt__spinner" />
     </div>
+
+    <!-- ================================================================ -->
+    <!-- 列设置面板                                                       -->
+    <!-- ================================================================ -->
+    <ColumnSettings :open="colsOpen" @close="colsOpen = false" />
   </div>
 </template>
 
