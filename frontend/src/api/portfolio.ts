@@ -4,6 +4,7 @@ import type {
   AssetDetail,
   HoldingOption,
   TransactionInput,
+  RestoreInput,
   ConfirmationInput,
   ConfirmationResult,
   TransactionReceipt,
@@ -85,9 +86,12 @@ export function estimateConfirmation(id: number, day: string): Promise<{ expecte
   return request(`/portfolio/transactions/${id}/confirm/?${query}`)
 }
 
-export async function voidTransaction(_id: number): Promise<Transaction> {
-  // 04-transactions 步 4 实现
-  return request(`/portfolio/transactions/${_id}/void/`, { method: 'POST' })
+export function voidTransaction(id: number, version?: string): Promise<Transaction | Transaction[]> {
+  return request(`/portfolio/transactions/${id}/void/`, { method: 'POST', body: JSON.stringify({ version }) })
+}
+
+export function restoreTransaction(id: number, payload: RestoreInput): Promise<Transaction> {
+  return request(`/portfolio/transactions/${id}/restore/`, { method: 'POST', body: JSON.stringify(payload) })
 }
 
 export async function createTransfer(

@@ -2,8 +2,10 @@
 import type { TransactionReceipt } from '@/types/portfolio'
 import { originalMoney, shareCount } from '@/components/shared/numberDisplay'
 import { statusName } from './transactionDisplay'
-const { row } = defineProps<{ row: TransactionReceipt }>()
+const { row } = defineProps<{ row: TransactionReceipt; historyOnly?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
+const statuses = { pending: '待确认', confirmed: '已确认', failed: '失败', voided: '已作废' }
+const timestamp = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 const amount = (value: string | null | undefined) => value == null ? '未提供' : originalMoney(value, row.currency)
 </script>
 
@@ -11,7 +13,7 @@ const amount = (value: string | null | undefined) => value == null ? '未提供'
   <Teleport to="body">
     <div class="backdrop" @click.self="emit('close')" @keydown.esc="emit('close')">
       <section role="dialog" aria-modal="true" aria-labelledby="receipt-title">
-        <h2 id="receipt-title">交易回单</h2>
+        <h2 id="receipt-title">{{ historyOnly ? '操作历史' : '交易回单' }}</h2>
         <p>{{ row.asset_name }} · {{ row.channel_name }} · {{ statusName(row) }}</p>
         <p>{{ row.type === 'buy' ? '扣款日' : '申请日' }} {{ row.trade_date }}
           <span v-if="row.effective_application_date"> · 有效申请日 {{ row.effective_application_date }}</span></p>
@@ -19,7 +21,7 @@ const amount = (value: string | null | undefined) => value == null ? '未提供'
         <p v-if="row.confirm_date">实际确认日 {{ row.confirm_date }}</p>
         <template v-if="row.type === 'buy'">
           <p>实扣 {{ amount(row.amount) }} · 确认 {{ amount(row.confirmed_amount) }} · 应退 {{ amount(row.refund_amount) }}</p>
-          <p v-if="row.shares">成交 {{ shareCount(row.shares) }} 份 · 净值 {{ row.nav }} · 申购费 {{ amount(row.fee) }}</p>
+          <p v-if="row.shares && row.confirmed_amount != null">成交 {{ shareCount(row.shares) }} 份 · 净值 {{ row.nav }} · 申购费 {{ amount(row.fee) }}</p>
         </template>
         <template v-else>
           <p>申请 {{ shareCount(row.shares!) }} 份 · 成交 {{ shareCount(row.confirmed_shares!) }} 份 · 待办理 {{ shareCount(row.remaining_shares!) }} 份</p>
@@ -33,6 +35,12 @@ const amount = (value: string | null | undefined) => value == null ? '未提供'
           <article v-if="row.remainder_cancellation"><strong>{{ row.remainder_cancellation.cancelled_on }} · 平台取消余量</strong>
             <p>释放 {{ shareCount(row.remainder_cancellation.released_shares) }} 份</p></article>
         </template>
+        <article v-if="historyOnly || row.status_changes.length || row.reconciliations.length">
+          <h3 v-if="!historyOnly">操作历史</h3>
+          <p v-for="change in row.status_changes" :key="change.id">{{ timestamp(change.occurred_at) }} · {{ statuses[change.previous_status] }} → {{ statuses[change.new_status] }}</p>
+          <p v-for="event in row.reconciliations" :key="event.occurred_at">{{ timestamp(event.occurred_at) }} · {{ event.decision }}（原笔 #{{ event.original_id }}，补位 #{{ event.replacement_id }}）</p>
+          <p v-if="!row.status_changes.length && !row.reconciliations.length">暂无作废、恢复或核对记录</p>
+        </article>
         <button type="button" autofocus @click="emit('close')">关闭</button>
       </section>
     </div>

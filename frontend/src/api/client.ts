@@ -3,10 +3,13 @@ const API_BASE = (import.meta.env.VITE_API_BASE ?? '/api').replace(/\/$/, '')
 export class ApiError extends Error {
   readonly status: number
 
-  constructor(status: number, message: string) {
+  readonly data?: unknown
+
+  constructor(status: number, message: string, data?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.data = data
   }
 }
 
@@ -60,8 +63,10 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 
   if (!response.ok) {
     let message = `接口请求失败（HTTP ${response.status}）`
+    let data: unknown
     try {
       const body = (await response.json()) as { detail?: string }
+      data = body
       if (typeof body?.detail === 'string') message = body.detail
       else if (body && typeof body === 'object') {
         const errors = Object.values(body).flat().filter(value => typeof value === 'string')
@@ -70,7 +75,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     } catch {
       // 非 JSON 响应，保留默认提示
     }
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, message, data)
   }
 
   if (response.status === 204) {

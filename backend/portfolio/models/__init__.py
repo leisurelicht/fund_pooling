@@ -20,6 +20,7 @@ from portfolio.models.transaction import (
     RedemptionCancellation,
     RedemptionReceipt,
     SIPReconciliation,
+    SIPSlotOccupancy,
     SIPStatusChange,
     Transaction,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "SIPPlan",
     "SIPScheduleWindow",
     "SIPReconciliation",
+    "SIPSlotOccupancy",
     "SIPStatusChange",
     "SnapshotFxDependency",
     "SnapshotPriceDependency",

@@ -815,7 +815,7 @@ class IncrementMigrationTests(TransactionTestCase):
                 div.amount = Decimal(75)
                 div.save()
             elif name in ("deleted", "replaced"):
-                div.delete()
+                historical.get_model("portfolio", "Transaction").objects.filter(pk=div.pk).delete()
             if name in ("replaced", "added"):
                 Transaction.objects.create(
                     **order,
@@ -907,8 +907,9 @@ class IncrementMigrationTests(TransactionTestCase):
                 daily_gain=240 if additional_buy else 230,
             )
             if missing:
-                dividend.delete()
-                purchase.delete()
+                historical.get_model("portfolio", "Transaction").objects.filter(
+                    pk__in=[dividend.pk, purchase.pk]
+                ).delete()
         MigrationExecutor(connection).migrate(latest)
         for user, missing, additional_buy in owners:
             with self.subTest(missing=missing, additional_buy=additional_buy):

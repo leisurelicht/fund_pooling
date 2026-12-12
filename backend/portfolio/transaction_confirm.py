@@ -22,7 +22,14 @@ from rest_framework.views import APIView
 from portfolio.domain.applications import expected_confirm_date, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
-from portfolio.models import RedemptionCancellation, RedemptionReceipt, SIPPlan, Transaction
+from portfolio.domain.sip_quota import release_slot
+from portfolio.models import (
+    RedemptionCancellation,
+    RedemptionReceipt,
+    SIPPlan,
+    SIPStatusChange,
+    Transaction,
+)
 from portfolio.serializers import SnapshotRangeSerializer
 from portfolio.transaction_entry import PRICE, UNIT, recalculate_ranges, validate_fx
 from portfolio.transaction_list import TransactionListRowSerializer, subscription_amount
@@ -151,17 +158,20 @@ def checked_day(data: dict[str, Any], field: str, earliest: date) -> date:
     return day
 
 
-def locked_order(user: User, pk: int) -> tuple[Transaction, SIPPlan | None]:
-    """Resolve ownership inside the book lock before taking a plan or transaction lock."""
+def book_and_plan(user: User, pk: int) -> tuple[Transaction, SIPPlan | None]:
+    """Acquire the owner lock, then the actual plan before locking the affected row IDs."""
     lock_book(user.pk)
-    rows = Transaction.objects.filter(user=user)
-    reference = get_object_or_404(rows.only("sip_plan_id"), pk=pk)
+    ref = get_object_or_404(Transaction, pk=pk, user=user)
     plan = None
-    if reference.sip_plan_id is not None:
-        plan = get_object_or_404(
-            SIPPlan.objects.select_for_update(), pk=reference.sip_plan_id, user=user
-        )
-    return rows.select_for_update().get(pk=pk), plan
+    if ref.sip_plan_id:
+        plan = get_object_or_404(SIPPlan.objects.select_for_update(), pk=ref.sip_plan_id, user=user)
+    return ref, plan
+
+
+def locked_order(user: User, pk: int) -> tuple[Transaction, SIPPlan | None]:
+    """Lock the single application after its book and actual plan."""
+    _, plan = book_and_plan(user, pk)
+    return Transaction.objects.select_for_update().get(user=user, pk=pk), plan
 
 
 def check_version(order: Transaction, data: dict[str, Any], *, required: bool) -> None:
@@ -181,6 +191,15 @@ def fail_order(order: Transaction, data: dict[str, Any]) -> date:
     if order.status != PENDING or order.receipts.exists():
         raise LedgerConflict("已有成交，不能登记整笔失败")
     day = checked_day(data, "failed_on", order.trade_date)
+    release = release_slot(order)
+    if release.slot:
+        SIPStatusChange.objects.create(
+            transaction=order,
+            previous_status=PENDING,
+            new_status=Transaction.Status.FAILED,
+            quota_slot=release.slot,
+            released_capacity=release.capacity,
+        )
     order.failed_on, order.status = day, Transaction.Status.FAILED
     order.confirm_date, order.nav, order.fee = None, None, ZERO
     if order.type == Transaction.Type.BUY:
@@ -549,30 +568,8 @@ class TransactionConfirmView(APIView):
 
 @transaction.atomic
 def guard_filled_application(_view: APIView, request: Request, pk: int) -> Response:
-    """Preserve partial fills while voiding and general edit/delete are pending implementation."""
+    """Preserve partial fills while general edit and delete are pending implementation."""
     order, _ = locked_order(cast(User, request.user), pk)
     if order.receipts.exists():
         raise LedgerConflict("已有成交回单，不能整笔作废、修改或删除，请核对平台结果")
     raise MethodNotAllowed(request.method or "POST")
-
-
-class TransactionReceiptView(APIView):
-    """Read the original row, its fills and its deferred balance closure."""
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    @extend_schema(responses=ConfirmationRow)
-    def get(self, request: Request, pk: int) -> Response:
-        """Show the current user's receipt history."""
-        order = get_object_or_404(Transaction, pk=pk, user=request.user)
-        return Response(ConfirmationRow(order).data)
-
-    patch = extend_schema(exclude=True)(guard_filled_application)
-    delete = extend_schema(exclude=True)(guard_filled_application)
-
-
-class TransactionVoidGuard(APIView):
-    """Reject void attempts against an already filled application."""
-
-    permission_classes = [permissions.IsAuthenticated]
-    post = extend_schema(exclude=True)(guard_filled_application)

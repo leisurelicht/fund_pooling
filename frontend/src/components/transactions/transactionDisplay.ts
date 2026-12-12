@@ -21,8 +21,8 @@ export function missingShares(row: TransactionListRow) {
 export function rowActions(row: TransactionListRow): string[] {
   if (row.status === 'confirmed') return row.venue === 'otc' && ['buy', 'sell'].includes(row.type)
     ? ['查看回单', '撤销'] : ['撤销']
-  if (row.status === 'voided') return row.restorable_void_id ? ['恢复为待确认'] : []
+  if (row.status === 'voided') return row.source === 'sip' ? [...(row.restorable_void_id ? ['恢复为待确认'] : []), '操作历史'] : []
   if (row.status === 'failed') return ['查看回单']
   if (Number(row.confirmed_shares) > 0) return ['查看回单', '登记剩余结果']
-  return row.source === 'sip' ? ['改实扣金额', '作废', '确认'] : ['修改', '删除', '确认']
+  return row.source === 'sip' ? ['改实扣金额', '作废', '确认', '操作历史'] : ['修改', '删除', '确认']
 }

@@ -110,7 +110,28 @@ export interface ConfirmationInput {
   client_request_id?: string
 }
 
+export type ReconciliationChoice = 'original_only' | 'replacement_only' | 'both'
+
+export interface RestoreInput {
+  void_id: number
+  replacement_id?: number
+  original_version?: string
+  replacement_version?: string
+  client_request_id?: string
+  decision?: ReconciliationChoice
+}
+
+export interface RestoreConflict {
+  original: TransactionListRow
+  replacement: TransactionListRow | null
+  candidates: TransactionListRow[]
+  can_reconcile: boolean
+}
+
 export interface TransactionReceipt extends TransactionListRow {
+  status_changes: { id: number; occurred_at: string; previous_status: Transaction['status']; new_status: Transaction['status'] }[]
+  reconciliations: { occurred_at: string; decision: string; original_id: number; replacement_id: number }[]
+  transfer_partner: TransactionListRow | null
   receipts: {
     id: number; confirm_date: string; shares: string; nav: string; amount: string
     fee: string | null; net_proceeds: string | null; fx_rate: string
@@ -120,7 +141,7 @@ export interface TransactionReceipt extends TransactionListRow {
 }
 
 // A receipt recorded before version capture can be replayed after a later outcome.
-export type ConfirmationResult = Omit<TransactionReceipt, 'version'> & { version: string | null }
+export type ConfirmationResult = Omit<TransactionReceipt, 'version' | 'status_changes' | 'reconciliations' | 'transfer_partner'> & { version: string | null }
 
 export type TransactionsResponse = Paginated<TransactionListRow>
 
