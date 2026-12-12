@@ -43,4 +43,4 @@ if settings.API_DOCS_ENABLED:
     ]
 
 # SPA 兜底：API / 后台 / 静态资源之外的路径都交给前端路由。必须始终放在最后。
-urlpatterns += [re_path(r"^(?!api/|admin/|static/|media/).*$", SpaView.as_view(), name="spa")]
+urlpatterns += [re_path(r"^(?!api/|admin/|static/|media/)", SpaView.as_view(), name="spa")]

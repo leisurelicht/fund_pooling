@@ -1,4 +1,5 @@
 import { request } from './client'
+import { requiresCodeQuery } from '@/router/assetDetail'
 import type {
   Asset,
   AssetDetail,
@@ -204,6 +205,9 @@ export async function syncPrices(): Promise<SyncResult> {
   return request('/portfolio/assets/sync/', { method: 'POST' })
 }
 
-export async function fetchAsset(code: string): Promise<AssetDetail> {
+export async function fetchAssetDetail(code: string): Promise<AssetDetail> {
+  if (requiresCodeQuery(code)) return request(`/portfolio/asset-detail/?${new URLSearchParams({ code })}`)
   return request(`/portfolio/assets/${encodeURIComponent(code)}/`)
 }
+
+export { fetchAssetDetail as fetchAsset }

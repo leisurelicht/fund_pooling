@@ -289,19 +289,6 @@ class PriceSerializer(serializers.ModelSerializer[AssetPrice]):
         fields = ["date", "price", "kind", "source"]
 
 
-class AssetDetailSerializer(serializers.Serializer[dict[str, Any]]):
-    """Asset-level prices, positions, recent transactions and scoped investor return."""
-
-    prices = serializers.DictField(child=PriceSerializer(many=True))
-    holdings = PositionSerializer(many=True, allow_null=True)
-    recent_transactions = TransactionRowSerializer(many=True)
-    annualized_return = serializers.CharField(allow_null=True)
-
-    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
-        """Keep the same public asset fields as the catalog."""
-        return {**AssetSerializer().get_fields(), **super().get_fields()}
-
-
 class SnapshotSerializer(serializers.ModelSerializer[DailySnapshot]):
     """Persisted CNY values and the reason for any missing daily return."""
 

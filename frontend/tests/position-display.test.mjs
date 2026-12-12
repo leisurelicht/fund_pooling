@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { annualizedPercent } from '../src/components/shared/numberDisplay.ts'
 import { cellValue, gainText, missingReason } from '../src/components/overview/positionDisplay.ts'
 
 const foreign = {
@@ -53,4 +54,12 @@ test('按显示精度归零的收益不保留负号，大额已知费用保留�
   assert.equal(gainText('-0.00', 'signedMoney'), '¥0.00')
   assert.equal(cellValue({ currency: 'CNY', fee_total: '1234.00', missing_fee_count: 0 },
     { key: 'fee_total', format: 'money' }), '1,234.00 元')
+})
+
+test('年化收益保留两位小数，超出浮点数范围时显示有限的科学计数值', () => {
+  assert.equal(annualizedPercent(null), '—')
+  assert.equal(annualizedPercent('12345.1050'), '12,345.11%')
+  assert.equal(annualizedPercent('-0.1250'), '-0.13%')
+  assert.equal(annualizedPercent('31415' + '0'.repeat(327) + '.0000'), '3.14E331%')
+  assert.equal(annualizedPercent('9'.repeat(332) + '.9999'), '1.00E332%')
 })
