@@ -137,12 +137,15 @@ class Balance:
             self.realized += amount_cny
         self.shares += event.share_change
 
+    def proportional_cost(self, shares: Decimal) -> tuple[Decimal, Decimal]:
+        """Return original and CNY cost for these units, before either pool is rounded."""
+        ratio = shares / self.shares if self.shares > 0 else ZERO
+        return self.original_cost * ratio, self.cost * ratio
+
     def _remove_shares(self, event: Settlement, destination: "Balance | None") -> None:
         """Move both cost pools at the effective date, before display rounding."""
         removed = abs(event.shares)
-        ratio = removed / self.shares if self.shares > 0 else ZERO
-        cost = self.cost * ratio
-        original_cost = self.original_cost * ratio
+        original_cost, cost = self.proportional_cost(removed)
         self.cost -= cost
         self.original_cost -= original_cost
         if event.order.type == Transaction.Type.SELL:
@@ -295,7 +298,9 @@ def paired_settlements(ledger: Ledger) -> Iterator[tuple[Settlement, Settlement 
             yield event, destinations.get(event.order.pk)
 
 
-def _replay_balances(ledger: Ledger) -> list[Balance]:
+def replay_balances(
+    ledger: Ledger, *, transfer_amounts: dict[UUID, Decimal] | None = None
+) -> dict[tuple[int, int, str], Balance]:
     """Apply both legs of each transfer at the outgoing leg's place in the replay."""
     buckets: dict[tuple[int, int, str], Balance] = {}
 
@@ -310,10 +315,15 @@ def _replay_balances(ledger: Ledger) -> list[Balance]:
         return buckets[key]
 
     for event, incoming in paired_settlements(ledger):
-        balance_for(event).apply(event, balance_for(incoming) if incoming is not None else None)
+        source = balance_for(event)
+        if transfer_amounts is not None and incoming is not None:
+            assert event.order.transfer_group is not None
+            original, _ = source.proportional_cost(-event.shares)
+            transfer_amounts[event.order.transfer_group] = original
+        source.apply(event, balance_for(incoming) if incoming is not None else None)
     for key, balance in buckets.items():
         balance.reserved = ledger.reserved_shares.get(key, ZERO)
-    return list(buckets.values())
+    return buckets
 
 
 def _market_marks(
@@ -412,7 +422,7 @@ def calculate_positions(  # noqa: PLR0913
     local_day = timezone.localdate(instant)
     day = today or local_day
     ledger = ledger or load_ledger(user, day)
-    balances = _replay_balances(ledger)
+    balances = list(replay_balances(ledger).values())
     if group == "asset":
         combined: dict[tuple[int, str], Balance] = {}
         for b in balances:

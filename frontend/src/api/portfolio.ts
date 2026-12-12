@@ -4,6 +4,7 @@ import type {
   AssetDetail,
   HoldingOption,
   TransactionInput,
+  TransferInput,
   RestoreInput,
   ConfirmationInput,
   ConfirmationResult,
@@ -100,13 +101,10 @@ export function restoreTransaction(id: number, payload: RestoreInput): Promise<T
   return request(`/portfolio/transactions/${id}/restore/`, { method: 'POST', body: JSON.stringify(payload) })
 }
 
-export async function createTransfer(
-  _payload: Record<string, unknown>,
-): Promise<Transaction[]> {
-  // 04-transactions 步 6 实现
+export function createTransfer(payload: TransferInput): Promise<Transaction[]> {
   return request('/portfolio/transactions/transfer/', {
     method: 'POST',
-    body: JSON.stringify(_payload),
+    body: JSON.stringify(payload),
   })
 }
 

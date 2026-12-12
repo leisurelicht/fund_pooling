@@ -2,12 +2,13 @@
 
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from rest_framework import serializers
 
 from portfolio.domain.applications import expected_confirm_date, starts_pending
-from portfolio.domain.ledger import ZERO, proceeds
+from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
+from portfolio.domain.position import replay_balances
 from portfolio.models import RedemptionReceipt, Transaction
 from portfolio.serializers import (
     SIPPlanFilterSerializer,
@@ -94,6 +95,7 @@ class TransactionListRowSerializer(TransactionRowSerializer):
     realized_gain = serializers.SerializerMethodField()
     confirmed_amount = serializers.SerializerMethodField()
     refund_amount = serializers.SerializerMethodField()
+    transfer_cost = serializers.SerializerMethodField()
     confirmed_shares = serializers.SerializerMethodField()
     cancelled_shares = serializers.SerializerMethodField()
     remaining_shares = serializers.SerializerMethodField()
@@ -107,6 +109,7 @@ class TransactionListRowSerializer(TransactionRowSerializer):
         fields = [
             *TransactionRowSerializer.Meta.fields,
             "refund_amount",
+            "transfer_cost",
             "confirmed_shares",
             "cancelled_shares",
             "remaining_shares",
@@ -118,6 +121,20 @@ class TransactionListRowSerializer(TransactionRowSerializer):
         fills = list(obj.receipts.all())
         gross = sum((r.amount for r in fills), ZERO) if fills else obj.amount
         return f"{gross:.2f}" if gross is not None else None
+
+    def get_transfer_cost(self, obj: Transaction) -> str | None:
+        """Show the replayed carry alongside the amount and FX originally booked on each leg."""
+        if not obj.transfer_group or obj.status != Transaction.Status.CONFIRMED:
+            return None
+        key = (obj.user_id, obj.asset_id)
+        cache = cast(dict[str, Any], self.context).setdefault("transfer_amounts", {})
+        if key not in cache:
+            cache[key] = {}
+            replay_balances(
+                load_ledger(obj.user, date.max, asset=obj.asset), transfer_amounts=cache[key]
+            )
+        amount = cache[key].get(obj.transfer_group)
+        return str(amount.quantize(CENT)) if amount is not None else None
 
     def get_nav(self, obj: Transaction) -> str | None:
         """Only report a single execution NAV when the receipts agree on it."""

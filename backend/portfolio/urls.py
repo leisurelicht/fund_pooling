@@ -5,6 +5,7 @@ from django.urls import path
 from portfolio.corporate_actions import HoldingOptionsView
 from portfolio.transaction_confirm import TransactionConfirmView
 from portfolio.transaction_entry import EntryRateView
+from portfolio.transaction_transfer import TransferCreateView
 from portfolio.transaction_void import (
     TransactionReceiptView,
     TransactionRestoreView,
@@ -36,6 +37,7 @@ urlpatterns = [
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
     path("assets/<str:code>/", AssetDetailView.as_view(), name="asset-detail"),
     path("transactions/", TransactionListView.as_view(), name="transaction-create"),
+    path("transactions/transfer/", TransferCreateView.as_view(), name="transaction-transfer"),
     path("transactions/entry-rate/", EntryRateView.as_view(), name="entry-rate"),
     path("transactions/holding-options/", HoldingOptionsView.as_view(), name="holding-options"),
     path(

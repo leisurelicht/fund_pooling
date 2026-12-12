@@ -137,7 +137,7 @@ class TransactionDetail(ConfirmationRow):
                 .first()
             )
             if partner:
-                return TransactionListRowSerializer(partner).data
+                return TransactionListRowSerializer(partner, context=self.context).data
         return None
 
 

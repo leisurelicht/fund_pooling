@@ -9,13 +9,20 @@ import { session } from '@/auth/session'
 import type { User } from '@/api/auth'
 import { ledgerReceipt, publishLedgerReceipt } from '@/composables/useRecordEntry'
 import type { Transaction, TransactionReceipt } from '@/types/portfolio'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import TransferForm from '@/components/transactions/TransferForm.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/components/shared/numberDisplay'
 import { missingShares, rowActions, statusName, typeNames } from '@/components/transactions/transactionDisplay'
 import { usePendingTransactions, useTransactions } from '@/composables/useTransactions'
 
 const route = useRoute()
+const router = useRouter()
+function closeTransfer() {
+  const query = { ...route.query }
+  delete query.form
+  void router.replace({ query, hash: route.hash })
+}
 const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
 const {
   result: pending, page: pendingPage, remaining: remainingPending, loading: pendingLoading,
@@ -75,10 +82,7 @@ function sortState(field: string) {
     <ReceiptDialog v-else-if="selected && (['操作历史', '查看回单'].includes(selectedAction) || selected.status !== 'pending')" :history-only="selectedAction === '操作历史'" :row="selected" @close="selected = null" />
     <ConfirmDialog v-else-if="selected" :key="selected.version" :row="selected" @close="selected = null"
       @saved="confirmed" @reload="openAction(selected.id, '确认')" />
-    <section v-if="route.query.form === 'transfer'" aria-label="持仓转移">
-      <h3>持仓转移</h3>
-      <p>转移表单将在交易转移功能上线后开放。</p>
-    </section>
+    <TransferForm v-if="route.query.form === 'transfer'" @close="closeTransfer" />
     <section v-if="pending?.count || pendingError" class="pending-panel" aria-label="待确认交易" :aria-busy="pendingLoading">
       <h3>待确认<span v-if="pending">（{{ pending.count }}）</span></h3>
       <p v-if="pendingError" role="alert">待确认交易加载失败：{{ pendingError }}
@@ -165,6 +169,7 @@ function sortState(field: string) {
                 <td><span class="badge" :class="row.venue">{{ row.venue === 'exchange' ? '场内' : '场外' }}</span></td>
                 <td>{{ row.channel_name }}</td>
                 <td class="number">{{ row.amount == null ? missingValue : originalMoney(row.amount, row.currency) }}
+                  <small v-if="row.transfer_cost != null">重放结转 {{ originalMoney(row.transfer_cost, row.currency) }}</small>
                   <small v-if="row.confirmed_amount != null">确认 {{ originalMoney(row.confirmed_amount, row.currency) }}</small>
                   <small v-if="row.refund_amount != null">应退 {{ originalMoney(row.refund_amount, row.currency) }}</small>
                   <small v-if="row.net_proceeds != null">净款 {{ originalMoney(row.net_proceeds, row.currency) }}</small>

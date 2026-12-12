@@ -318,6 +318,18 @@ class RateSuggestion(serializers.Serializer[Any]):
     fx_rate = serializers.DecimalField(18, 6, allow_null=True)
 
 
+def rate_on(currency: str, day: date) -> Decimal | None:
+    """Convert original currency to CNY using the latest quote through the given day."""
+    if currency == Asset.Currency.CNY:
+        return Decimal(1)
+    return (
+        FxRate.objects.filter(base=currency, quote=Asset.Currency.CNY, date__lte=day)
+        .order_by("-date")
+        .values_list("rate", flat=True)
+        .first()
+    )
+
+
 class EntryRateView(APIView):
     """Look up a rate even when a first holding has no position valuation yet."""
 
@@ -329,14 +341,5 @@ class EntryRateView(APIView):
         form = RateQuery(data=request.query_params)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        rate = (
-            Decimal(1)
-            if data["currency"] == Asset.Currency.CNY
-            else FxRate.objects.filter(
-                base=data["currency"], quote=Asset.Currency.CNY, date__lte=data["trade_date"]
-            )
-            .order_by("-date")
-            .values_list("rate", flat=True)
-            .first()
-        )
+        rate = rate_on(data["currency"], data["trade_date"])
         return Response(RateSuggestion({"fx_rate": rate}).data)
