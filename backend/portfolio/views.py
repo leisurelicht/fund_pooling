@@ -29,7 +29,15 @@ from portfolio.domain.returns import ledger_return
 from portfolio.domain.sips import PlanRow
 from portfolio.domain.snapshots import current_return, recalculate_range
 from portfolio.domain.valuation import Calendar
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, SIPPlan, Transaction
+from portfolio.models import (
+    Asset,
+    AssetPrice,
+    Channel,
+    DailySnapshot,
+    SIPPlan,
+    SIPStatusChange,
+    Transaction,
+)
 from portfolio.quote_sync import sync_quotes
 from portfolio.serializers import (
     AssetDetailSerializer,
@@ -46,6 +54,8 @@ from portfolio.serializers import (
     SummarySerializer,
     SyncPricesResponseSerializer,
 )
+from portfolio.transaction_entry import TransactionCreateView
+from portfolio.transaction_list import TransactionFilters, TransactionListRowSerializer
 
 
 def _current_user(request: Request) -> User:
@@ -561,8 +571,8 @@ class SnapshotListView(generics.ListAPIView[DailySnapshot]):
         return qs
 
 
-class SIPPlanPagination(PageNumberPagination):
-    """定投页和补记入口共用的分页上限。"""
+class LedgerPagination(PageNumberPagination):
+    """账本流水、定投页和补记入口共用的分页上限。"""
 
     page_size_query_param = "page_size"
     max_page_size = 100
@@ -573,7 +583,7 @@ class SIPPlanListView(generics.ListAPIView[Any]):
 
     permission_classes = [permissions.IsAuthenticated]
     serializer_class = SIPPlanSerializer
-    pagination_class = SIPPlanPagination
+    pagination_class = LedgerPagination
 
     def get_queryset(self) -> models.QuerySet[SIPPlan]:
         """先按当前用户、资产和渠道限制计划，再批量取得相关公告和扣款。"""
@@ -623,3 +633,53 @@ class SIPPlanListView(generics.ListAPIView[Any]):
         )
         page = self.paginate_queryset(rows)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
+
+class TransactionListView(TransactionCreateView, generics.ListAPIView[Transaction]):
+    """Browse the current owner's ledger or post one new entry on the same collection."""
+
+    serializer_class = TransactionListRowSerializer
+    pagination_class = LedgerPagination
+
+    @extend_schema(
+        parameters=[TransactionFilters], responses=TransactionListRowSerializer(many=True)
+    )
+    def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Return standard DRF pagination for all statuses, including failed and voided."""
+        return self.list(request, *args, **kwargs)
+
+    def get_queryset(self) -> models.QuerySet[Transaction]:
+        """Apply validated filters before counting and fetching the current page."""
+        form = TransactionFilters(data=self.request.query_params)
+        form.is_valid(raise_exception=True)
+        params: dict[str, Any] = dict(form.validated_data)
+        order = params.pop("ordering")
+        rows = Transaction.objects.filter(user=_current_user(self.request))
+        if params.get("type") == "transfer":
+            rows = rows.filter(
+                type__in=[Transaction.Type.TRANSFER_IN, Transaction.Type.TRANSFER_OUT]
+            )
+            del params["type"]
+        dimensions = {
+            "date_from": "trade_date__gte",
+            "date_to": "trade_date__lte",
+            "asset_code": "asset__code",
+        }
+        rows = rows.filter(**{dimensions.get(key, key): value for key, value in params.items()})
+        field = models.F(order.removeprefix("-"))
+        ordering = (
+            field.desc(nulls_last=True) if order.startswith("-") else field.asc(nulls_last=True)
+        )
+        return (
+            rows.order_by(ordering, "-pk")
+            .select_related("asset", "channel", "remainder_cancellation")
+            .prefetch_related(
+                "asset__rules",
+                "receipts",
+                models.Prefetch(
+                    "status_changes",
+                    queryset=SIPStatusChange.objects.order_by("-occurred_at", "-pk")[:1],
+                    to_attr="latest_changes",
+                ),
+            )
+        )

@@ -14,6 +14,14 @@ ZERO = Decimal("0")
 CENT = Decimal("0.01")
 
 
+def proceeds(fill: Transaction | RedemptionReceipt) -> Decimal:
+    """Prefer the platform's net amount, including explicit zero and rounding differences."""
+    if fill.net_proceeds is not None:
+        return fill.net_proceeds
+    assert fill.amount is not None and fill.fee is not None
+    return fill.amount - fill.fee
+
+
 @dataclass(frozen=True)
 class Settlement:
     """A position change on its effective date. A redemption amount is already net."""
@@ -94,10 +102,7 @@ class Ledger:
 
     def sell(self, tx: Transaction, fill: Transaction | RedemptionReceipt, day: date) -> None:
         """Book the platform's net redemption once per effective receipt."""
-        net = fill.net_proceeds
-        if net is None:
-            assert fill.amount is not None and fill.fee is not None
-            net = fill.amount - fill.fee
+        net = proceeds(fill)
         self.cash(day, -net * fill.fx_rate)
         self.settlements.append(
             Settlement(tx, day, fill.created_at, fill.shares or ZERO, net, fill.fx_rate, fill.fee)

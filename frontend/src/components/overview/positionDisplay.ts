@@ -1,20 +1,12 @@
-/// <reference lib="es2023.intl" />
 import type { ColumnDef } from '@/composables/useColumnSettings'
 import type { AssetType, Position } from '@/types/portfolio'
 
-export const missingValue = '—'
+import { missingValue, money, originalMoney, shareCount, unitPrice } from '../shared/numberDisplay.ts'
+export { missingValue, money } from '../shared/numberDisplay.ts'
 
-const currencyFormatter = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
-const feeFormatter = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const shareFormatter = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const assetTypes: Record<AssetType, string> = {
   stock: '股票型', mix: '混合型', bond: '债券型', index: '指数型',
   qdii: 'QDII', fof: 'FOF', money: '货币型', other: '其他',
-}
-
-export function money(value: string): string {
-  // DRF serializes decimals as strings. Intl can group them without losing cents to Number.
-  return currencyFormatter.format(value as `${number}`)
 }
 
 export function gainClass(value: string | number | null): string {
@@ -38,7 +30,7 @@ export function cellValue(row: Position, col: ColumnDef): string {
   if (col.key === 'fee_total') {
     const missing = row.missing_fee_count
     if (row.fee_total === null) return `未提供（${missing} 笔）`
-    const known = `${feeFormatter.format(row.fee_total as `${number}`)} ${row.currency === 'CNY' ? '元' : row.currency}`
+    const known = originalMoney(row.fee_total, row.currency)
     return missing ? `已知 ${known}（${missing} 笔未提供）` : known
   }
   if (col.key === 'asset_type') return assetTypes[row.asset_type] || '其他'
@@ -46,12 +38,12 @@ export function cellValue(row: Position, col: ColumnDef): string {
   if (raw === null) return missingValue
   const value = String(raw)
   switch (col.format) {
-    case 'unitPrice': return row.currency === 'CNY' ? value : `${value} ${row.currency}`
+    case 'unitPrice': return unitPrice(value, row.currency)
     case 'money': return money(value)
     case 'signedMoney':
     case 'pct': return gainText(value, col.format)
     case 'weight': return `${value}%`
-    case 'shares': return shareFormatter.format(value as `${number}`)
+    case 'shares': return shareCount(value)
     case 'days': return `${value} 天`
     default: return value
   }

@@ -1,0 +1,97 @@
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { fetchTransactions } from '@/api/portfolio'
+import { ledgerRevision } from '@/composables/useRecordEntry'
+import type { TransactionsResponse } from '@/types/portfolio'
+
+const FILTER_KEYS = ['type', 'source', 'date_from', 'date_to', 'status', 'asset_code', 'channel_id', 'venue'] as const
+type FilterKey = typeof FILTER_KEYS[number]
+type QueryKey = FilterKey | 'ordering' | 'page' | 'page_size'
+
+// Emit canonical decimal integers before loading a bookmarked page. Other numeric
+// spellings (such as 1e1 or 10.0) are invalid page sizes for the Django paginator.
+function pageParameter(raw: unknown, key: 'page' | 'page_size'): string | undefined {
+  if (key === 'page' && raw === 'last') return raw
+  if (typeof raw !== 'string' || !/^\+?\d+$/.test(raw.trim())) return undefined
+  const value = Number(raw)
+  if (value < 1) return undefined
+  if (key === 'page_size') return value === 20 ? undefined : String(Math.min(value, 100))
+  return value > 1 && Number.isSafeInteger(value) ? String(value) : undefined
+}
+
+export function useTransactions() {
+  const route = useRoute()
+  const router = useRouter()
+  const result = ref<TransactionsResponse | null>(null)
+  const loading = ref(true)
+  const error = ref('')
+  let version = 0
+
+  const params = computed(() => {
+    const values: Record<string, string> = {}
+    for (const key of [...FILTER_KEYS, 'ordering', 'page', 'page_size']) {
+      const raw = route.query[key]
+      if (typeof raw === 'string' && raw) values[key] = raw
+    }
+    return values
+  })
+  const pageSize = computed(() => Number(params.value.page_size) || 20)
+  const ordering = computed(() => params.value.ordering || '-trade_date')
+  const pageCount = computed(() => Math.ceil((result.value?.count || 0) / pageSize.value))
+  const page = computed(() => params.value.page === 'last' ? pageCount.value : Number(params.value.page) || 1)
+  const pageNumbers = computed(() => {
+    const count = pageCount.value
+    const start = Math.max(1, Math.min(page.value - 1, count - 2))
+    return [...new Set([1, start, start + 1, start + 2, count])]
+      .filter(n => n > 0 && n <= count).sort((a, b) => a - b)
+  })
+
+  function setParam(key: QueryKey, value: string) {
+    const query = { ...route.query }
+    if (key !== 'page') delete query.page
+    if (!value || (key === 'page' && value === '1') || (key === 'ordering' && value === '-trade_date')) {
+      delete query[key]
+    } else {
+      query[key] = value
+    }
+    return router.push({ query })
+  }
+
+  function reset() {
+    const query = { ...route.query }
+    for (const key of Object.keys(params.value)) delete query[key]
+    return router.push({ query })
+  }
+
+  async function load() {
+    const current = ++version
+    loading.value = true
+    error.value = ''
+    result.value = null
+    try {
+      const response = await fetchTransactions(params.value)
+      if (current === version) result.value = response
+    } catch (e) {
+      if (current === version) error.value = e instanceof Error ? e.message : '交易记录加载失败'
+    } finally {
+      if (current === version) loading.value = false
+    }
+  }
+
+  watch([() => route.query, ledgerRevision], () => {
+    if (route.name !== 'transactions') return
+    const query = { ...route.query }
+    let changed = false
+    for (const key of ['page', 'page_size'] as const) {
+      const normalized = pageParameter(query[key], key)
+      if (normalized === query[key]) continue
+      changed = true
+      if (normalized === undefined) delete query[key]
+      else query[key] = normalized
+    }
+    if (changed) void router.replace({ query, hash: route.hash })
+    else void load()
+  }, { immediate: true })
+  onBeforeUnmount(() => { version++ })
+  return { result, loading, error, params, page, pageSize, ordering, pageNumbers, load, setParam, reset }
+}

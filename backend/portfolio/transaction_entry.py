@@ -15,7 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from portfolio.corporate_actions import ACTION_TYPES, HoldingDateSerializer
-from portfolio.domain.applications import effective_date_from_submission
+from portfolio.domain.applications import effective_date_from_submission, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
 from portfolio.models import Asset, Channel, DailySnapshot, FxRate, SIPPlan, Transaction
@@ -159,7 +159,7 @@ class EntrySerializer(HoldingDateSerializer, EntryIdentity):
             raise ValidationError({"sip_plan_id": "仅场外买入可关联定投计划"})
         if attrs.get("fee") is None and not (otc and kind == Transaction.Type.SELL):
             attrs["fee"] = ZERO
-        pending = otc and kind in (Transaction.Type.BUY, Transaction.Type.SELL)
+        pending = starts_pending(attrs["venue"], kind)
         attrs["status"] = Transaction.Status.PENDING if pending else Transaction.Status.CONFIRMED
         submitted = attrs.pop("submitted_at", None)
         if not pending and (attrs.get("effective_application_date") or submitted):
@@ -184,15 +184,7 @@ def check_deduction(plan: SIPPlan, day: date) -> None:
         .first()
     )
     if existing:
-        change = existing.status_changes.order_by("-occurred_at", "-pk").first()
-        recoverable = (
-            existing.type == Transaction.Type.BUY
-            and existing.source == Transaction.Source.SIP
-            and existing.status == Transaction.Status.VOIDED
-            and change is not None
-            and change.previous_status == Transaction.Status.PENDING
-            and change.new_status == Transaction.Status.VOIDED
-        )
+        recoverable = existing.restorable_void_id() is not None
         action = "请在原笔选择「恢复为待确认」" if recoverable else "请查看已有流水"
         raise LedgerConflict(
             {

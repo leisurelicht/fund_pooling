@@ -217,6 +217,31 @@ class Transaction(models.Model):
     def __str__(self) -> str:
         return f"{self.user.username} {self.type} {self.asset.code} {self.trade_date}"
 
+    def latest_status_change(self) -> "SIPStatusChange | None":
+        """Read the newest transition, using the page's prefetched history when present."""
+        history = getattr(self, "latest_changes", None)
+        if history is not None:
+            return next(iter(history), None)
+        return self.status_changes.order_by("-occurred_at", "-pk").first()
+
+    def restorable_void_id(self) -> int | None:
+        """Identify the latest void only when the original SIP deduction was pending."""
+        if (
+            self.source != self.Source.SIP
+            or self.type != self.Type.BUY
+            or self.status != self.Status.VOIDED
+            or self.sip_plan_id is None
+        ):
+            return None
+        change = self.latest_status_change()
+        if (
+            change
+            and change.previous_status == self.Status.PENDING
+            and change.new_status == self.Status.VOIDED
+        ):
+            return change.pk
+        return None
+
 
 class RedemptionReceipt(models.Model):
     """One settled fill of an OTC redemption application, in the asset currency."""

@@ -4,7 +4,12 @@ from collections.abc import Sequence
 from datetime import date, datetime
 
 from portfolio.domain.valuation import ONE_DAY, SHANGHAI, Calendar
-from portfolio.models import Asset, AssetRule
+from portfolio.models import Asset, AssetRule, Transaction
+
+
+def starts_pending(venue: str, kind: str) -> bool:
+    """Only OTC purchases and redemptions start as unfilled applications."""
+    return venue == Transaction.Venue.OTC and kind in (Transaction.Type.BUY, Transaction.Type.SELL)
 
 
 def expected_confirm_date(
