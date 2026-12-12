@@ -15,6 +15,7 @@ dependencies = [
     "chinesecalendar>=1.10,<2",
     "drf-spectacular>=0.30.0,<0.31",
     "drf-spectacular-sidecar>=2026.10.1,<2027",
+    "certifi>=2026.11.20",
 ]
 
 [dependency-groups]

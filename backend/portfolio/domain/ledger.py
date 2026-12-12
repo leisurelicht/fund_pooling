@@ -26,6 +26,21 @@ class Settlement:
     fx: Decimal
     fee: Decimal | None
 
+    @property
+    def share_change(self) -> Decimal:
+        """Signed settled units, including historical out-legs recorded with either sign."""
+        if self.order.type in (Transaction.Type.SELL, Transaction.Type.TRANSFER_OUT):
+            return -abs(self.shares)
+        if self.order.type in (
+            Transaction.Type.OPENING_BALANCE,
+            Transaction.Type.BUY,
+            Transaction.Type.TRANSFER_IN,
+            Transaction.Type.REINVEST_DIVIDEND,
+            Transaction.Type.SHARE_ADJUSTMENT,
+        ):
+            return self.shares
+        return ZERO
+
 
 @dataclass
 class Ledger:

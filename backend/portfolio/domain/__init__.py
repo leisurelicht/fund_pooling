@@ -1,6 +1,6 @@
 """交易日历：按市场判断某一天是否为交易日。
 
-CN 使用 chinesecalendar 数据包，US 按 NYSE 规则自行计算（含 Good Friday）。
+CN 结合 chinesecalendar 和沪深交易所公告，US 按 NYSE 交易日历计算。
 数据包未覆盖的年份抛 CalendarExpiredError，由调用方决定提示升级还是降级——
 宁可明确失败，也不要把未知的节假日当成交易日静默算错。
 """
@@ -25,7 +25,7 @@ def is_trading_day(market: str, date: dt.date) -> bool:
     if market == "CN":
         return _is_cn_trading_day(date)
     if market == "US":
-        return _is_us_trading_day(date)
+        return date not in NYSE_SPECIAL_CLOSURES and _is_us_trading_day(date)
 
     # 未知市场退回 CN 规则
     return _is_cn_trading_day(date)
@@ -36,16 +36,31 @@ def is_trading_day(market: str, date: dt.date) -> bool:
 # ---------------------------------------------------------------------------
 
 
+# 沪深交易所春节休市安排中属于行政工作日的日期。
+CN_EXCHANGE_CLOSURES = frozenset(
+    {
+        dt.date(2004, 1, 19),
+        dt.date(2004, 1, 20),
+        dt.date(2004, 1, 21),
+        dt.date(2005, 2, 7),
+        dt.date(2005, 2, 8),
+        dt.date(2006, 1, 26),
+        dt.date(2006, 1, 27),
+        dt.date(2024, 2, 9),
+    }
+)
+
+
 class CalendarExpiredError(RuntimeError):
     """chinesecalendar 超出覆盖年份时抛出。"""
 
 
 @lru_cache(maxsize=366)
 def _is_cn_trading_day(date: dt.date) -> bool:
-    """周一至周五且非法定节假日。"""
+    """调用方已排除周末，再检查法定节假日和交易所额外休市日。"""
 
     try:
-        return not is_holiday(date)
+        return not is_holiday(date) and date not in CN_EXCHANGE_CLOSURES
     except NotImplementedError:
         raise CalendarExpiredError(f"chinesecalendar 不覆盖 {date.year} 年，请升级依赖") from None
 
@@ -55,11 +70,36 @@ def _is_cn_trading_day(date: dt.date) -> bool:
 # ---------------------------------------------------------------------------
 
 
+NYSE_EARLY_CLOSE_HISTORY_START = 2004
+NYSE_JUNETEENTH_FIRST_YEAR = 2022
+NYSE_SPECIAL_CLOSURES = frozenset(
+    {
+        dt.date(2004, 6, 11),  # Reagan national day of mourning
+        dt.date(2007, 1, 2),  # Ford national day of mourning
+        dt.date(2012, 10, 29),  # Hurricane Sandy
+        dt.date(2012, 10, 30),
+        dt.date(2018, 12, 5),  # Bush national day of mourning
+        dt.date(2025, 1, 9),  # Carter national day of mourning
+    }
+)
+
+
+def nyse_core_close(day: dt.date) -> dt.time | None:
+    """Scheduled equities core close in New York local time, for an open NYSE session."""
+    if not is_trading_day("US", day):
+        return None
+    if day.year >= NYSE_EARLY_CLOSE_HISTORY_START:
+        after_thanksgiving = _nth_weekday(day.year, 11, 3, 4) + dt.timedelta(days=1)
+        if day in (after_thanksgiving, dt.date(day.year, 7, 3), dt.date(day.year, 12, 24)):
+            return dt.time(13)
+    return dt.time(16)
+
+
 def _is_us_trading_day(date: dt.date) -> bool:  # noqa: PLR0911
     """NYSE 休市日：含固定日期 + 第 N 个周一的节假日 + 观测日规则。"""
     y = date.year
 
-    # 新年 (1/1，遇周六提前到周五，遇周日推到周一)
+    # 元旦遇周日推到周一，遇周六时前一年的最后一个周五照常开市。
     if _match_observed(date, 1, 1):
         return False
 
@@ -80,7 +120,7 @@ def _is_us_trading_day(date: dt.date) -> bool:  # noqa: PLR0911
         return False
 
     # Juneteenth (6/19，遇周六提前到周五，遇周日推到周一)
-    if _match_observed(date, 6, 19):
+    if y >= NYSE_JUNETEENTH_FIRST_YEAR and _match_observed(date, 6, 19):
         return False
 
     # Independence Day (7/4，同上)
@@ -102,7 +142,7 @@ def _is_us_trading_day(date: dt.date) -> bool:  # noqa: PLR0911
     return True
 
 
-def _easter_sunday(year: int) -> dt.date:
+def easter_sunday(year: int) -> dt.date:
     """按匿名格里高利算法计算复活节（Meeus/Jones/Butcher）。"""
     a = year % 19
     b = year // 100
@@ -123,7 +163,7 @@ def _easter_sunday(year: int) -> dt.date:
 
 def _good_friday(year: int) -> dt.date:
     """复活节前的周五。"""
-    return _easter_sunday(year) - dt.timedelta(days=2)
+    return easter_sunday(year) - dt.timedelta(days=2)
 
 
 def _match_observed(date: dt.date, month: int, day: int) -> bool:

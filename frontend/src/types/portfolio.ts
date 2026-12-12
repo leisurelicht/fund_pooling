@@ -193,3 +193,13 @@ export interface AssetDetail extends Asset {
   recent_transactions: Transaction[]
   annualized_return: string | null
 }
+
+export interface SyncResult {
+  price: {
+    success: number
+    failed: number
+    failures: { code: string; kind: string; date: string; reason: string }[]
+  }
+  fx: { success: number; failed: number }
+  as_of: string
+}

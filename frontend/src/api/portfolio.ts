@@ -10,6 +10,7 @@ import type {
   Position,
   SIPPlan,
   Summary,
+  SyncResult,
   Transaction,
 } from '@/types/portfolio'
 
@@ -137,6 +138,10 @@ export async function searchAssets(q: string): Promise<Paginated<Asset>> {
 
 export async function createAsset(payload: Record<string, unknown>): Promise<Asset> {
   return request('/portfolio/assets/', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export async function syncPrices(): Promise<SyncResult> {
+  return request('/portfolio/assets/sync/', { method: 'POST' })
 }
 
 export async function fetchAsset(code: string): Promise<AssetDetail> {

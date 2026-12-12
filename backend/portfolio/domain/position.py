@@ -18,6 +18,8 @@ from portfolio.domain.valuation import (
     ValuationMark,
     disclosure_gaps,
     opening_value,
+    settlement_cutoff,
+    valuation_instant,
 )
 from portfolio.models import Asset, AssetPrice, AssetRule, Channel, FxRate, Transaction
 
@@ -124,7 +126,6 @@ class Balance:
             self.cost += amount_cny
             self.original_cost += event.amount
             self.invested += amount_cny
-            self.shares += event.shares
             if kind == Transaction.Type.OPENING_BALANCE:
                 history = event.order.realized_gain or ZERO
                 self.opening += history
@@ -133,8 +134,7 @@ class Balance:
             self._remove_shares(event, destination)
         elif kind == Transaction.Type.CASH_DIVIDEND:
             self.realized += amount_cny
-        elif kind in (Transaction.Type.REINVEST_DIVIDEND, Transaction.Type.SHARE_ADJUSTMENT):
-            self.shares += event.shares
+        self.shares += event.share_change
 
     def _remove_shares(self, event: Settlement, destination: "Balance | None") -> None:
         """Move both cost pools at the effective date, before display rounding."""
@@ -144,7 +144,6 @@ class Balance:
         original_cost = self.original_cost * ratio
         self.cost -= cost
         self.original_cost -= original_cost
-        self.shares -= removed
         if event.order.type == Transaction.Type.SELL:
             self.realized += event.amount * event.fx - cost
             return
@@ -290,7 +289,12 @@ def _replay_balances(ledger: Ledger) -> list[Balance]:
 
 
 def _market_marks(
-    balances: list[Balance], day: date, recorded_by: datetime | None, *, legacy_prices: bool
+    balances: list[Balance],
+    day: date,
+    recorded_by: datetime | None,
+    *,
+    as_of: datetime | None,
+    legacy_prices: bool,
 ) -> tuple[
     dict[tuple[int, str], OpeningMark],
     set[tuple[int, str]],
@@ -326,7 +330,10 @@ def _market_marks(
     versions: dict[int, list[AssetRule]] = defaultdict(list)
     for rule in AssetRule.objects.filter(asset_id__in=assets.keys(), effective_from__lte=day):
         versions[rule.asset_id].append(rule)
-    calendar = Calendar()
+    calendars = {
+        AssetPrice.Kind.NAV: Calendar.at(as_of, nav_deadline=True),
+        AssetPrice.Kind.CLOSE: Calendar.at(as_of),
+    }
     marks: dict[tuple[int, str], OpeningMark] = {}
     provisional: set[tuple[int, str]] = set()
     for balance in balances:
@@ -339,7 +346,7 @@ def _market_marks(
         key = (asset.pk, kind)
         if key not in marks:
             candidates, missed = disclosure_gaps(
-                asset, kind, day, prices.get(key), versions[asset.pk], calendar
+                asset, kind, day, prices.get(key), versions[asset.pk], calendars[kind]
             )
             # Pre-0005 evidence is reconciled using its original non-expiring prices.
             if missed >= MAX_MISSED and not legacy_prices:
@@ -359,7 +366,7 @@ def _market_marks(
             )
             if missed or price is None or asset.currency not in rates:
                 provisional.add(key)
-    return marks, provisional, prices, rates, calendar.expired
+    return marks, provisional, prices, rates, any(c.expired for c in calendars.values())
 
 
 def calculate_positions(  # noqa: PLR0913
@@ -370,9 +377,12 @@ def calculate_positions(  # noqa: PLR0913
     group: str = "channel",
     ledger: Ledger | None = None,
     legacy_prices: bool = False,
+    as_of: datetime | None = None,
 ) -> tuple[list[PositionRow], PositionTotals]:
     """Replay each channel independently and optionally combine costs per asset and venue."""
-    day = today or timezone.localdate()
+    instant = as_of or timezone.now()
+    local_day = timezone.localdate(instant)
+    day = today or local_day
     ledger = ledger or load_ledger(user, day)
     balances = _replay_balances(ledger)
     if group == "asset":
@@ -385,7 +395,13 @@ def calculate_positions(  # noqa: PLR0913
         balances = list(combined.values())
 
     marks, provisional, prices, rates, expired = _market_marks(
-        balances, day, ledger.recorded_by, legacy_prices=legacy_prices
+        balances,
+        day,
+        ledger.recorded_by,
+        as_of=valuation_instant(day, instant)
+        if ledger.recorded_by is None
+        else settlement_cutoff(day),
+        legacy_prices=legacy_prices,
     )
     opening_keys = {
         (e.order.asset_id, e.order.venue)

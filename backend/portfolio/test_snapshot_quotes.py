@@ -1,6 +1,6 @@
 """Daily valuations and quote-driven snapshot repair with PostgreSQL transaction boundaries."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
 from itertools import permutations, product
@@ -14,6 +14,7 @@ from django.urls import reverse
 
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.snapshots import settle_day, store_quotes
+from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import (
     Asset,
     AssetPrice,
@@ -184,11 +185,21 @@ class SnapshotQuoteTests(TestCase):
             self.assertFalse(self.snap(day).price_dependencies.exists())
         rows, totals = calculate_positions(self.user, date(2026, 11, 30))
         self.assertEqual(rows[0].price_date, str(self.tuesday))
+        self.assertFalse(
+            totals.valuation_gaps.prices
+        )  # At 23:50 Shanghai, NY Monday is still open.
+        after_close = datetime(2026, 12, 1, 5, tzinfo=SHANGHAI)
+        _, totals = calculate_positions(self.user, as_of=after_close)
         self.assertEqual(
             totals.valuation_gaps.prices,
             {
                 (self.asset.pk, "nav", d)
-                for d in (self.wednesday, date(2026, 11, 27), date(2026, 11, 30))
+                for d in (
+                    self.wednesday,
+                    date(2026, 11, 27),
+                    date(2026, 11, 30),
+                    after_close.date(),
+                )
             },
         )
 

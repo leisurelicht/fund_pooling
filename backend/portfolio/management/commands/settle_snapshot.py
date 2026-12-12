@@ -18,8 +18,7 @@
 ``daily_gain`` 置空并写入 ``daily_gain_reason``，快照本身照常落库——否则次日会拿
 不连续的基准去差分。
 
-价格同步依赖外部数据源适配器（尚未接入），本命令只使用库内已有价格；
-缺价时按上述规则记空并在 reason 中说明。
+定时任务传 --sync，先获取账本需要的到期行情。手工补算默认使用库内价格。
 """
 
 from __future__ import annotations
@@ -32,6 +31,8 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
 from portfolio.domain.snapshots import settle_day
+from portfolio.domain.valuation import settlement_cutoff
+from portfolio.quote_sync import sync_quotes
 
 
 class Command(BaseCommand):
@@ -52,6 +53,7 @@ class Command(BaseCommand):
             default=None,
             help="只结算指定用户名，不填则结算全部用户",
         )
+        parser.add_argument("--sync", action="store_true", help="结算前同步已到期的价格与汇率")
         parser.add_argument(
             "--force",
             action="store_true",
@@ -75,6 +77,12 @@ class Command(BaseCommand):
 
         for user in users:
             try:
+                if options["sync"]:
+                    sync_quotes(
+                        user,
+                        as_of=min(timezone.now(), settlement_cutoff(target_date)),
+                        manual=False,
+                    )
                 created = self._settle_user(user, target_date, force=force)
             except Exception as exc:  # noqa: BLE001 — 单个用户失败不能拖垮整批
                 self.stderr.write(self.style.ERROR(f"  {user.username} 结算失败：{exc}"))
