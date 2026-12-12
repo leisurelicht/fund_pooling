@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import permissions, serializers
-from rest_framework.exceptions import MethodNotAllowed, ValidationError
+from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -65,7 +65,7 @@ class OutcomeSerializer(serializers.Serializer[Any]):
         kind = self.context["order"].type
         outcome = attrs["outcome"]
         if outcome == "failed":
-            allowed = {"outcome", "failed_on"}
+            allowed = {"outcome", "failed_on", "version"}
         elif outcome == "cancel_remainder":
             allowed = {"outcome", "cancelled_on", "client_request_id", "version"}
         else:
@@ -190,6 +190,7 @@ def fail_order(order: Transaction, data: dict[str, Any]) -> date:
         raise LedgerConflict("已登记不同的失败日期")
     if order.status != PENDING or order.receipts.exists():
         raise LedgerConflict("已有成交，不能登记整笔失败")
+    check_version(order, data, required=False)
     day = checked_day(data, "failed_on", order.trade_date)
     release = release_slot(order)
     if release.slot:
@@ -564,12 +565,3 @@ class TransactionConfirmView(APIView):
             )
         order.refresh_from_db()
         return Response(ConfirmationRow(order, context={"since": since}).data)
-
-
-@transaction.atomic
-def guard_filled_application(_view: APIView, request: Request, pk: int) -> Response:
-    """Preserve partial fills while general edit and delete are pending implementation."""
-    order, _ = locked_order(cast(User, request.user), pk)
-    if order.receipts.exists():
-        raise LedgerConflict("已有成交回单，不能整笔作废、修改或删除，请核对平台结果")
-    raise MethodNotAllowed(request.method or "POST")
