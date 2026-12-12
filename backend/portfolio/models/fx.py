@@ -22,6 +22,8 @@ class FxRate(models.Model):
 
     source = models.CharField(max_length=8, choices=Source.choices, default=Source.AUTO)
 
+    provider = models.CharField(max_length=32, blank=True, verbose_name="行情提供方")
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

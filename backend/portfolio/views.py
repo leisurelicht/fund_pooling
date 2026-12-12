@@ -1,6 +1,5 @@
 """持仓管理 API 接口。"""
 
-import logging
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -29,6 +28,7 @@ from portfolio.domain.returns import ledger_return
 from portfolio.domain.snapshots import current_return
 from portfolio.domain.valuation import Calendar
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
+from portfolio.quote_sync import sync_quotes
 from portfolio.serializers import (
     AssetDetailSerializer,
     AssetSerializer,
@@ -40,8 +40,6 @@ from portfolio.serializers import (
     SummarySerializer,
     SyncPricesResponseSerializer,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _current_user(request: Request) -> User:
@@ -192,6 +190,7 @@ class SyncPricesView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
+        request=None,
         responses={200: SyncPricesResponseSerializer},
         description=(
             "手动触发持仓资产的最新价格与外币汇率同步。"
@@ -199,30 +198,8 @@ class SyncPricesView(APIView):
         ),
     )
     def post(self, request: Request) -> Response:
-        """执行同步并返回结果。
-
-        数据源的适配在后续步骤实现，当前返回空结果骨架，
-        让设置页的「立即同步」按钮可以调通。
-        """
-        price_result = self._sync_prices()
-        fx_result = self._sync_fx()
-        return Response(
-            {
-                "price": price_result,
-                "fx": fx_result,
-                "as_of": timezone.localtime().isoformat(),
-            }
-        )
-
-    def _sync_prices(self) -> dict[str, object]:
-        """价格同步（一期返回空成功）。"""
-        logger.info("价格同步：适配器未实现，返回空结果")
-        return {"success": 0, "failed": 0, "failures": []}
-
-    def _sync_fx(self) -> dict[str, object]:
-        """汇率同步（一期返回空成功）。"""
-        logger.info("汇率同步：适配器未实现，返回空结果")
-        return {"success": 0, "failed": 0}
+        """拉取当前账本需要的行情并记录各源结果。"""
+        return Response(sync_quotes(_current_user(request)))
 
 
 class SummaryView(APIView):
@@ -247,11 +224,14 @@ class SummaryView(APIView):
     def get(self, request: Request) -> Response:
         """聚合总览数据。"""
         user = _current_user(request)
-        today = timezone.localdate()
+        as_of = timezone.now()
+        today = timezone.localdate(as_of)
 
         # ---- 持仓聚合：与持仓表格同一套算法 ----
         ledger = load_ledger(user, today)
-        held_rows, totals = calculate_positions(user, today, group="asset", ledger=ledger)
+        held_rows, totals = calculate_positions(
+            user, today, group="asset", ledger=ledger, as_of=as_of
+        )
         daily_gain, daily_gain_pct, daily_gain_reason = current_return(user, ledger, totals)
         total_gain = totals.holding_gain + totals.realized_gain
         total_gain_pct = percentage(total_gain - totals.opening_gain, totals.invested_cost)
@@ -387,11 +367,12 @@ class PositionListView(APIView):
     def get(self, request: Request) -> Response:
         """计算持仓并分页返回。"""
         user = _current_user(request)
-        today = timezone.localdate()
+        as_of = timezone.now()
+        today = timezone.localdate(as_of)
 
         include_zero = request.query_params.get("include_zero", "").lower() in {"1", "true"}
         group = "channel" if request.query_params.get("group") == "channel" else "asset"
-        rows, totals = calculate_positions(user, today, include_zero=True, group=group)
+        rows, totals = calculate_positions(user, today, include_zero=True, group=group, as_of=as_of)
         field, reverse = _parse_ordering(request.query_params.get("ordering"))
         # Stable tie-breakers keep equally valued positions on the same page across requests.
         rows.sort(key=lambda row: (row.asset_code, row.venue, row.channel_id or 0))
@@ -452,9 +433,10 @@ class AssetDetailView(APIView):
         """Compute the return using only this asset's positions and payments in transit."""
         asset = get_object_or_404(Asset, code=code)
         user = _current_user(request)
-        day = timezone.localdate()
+        as_of = timezone.now()
+        day = timezone.localdate(as_of)
         ledger = load_ledger(user, day, asset=asset)
-        rows, _ = calculate_positions(user, day, ledger=ledger)
+        rows, _ = calculate_positions(user, day, ledger=ledger, as_of=as_of)
         prices: dict[str, list[AssetPrice]] = {kind: [] for kind in AssetPrice.Kind.values}
         for price in asset.prices.filter(date__range=(day - timedelta(days=29), day)).order_by(
             "-date"

@@ -216,12 +216,14 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
         old = executor.loader.project_state(target).apps
         user = User.objects.create_user("pre-inputs", email="pre@example.test")
         ambiguous = User.objects.create_user("uncertain", email="uncertain@example.test")
         asset = Asset.objects.create(code="PRE5", type="index")
         for day, p in ((fri, 10), (mon, 11), (tue, 12)):
-            AssetPrice.objects.create(asset=asset, date=day, kind="nav", price=p)
+            old_prices.create(asset_id=asset.pk, date=day, kind="nav", price=p)
         for owner in (user, ambiguous):
             channel = Channel.objects.create(user=owner, name="直销")
             order = dict(user=owner, asset=asset, channel=channel, venue="otc", status="confirmed")
@@ -275,6 +277,9 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
+        old_rates = historical.get_model("portfolio", "FxRate").objects
         historical_snapshot = executor.loader.project_state(target).apps.get_model(
             "portfolio", "DailySnapshot"
         )
@@ -309,11 +314,11 @@ class IncrementMigrationTests(TransactionTestCase):
             trade_date=fri,
         )
         for day in (fri, mon, tue):
-            AssetPrice.objects.create(asset=cash, date=day, kind="nav", price=10)
+            old_prices.create(asset_id=cash.pk, date=day, kind="nav", price=10)
         if not missing_price:
-            AssetPrice.objects.create(asset=fund, date=mon, kind="nav", price=11)
-        AssetPrice.objects.create(asset=fund, date=tue, kind="nav", price=12)
-        FxRate.objects.create(base="USD", quote="CNY", date=tue, rate=8)
+            old_prices.create(asset_id=fund.pk, date=mon, kind="nav", price=11)
+        old_prices.create(asset_id=fund.pk, date=tue, kind="nav", price=12)
+        old_rates.create(base="USD", quote="CNY", date=tue, rate=8)
         fields = dict(holding_gain=0, realized_gain=0, in_transit=0)
         historical_snapshot.objects.create(
             user_id=user.pk,
@@ -420,6 +425,8 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
         old_snapshot = executor.loader.project_state(target).apps.get_model(
             "portfolio", "DailySnapshot"
         )
@@ -439,7 +446,7 @@ class IncrementMigrationTests(TransactionTestCase):
                 shares=shares,
                 amount=shares * price,
             )
-            AssetPrice.objects.create(asset=asset, date=fri, kind="nav", price=price)
+            old_prices.create(asset_id=asset.pk, date=fri, kind="nav", price=price)
         for day in (tue, wed):
             old_snapshot.objects.create(
                 user_id=user.pk,
@@ -491,12 +498,15 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
+        old_rates = historical.get_model("portfolio", "FxRate").objects
         old = executor.loader.project_state(target).apps.get_model("portfolio", "DailySnapshot")
         usd = Asset.objects.create(code="USD-BASE", currency="USD")
         for day in (tue, thu, following):
-            AssetPrice.objects.create(asset=usd, kind="nav", date=day, price=10)
-        FxRate.objects.create(base="USD", quote="CNY", date=thu, rate=7)
-        FxRate.objects.create(base="USD", quote="CNY", date=following, rate=7)
+            old_prices.create(asset_id=usd.pk, kind="nav", date=day, price=10)
+        old_rates.create(base="USD", quote="CNY", date=thu, rate=7)
+        old_rates.create(base="USD", quote="CNY", date=following, rate=7)
         cases = []
         for entry, closing_nav in ((wed, 12), (thu, 10)):
             user = User.objects.create_user(str(entry), email=f"{entry}@example.test")
@@ -509,9 +519,9 @@ class IncrementMigrationTests(TransactionTestCase):
             Transaction.objects.create(
                 **order, asset=fund, type="opening_balance", trade_date=entry, amount=100, shares=10
             )
-            AssetPrice.objects.create(asset=fund, kind="nav", date=fri, price=10)
+            old_prices.create(asset_id=fund.pk, kind="nav", date=fri, price=10)
             if entry < thu:
-                AssetPrice.objects.create(asset=fund, kind="nav", date=thu, price=closing_nav)
+                old_prices.create(asset_id=fund.pk, kind="nav", date=thu, price=closing_nav)
             fields = dict(user_id=user.pk, realized_gain=0, in_transit=0, net_inflow=0)
             old.objects.create(
                 **fields,
@@ -531,7 +541,7 @@ class IncrementMigrationTests(TransactionTestCase):
                 holding_gain=value - 7100,
                 daily_gain_reason="前一日快照缺数据",
             )
-            AssetPrice.objects.create(asset=fund, kind="nav", date=following, price=15)
+            old_prices.create(asset_id=fund.pk, kind="nav", date=following, price=15)
             for day, gain in ((following, 7150 - value), (saturday, 0)):
                 old.objects.create(
                     **fields,
@@ -627,14 +637,17 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
+        old_rates = historical.get_model("portfolio", "FxRate").objects
         old = executor.loader.project_state(target).apps.get_model("portfolio", "DailySnapshot")
         usd = Asset.objects.create(code="USD", currency="USD")
         cny = Asset.objects.create(code="CNY")
         for day, nav in ((mon, 10), (tue, 11), (wed, 12), (thu, 13)):
-            AssetPrice.objects.create(asset=cny, kind="nav", price=nav, date=day)
+            old_prices.create(asset_id=cny.pk, kind="nav", price=nav, date=day)
         for day in (tue, thu):
-            AssetPrice.objects.create(asset=usd, kind="nav", price=10, date=day)
-        FxRate.objects.create(base="USD", quote="CNY", rate=7, date=thu)
+            old_prices.create(asset_id=usd.pk, kind="nav", price=10, date=day)
+        old_rates.create(base="USD", quote="CNY", rate=7, date=thu)
         owners = {}
         for book in ("same", "between", "edited", "deleted", "first"):
             user = User.objects.create_user(book, email=f"{book}@example.test")
@@ -748,10 +761,12 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
         old = executor.loader.project_state(target).apps.get_model("portfolio", "DailySnapshot")
         asset = Asset.objects.create(code="EVIDENCE")
         for day, price in ((fri, 10), (mon, 11), (tue, 12)):
-            AssetPrice.objects.create(asset=asset, date=day, kind="nav", price=price)
+            old_prices.create(asset_id=asset.pk, date=day, kind="nav", price=price)
         cases = {}
         for name in ("moved", "amount", "deleted", "replaced", "added", "left", "right", "after"):
             user = User.objects.create_user(name, email=f"{name}@example.test")
@@ -833,10 +848,12 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
         old = executor.loader.project_state(target).apps.get_model("portfolio", "DailySnapshot")
         asset = Asset.objects.create(code="OFFSET")
         for day, price in ((fri, 10), (mon, 11), (tue, 12), (wed, 12)):
-            AssetPrice.objects.create(asset=asset, date=day, kind="nav", price=price)
+            old_prices.create(asset_id=asset.pk, date=day, kind="nav", price=price)
         owners = []
         for missing, additional_buy in ((False, False), (True, False), (False, True), (True, True)):
             name = f"offset-{missing}-{additional_buy}"
@@ -902,10 +919,12 @@ class IncrementMigrationTests(TransactionTestCase):
         target = [("portfolio", "0004_product_rules_and_settlement_dependencies")]
         executor.migrate(target)
         self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        historical = executor.loader.project_state(target).apps
+        old_prices = historical.get_model("portfolio", "AssetPrice").objects
         old = executor.loader.project_state(target).apps.get_model("portfolio", "DailySnapshot")
         asset = Asset.objects.create(code="RECEIPT")
         for day, price in ((fri, 10), (mon, 12), (tue, 13)):
-            AssetPrice.objects.create(asset=asset, date=day, kind="nav", price=price)
+            old_prices.create(asset_id=asset.pk, date=day, kind="nav", price=price)
         owners = []
         for changed in (
             "intact",

@@ -2,14 +2,15 @@
 
 import datetime as dt
 import heapq
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
 from typing import TypedDict
 
 from django.contrib.auth.models import User
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
 from portfolio.domain.position import PositionTotals, calculate_positions
@@ -20,6 +21,7 @@ from portfolio.domain.valuation import (
     QuoteGaps,
     ValuationMark,
     opening_value,
+    settlement_cutoff,
 )
 from portfolio.models import (
     AssetPrice,
@@ -81,7 +83,9 @@ def _freeze_inputs(
             marks = totals
             if d != ledger.day:
                 historical = load_ledger(user, d, recorded_by=ledger.recorded_by)
-                marks = calculate_positions(user, d, group="asset", ledger=historical)[1]
+                marks = calculate_positions(
+                    user, d, group="asset", ledger=historical, as_of=settlement_cutoff(d)
+                )[1]
             openings = marks.opening_marks
         result[str(d)] = DayInputs(
             flow=str(flows.get(d, ZERO)), transfer=d in transfers, openings=openings
@@ -371,6 +375,140 @@ def _matches_quote(
     )
 
 
+def _legacy_missing_snapshots() -> QuerySet[DailySnapshot]:
+    return (
+        DailySnapshot.objects.filter(
+            Q(missing_price__gt=0)
+            | Q(missing_fx__gt=0)
+            | Q(daily_gain_reason__in=LEGACY_RETURN_GAPS),
+            valuation_inputs__isnull=True,
+        )
+        .select_related("user")
+        .order_by("user_id", "date")
+    )
+
+
+def _legacy_quote_inputs(
+    snap: DailySnapshot,
+) -> tuple[PositionTotals, dict[str, DayInputs], list[tuple[dt.date, OpeningMark]]] | None:
+    evidence = _recover_legacy_positions(snap)
+    if evidence is None:
+        return None
+    ledger, totals = evidence
+    inputs = _freeze_inputs(snap.user, ledger, totals, _previous_snapshot(snap))
+    marks: list[tuple[dt.date, OpeningMark]] = [(snap.date, m) for m in totals.valuation_marks]
+    marks.extend(
+        (dt.date.fromisoformat(day), m) for day, parts in inputs.items() for m in parts["openings"]
+    )
+    return totals, inputs, marks
+
+
+def _stored_mark_advances(day: dt.date, mark: OpeningMark) -> bool:
+    """Compare with the frozen mark, including source date when the numeric value is equal."""
+    candidate = mark.copy()
+    _repair_opening(candidate, day)
+    return candidate != mark
+
+
+def _indexed_stored_quotes(user: User, day: dt.date) -> QuerySet[DailySnapshot]:
+    """Limit local repair to the requesting book's indexed price days or newly available rates."""
+    pending_prices = SnapshotPriceDependency.objects.filter(
+        snapshot__user=user,
+        snapshot__date__lte=day,
+    ).filter(
+        Exists(
+            AssetPrice.objects.filter(
+                asset_id=OuterRef("asset_id"),
+                kind=OuterRef("kind"),
+                date=OuterRef("date"),
+            )
+        )
+    )
+    pending_fx = SnapshotFxDependency.objects.filter(
+        snapshot__user=user,
+        snapshot__date__lte=day,
+    ).filter(
+        Exists(
+            FxRate.objects.filter(
+                base=OuterRef("base"),
+                quote=OuterRef("quote"),
+                date__lte=OuterRef("date"),
+                created_at__gte=OuterRef("snapshot__created_at"),
+            )
+        )
+    )
+    return DailySnapshot.objects.filter(
+        Q(pk__in=pending_prices.values("snapshot_id")) | Q(pk__in=pending_fx.values("snapshot_id")),
+        user=user,
+        valuation_inputs__isnull=False,
+    ).order_by("date")
+
+
+@dataclass
+class HistoricalGaps(QuoteGaps):
+    """Keep each unindexed valuation's alternative dates together for sync reporting."""
+
+    marks: list[tuple[dt.date, OpeningMark]] = field(default_factory=list)
+
+
+def pending_price_marks(
+    user: User, asset_id: int, kind: str, days: set[dt.date]
+) -> Iterator[tuple[dt.date, OpeningMark]]:
+    """Return frozen marks whose alternative quote days intersect the requested gaps."""
+    pending = SnapshotPriceDependency.objects.filter(
+        snapshot__user=user, asset_id=asset_id, kind=kind, date__in=days
+    )
+    for day, valuation, inputs in DailySnapshot.objects.filter(
+        pk__in=pending.values("snapshot_id")
+    ).values_list("date", "valuation_inputs", "return_inputs"):
+        for mark in valuation or ():
+            yield day, mark
+        if inputs and "legacy" not in inputs:
+            for target, part in inputs.items():
+                for mark in part["openings"]:
+                    yield dt.date.fromisoformat(target), mark
+
+
+@transaction.atomic
+def prepare_quote_gaps(user: User, day: dt.date) -> HistoricalGaps:
+    """Apply existing quotes to verifiable historical marks and return unindexed omissions."""
+    gaps = HistoricalGaps()
+    candidates = _legacy_missing_snapshots().filter(user=user, date__lte=day)
+    indexed = _indexed_stored_quotes(user, day)
+    if not candidates.exists() and not indexed.exists():
+        return gaps
+    _market_data_lock(writing=True)
+    affected: dict[tuple[int, dt.date], bool] = {}
+    for snap in indexed.iterator():
+        revalue = any(
+            _stored_mark_advances(snap.date, mark) for mark in (snap.valuation_inputs or ())
+        )
+        inputs = snap.return_inputs or {}
+        if revalue or (
+            "legacy" not in inputs
+            and any(
+                _stored_mark_advances(dt.date.fromisoformat(target), mark)
+                for target, part in inputs.items()
+                for mark in part["openings"]
+            )
+        ):
+            affected[(user.pk, snap.date)] = revalue
+    for snap in candidates.iterator():
+        evidence = _legacy_quote_inputs(snap)
+        if evidence is None:
+            continue
+        totals, inputs, marks = evidence
+        if any(_stored_mark_advances(target, mark) for target, mark in marks):
+            affected[(user.pk, snap.date)] = _restore_legacy_snapshot(snap, totals, inputs)
+        else:
+            for target, mark in marks:
+                _collect_gaps(gaps, mark, target)
+                if mark["price_days"]:
+                    gaps.marks.append((target, mark))
+    _refresh_affected(affected)
+    return gaps
+
+
 def _recover_quote_dependencies(
     prices: list[AssetPrice], rates: list[FxRate], affected: dict[tuple[int, dt.date], bool]
 ) -> None:
@@ -386,30 +524,12 @@ def _recover_quote_dependencies(
     )
     users = Transaction.objects.filter(relevant).order_by().values("user_id")
     first_day = min([p.date for p in prices] + [r.date for r in rates])
-    candidates = (
-        DailySnapshot.objects.filter(
-            Q(missing_price__gt=0)
-            | Q(missing_fx__gt=0)
-            | Q(daily_gain_reason__in=LEGACY_RETURN_GAPS),
-            valuation_inputs__isnull=True,
-            date__gte=first_day,
-            user_id__in=users,
-        )
-        .select_related("user")
-        .order_by("user_id", "date")
-    )
+    candidates = _legacy_missing_snapshots().filter(date__gte=first_day, user_id__in=users)
     for snap in candidates.iterator():
-        evidence = _recover_legacy_positions(snap)
+        evidence = _legacy_quote_inputs(snap)
         if evidence is None:
             continue
-        ledger, totals = evidence
-        inputs = _freeze_inputs(snap.user, ledger, totals, _previous_snapshot(snap))
-        marks: list[tuple[dt.date, OpeningMark]] = [(snap.date, m) for m in totals.valuation_marks]
-        marks.extend(
-            (dt.date.fromisoformat(day), m)
-            for day, parts in inputs.items()
-            for m in parts["openings"]
-        )
+        totals, inputs, marks = evidence
         if not any(_matches_quote(mark, day, price_keys, fx_keys) for day, mark in marks):
             continue
         affected[(snap.user_id, snap.date)] = _restore_legacy_snapshot(snap, totals, inputs)
@@ -560,7 +680,11 @@ def settle_day(user: User, day: dt.date, *, force: bool = False) -> bool:
     if existing is not None and not force:
         return False
     ledger = load_ledger(user, day)
-    _, totals = calculate_positions(user, day, group="asset", ledger=ledger)
+    # An explicit early daily settlement still freezes the closing valuation.
+    # Current holdings use the live clock even if this snapshot already exists.
+    _, totals = calculate_positions(
+        user, day, group="asset", ledger=ledger, as_of=settlement_cutoff(day)
+    )
     previous = DailySnapshot.objects.filter(user=user, date__lt=day).order_by("-date").first()
     snapshot, _ = DailySnapshot.objects.update_or_create(
         user=user,
@@ -603,25 +727,28 @@ def _fx_dependents(rate: FxRate) -> Iterable[tuple[int, dt.date, str]]:
     return deps.values_list("snapshot__user_id", "snapshot__date", "scope")
 
 
-def _update_quote(record: AssetPrice | FxRate, field: str, value: Decimal, source: str) -> bool:
+def _update_quote(record: AssetPrice | FxRate, incoming: AssetPrice | FxRate, field: str) -> bool:
     """Apply manual precedence; a provenance-only update does not invalidate valuation."""
+    source, value = incoming.source, getattr(incoming, field)
     if record.source == "manual" and source != "manual":
         return False
     changed = getattr(record, field) != Decimal(value)
-    if changed or record.source != source:
+    if changed or record.source != source or record.provider != incoming.provider:
         setattr(record, field, value)
         record.source = source
-        record.save(update_fields=[field, "source"])
+        record.provider = incoming.provider
+        record.save(update_fields=[field, "source", "provider"])
     return changed
 
 
 @transaction.atomic
-def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] = ()) -> None:
+def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] = ()) -> int:
     """Ingest validated automatic or manual quotes and revalue dependent dates in order.
 
     Older FX quotes can fill a hole on any later valuation date. Complete snapshots
     have no matching dependencies. Manual quotes win on a duplicate key.
     """
+    changed = 0
     _market_data_lock(writing=True)
     price_batch, rate_batch = list(prices), list(rates)
     affected: dict[tuple[int, dt.date], bool] = {}
@@ -634,14 +761,15 @@ def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] =
     for price in price_batch:
         key = {"asset_id": price.asset_id, "kind": price.kind, "date": price.date}
         record, created = AssetPrice.objects.get_or_create(
-            **key, defaults={"price": price.price, "source": price.source}
+            **key,
+            defaults={"price": price.price, "source": price.source, "provider": price.provider},
         )
         # Automatic price synchronisation only inserts missing (asset, kind, date) keys.
         if not created and (
-            price.source == AssetPrice.Source.AUTO
-            or not _update_quote(record, "price", price.price, price.source)
+            price.source == AssetPrice.Source.AUTO or not _update_quote(record, price, "price")
         ):
             continue
+        changed += 1
         for user_id, day, scope in SnapshotPriceDependency.objects.filter(**key).values_list(
             "snapshot__user_id", "snapshot__date", "scope"
         ):
@@ -652,11 +780,13 @@ def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] =
             base=rate.base,
             quote=rate.quote,
             date=rate.date,
-            defaults={"rate": rate.rate, "source": rate.source},
+            defaults={"rate": rate.rate, "source": rate.source, "provider": rate.provider},
         )
-        if not created and not _update_quote(record_fx, "rate", rate.rate, rate.source):
+        if not created and not _update_quote(record_fx, rate, "rate"):
             continue
+        changed += 1
         for user_id, day, scope in _fx_dependents(rate):
             add(user_id, day, scope)
 
     _refresh_affected(affected)
+    return changed
