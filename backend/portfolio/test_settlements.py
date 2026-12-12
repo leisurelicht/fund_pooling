@@ -11,6 +11,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.urls import reverse
+from drf_spectacular.generators import SchemaGenerator
 
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import calculate_positions
@@ -69,6 +70,81 @@ class SettlementExamples(TestCase):
         """结算或重算后从数据库读取快照。"""
         Command()._settle_user(self.user, day, force=True)
         return DailySnapshot.objects.get(user=self.user, date=day)
+
+    def test_summary_dates_follow_held_venue_and_currency(self) -> None:
+        """空账本没有行情日期，持仓使用的旧净值和汇率不被其他行情覆盖。"""
+        self.asset.currency, self.asset.is_listed = "USD", True
+        self.asset.save()
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.second, price=11)
+        AssetPrice.objects.create(asset=self.asset, kind="close", date=self.third, price=20)
+        FxRate.objects.create(base="USD", quote="CNY", date=self.first, rate=7)
+        FxRate.objects.create(base="EUR", quote="CNY", date=self.third, rate=8)
+        empty = self.summary()
+        self.assertEqual(
+            (empty["total_market_value"], empty["price_as_of"], empty["fx_as_of"]),
+            ("0.00", None, None),
+        )
+        self.order("buy", 1000, 100, fx_rate=6)
+        summary = self.summary()
+        self.assertEqual(
+            (summary["price_as_of"], summary["fx_as_of"]), (str(self.second), str(self.first))
+        )
+        self.assertEqual(
+            (summary["total_market_value"], summary["cost_basis"], summary["total_gain"]),
+            ("7700.00", "6000.00", "1700.00"),
+        )
+        self.order("sell", 1100, 100, fee=0, fx_rate=7, trade_date=self.third)
+        closed = self.summary()
+        self.assertEqual(
+            (closed["total_gain"], closed["price_as_of"], closed["fx_as_of"]),
+            ("1700.00", None, None),
+        )
+
+    def test_summary_counts_each_missing_asset_once(self) -> None:
+        """同一基金跨场内外缺汇率或缺价，组合提示只数与有缺口的基金数一致。"""
+        self.asset = Asset.objects.create(code="DUAL", currency="USD", is_listed=True)
+        for venue in ("otc", "exchange"):
+            self.order("buy", 1000, 100, fx_rate=6, venue=venue)
+        summary = self.summary()
+        self.assertEqual((summary["price_missing"], summary["fx_missing"]), (1, 1))
+        AssetPrice.objects.create(asset=self.asset, kind="close", date=self.third, price=10)
+        FxRate.objects.create(base="USD", quote="CNY", date=self.third, rate=7)
+        partial = self.summary()
+        self.assertEqual((partial["price_missing"], partial["fx_missing"]), (1, 0))
+        self.assertEqual(partial["total_market_value"], "7000.00")
+
+    def test_summary_holding_days_start_at_settled_orders_trade_dates(self) -> None:
+        """申购确认后回到买入日起算，排除仍在途的申请及其他已清仓资产。"""
+        self.order("buy", 100, 1, trade_date=self.first - timedelta(days=30))
+        self.order("sell", 100, 1, trade_date=self.first - timedelta(days=1), fee=0)
+        self.asset = Asset.objects.create(code="ACTIVE")
+        self.order("buy", 50, None, status="pending", trade_date=self.first - timedelta(days=10))
+        buy = self.order("buy", 100, None, status="pending")
+        self.assertEqual(self.summary()["holding_days"], 0)
+        buy.status = "confirmed"
+        buy.shares = Decimal(1)
+        buy.confirm_date = self.first + timedelta(days=1)
+        buy.save()
+        self.assertEqual(self.summary()["holding_days"], (self.third - self.first).days)
+
+    def test_rounded_return_crosses_seven_integer_digits(self) -> None:
+        """分位浮盈使累计收益率进位时，总览、持仓行和详情均能输出两位小数。"""
+        self.order("buy", 100, 1)
+        self.order("cash_dividend", Decimal("999999.99"), 0)
+        quote = AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=100)
+        detail = reverse("portfolio:asset-detail", args=[self.asset.code])
+        for nav, expected in [
+            (Decimal("100.0040"), "999999.99"),
+            (Decimal("100.0050"), "1000000.00"),
+        ]:
+            with self.subTest(nav=nav):
+                quote.price = nav
+                quote.save()
+                self.assertEqual(self.summary()["total_gain_pct"], expected)
+                self.assertEqual(self.positions()["results"][0]["cumulative_gain_pct"], expected)
+                self.assertEqual(
+                    self.client.get(detail).json()["holdings"][0]["cumulative_gain_pct"], expected
+                )
 
     def test_midstream_opening_uses_dated_market_value(self) -> None:
         """新增外币场内持仓按收盘价和估值汇率剔除，原有持仓当日收益仍可见。"""
@@ -326,6 +402,75 @@ class SettlementExamples(TestCase):
         result = self.positions(include_zero=1)
         self.assertEqual((result["count"], result["totals"]["count"]), (1, 0))
         self.assertEqual(result["results"][0]["cumulative_gain_pct"], "15.00")
+
+    def test_cumulative_return_keeps_fractional_cny_gains(self) -> None:
+        """分红与浮盈先按未舍入金额汇总，唯一持仓与总览的累计收益率一致。"""
+        self.asset.currency = "USD"
+        self.asset.save()
+        self.order("buy", 1, 1, fx_rate=6)
+        self.order("cash_dividend", Decimal("0.01"), 0, fx_rate=Decimal("6.5432"))
+        FxRate.objects.create(base="USD", quote="CNY", date=self.third, rate=6)
+        quote = AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=1)
+        for nav, expected in [(Decimal("1"), "1.09"), (Decimal("1.0007"), "1.16")]:
+            with self.subTest(nav=nav):
+                quote.price = nav
+                quote.save()
+                summary, row = self.summary(), self.positions()["results"][0]
+                self.assertEqual((summary["total_gain"], row["realized_gain"]), ("0.07", "0.07"))
+                self.assertEqual(
+                    (summary["total_gain_pct"], row["cumulative_gain_pct"]), (expected, expected)
+                )
+        self.order("sell", 1, 1, fx_rate=Decimal("6.0042"), trade_date=self.third, fee=0)
+        self.assertEqual(self.summary()["total_gain_pct"], "1.16")
+        self.asset = Asset.objects.create(code="SECOND", currency="USD")
+        self.order("buy", 1, 1, fx_rate=6)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price="1.0007")
+        self.assertEqual(self.summary()["total_gain_pct"], "0.62")
+
+    def test_summary_schema_covers_large_signed_returns(self) -> None:
+        """总览契约允许缺失、大额及负收益，并声明各自输出的小数位数。"""
+        schema = SchemaGenerator().get_schema(public=True)
+        components = schema["components"]["schemas"]
+        fields = components["Summary"]["properties"]
+        empty = self.summary()
+        for name in ("total_gain_pct", "annualized_return"):
+            self.assertIsNone(empty[name])
+            self.assertEqual(fields[name]["type"], "string")
+            self.assertTrue(fields[name]["nullable"])
+            self.assertNotRegex("1", fields[name]["pattern"])
+        day = self.third
+        buy = self.order("buy", 100, 100, trade_date=day - timedelta(days=1))
+        price = AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price="1.02")
+        annualized = self.summary()["annualized_return"]
+        self.assertEqual(annualized, "137640.8292")
+        self.assertRegex(annualized, fields["annualized_return"]["pattern"])
+        buy.amount = Decimal("0.01")
+        buy.save()
+        cumulative = self.summary()["total_gain_pct"]
+        self.assertEqual(cumulative, "1019900.00")
+        self.assertRegex(cumulative, fields["total_gain_pct"]["pattern"])
+        positions = self.positions(group="channel")
+        self.assertEqual(positions["results"][0]["holding_gain_pct"], cumulative)
+        self.assertEqual(positions["totals"]["holding_gain_pct"], cumulative)
+        self.assertEqual(positions["channel_groups"][0]["subtotal"]["holding_gain_pct"], cumulative)
+        for component, name in (
+            ("Position", "holding_gain_pct"),
+            ("Position", "cumulative_gain_pct"),
+            ("PositionTotals", "holding_gain_pct"),
+        ):
+            self.assertEqual(components[component]["properties"][name], fields["total_gain_pct"])
+        buy.amount, buy.trade_date, price.price = (
+            Decimal(100),
+            day - timedelta(days=365),
+            Decimal("0.8"),
+        )
+        buy.save()
+        price.save()
+        negative = self.summary()
+        for name, expected in (("total_gain_pct", "-20.00"), ("annualized_return", "-20.0000")):
+            self.assertEqual(negative[name], expected)
+            self.assertRegex(expected, fields[name]["pattern"])
+            self.assertNotRegex(expected + "0", fields[name]["pattern"])
 
     def test_opening_and_reinvestment(self) -> None:
         """建账前收益只进入金额；再投只增加份额。"""

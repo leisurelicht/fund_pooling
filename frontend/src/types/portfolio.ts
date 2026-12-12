@@ -113,8 +113,9 @@ export interface Summary {
   in_transit: string
   holding_days: number
   annualized_return: string | null
-  /** 一张价格都没有时后端返回 null。 */
+  /** 当前持仓实际采用的最新价格日期。 */
   price_as_of: string | null
+  /** 当前外币持仓实际采用的最新估值汇率日期。 */
   fx_as_of: string | null
   price_missing: number
   fx_missing: number
