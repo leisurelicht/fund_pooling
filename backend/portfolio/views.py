@@ -1,7 +1,7 @@
 """持仓管理 API 接口。"""
 
+from collections.abc import Callable
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Any, cast
 
 from django.contrib.auth.models import User
@@ -291,10 +291,16 @@ def _parse_ordering(raw: str | None) -> tuple[str, bool]:
     """解析排序参数，返回 (sort_key, reverse)。"""
     if not raw:
         raw = DEFAULT_ORDERING
-    reverse = raw.startswith("-")
-    field = raw.lstrip("-")
-    sort_key = field if field in ORDERING_FIELDS else "market_value"
-    return sort_key, reverse
+    field = raw.removeprefix("-")
+    if field not in ORDERING_FIELDS:
+        return "market_value", True
+    return field, raw.startswith("-")
+
+
+def _ordered[T](items: list[T], key: Callable[[T], Any], reverse: bool) -> list[T]:
+    """Keep unavailable values last in both directions; retain tiebreak order."""
+    known = [item for item in items if key(item) is not None]
+    return sorted(known, key=key, reverse=reverse) + [item for item in items if key(item) is None]
 
 
 class PositionPagination(PageNumberPagination):
@@ -311,6 +317,12 @@ class PositionPagination(PageNumberPagination):
         """存储 totals，供 ``get_paginated_response`` 注入响应。"""
         super().__init__()
         self._totals = totals
+
+    def get_page_size(self, request: Request) -> int | None:
+        """One channel, with all its children, always occupies one channel page."""
+        if request.query_params.get("group") == "channel":
+            return 1
+        return super().get_page_size(request)
 
     def get_paginated_response(self, data: list[Any]) -> Response:
         """在标准分页结构外追加 ``totals`` 字段。"""
@@ -339,6 +351,8 @@ class PositionListView(APIView):
     @extend_schema(
         responses={200: PositionPaginatedResponseSerializer},
         parameters=[
+            OpenApiParameter(name="page", description="页码，从 1 开始", type=int),
+            OpenApiParameter(name="page_size", description="资产模式每页行数，最多 100", type=int),
             OpenApiParameter(
                 name="ordering",
                 description="排序字段：market_value | holding_gain | holding_gain_pct | "
@@ -376,9 +390,7 @@ class PositionListView(APIView):
         field, reverse = _parse_ordering(request.query_params.get("ordering"))
         # Stable tie-breakers keep equally valued positions on the same page across requests.
         rows.sort(key=lambda row: (row.asset_code, row.venue, row.channel_id or 0))
-        rows.sort(
-            key=lambda row: (getattr(row, field) is not None, getattr(row, field)), reverse=reverse
-        )
+        rows = _ordered(rows, lambda row: getattr(row, field), reverse)
         paginator = PositionPagination(totals=totals)
         if group == "channel":
             return self._channels(request, paginator, rows, include_zero, field, reverse)
@@ -403,10 +415,9 @@ class PositionListView(APIView):
         ids = [key for key in channels if include_zero or subtotals[key].count]
         ids.sort(key=lambda key: (channels[key][0].channel_name or "", key))
         if field in {"market_value", "holding_gain", "holding_gain_pct"}:
-            ids.sort(key=lambda key: getattr(subtotals[key], field) or Decimal(0), reverse=reverse)
+            ids = _ordered(ids, lambda key: getattr(subtotals[key], field), reverse)
         elif field == "channel_name":
             ids.sort(key=lambda key: channels[key][0].channel_name or "", reverse=reverse)
-        paginator.page_size = 1
         page = paginator.paginate_queryset(ids, request) or []
         selected = [r for key in page for r in channels[key] if include_zero or r.shares > 0]
         response = paginator.get_paginated_response(

@@ -1,6 +1,7 @@
 """Replay channel-level cost pools before valuing individual or combined positions."""
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -45,12 +46,11 @@ class PositionRow:
     cost_per_share: Decimal | None
     remaining_cost: Decimal
     remaining_cost_original: Decimal
-    cost_fx_rate: Decimal
+    cost_fx_rate: Decimal | None
     latest_price: Decimal | None
     price_date: str | None
     market_value: Decimal | None
     market_value_original: Decimal | None
-    unrounded_market_value: Decimal | None
     holding_gain: Decimal | None
     holding_gain_pct: Decimal | None
     cumulative_gain_pct: Decimal | None
@@ -183,7 +183,11 @@ class Balance:
         if self.shares == 0:
             value = original_value = ZERO
         unrealized = value - self.cost if value is not None else None
-        gain = unrealized.quantize(CENT) if unrealized is not None else None
+        cost_rate = None
+        if self.asset.currency == Asset.Currency.CNY:
+            cost_rate = Decimal(1)
+        elif self.original_cost:
+            cost_rate = (self.cost / self.original_cost).quantize(Decimal("0.000001"))
         # Use the unrounded return numerator and retain known realized gains if a price is missing.
         since_open = self.realized - self.opening + (unrealized or ZERO)
         return PositionRow(
@@ -199,24 +203,21 @@ class Balance:
             available_shares=self.shares - self.reserved,
             valuation_fx_rate=fx,
             valuation_fx_date=fx_date,
-            remaining_cost=self.cost.quantize(CENT),
+            remaining_cost=self.cost,
             remaining_cost_original=self.original_cost.quantize(CENT),
             cost_per_share=(self.original_cost / self.shares).quantize(Decimal("0.0001"))
             if self.shares > 0
             else None,
-            cost_fx_rate=(self.cost / self.original_cost).quantize(Decimal("0.000001"))
-            if self.original_cost
-            else Decimal(1),
+            cost_fx_rate=cost_rate,
             latest_price=price.price if price else None,
             price_date=str(price.date) if price else None,
-            market_value=value.quantize(CENT) if value is not None else None,
-            unrounded_market_value=value,
+            market_value=value,
             market_value_original=original_value.quantize(CENT)
             if original_value is not None
             else None,
-            realized_gain=self.realized.quantize(CENT),
-            holding_gain=gain,
-            holding_gain_pct=percentage(gain, self.cost),
+            realized_gain=self.realized,
+            holding_gain=unrealized,
+            holding_gain_pct=percentage(unrealized, self.cost),
             cumulative_gain_pct=percentage(since_open, self.invested)
             if value is not None
             else None,
@@ -231,19 +232,31 @@ class Balance:
         )
 
 
+def sum_asset_amount(
+    rows: list[PositionRow], amount: Callable[[PositionRow], Decimal | None]
+) -> Decimal:
+    """Combine channels before rounding each asset/venue amount, as on the overview."""
+    by_asset: dict[tuple[int, str], Decimal] = defaultdict(Decimal)
+    for row in rows:
+        value = amount(row)
+        if value is not None:
+            by_asset[row.asset_id, row.venue] += value
+    return sum((value.quantize(CENT) for value in by_asset.values()), ZERO).quantize(CENT)
+
+
 def position_totals(rows: list[PositionRow]) -> PositionTotals:
     """Sum valued positions, retaining realized returns and invested cost after liquidation."""
     held = [row for row in rows if row.shares > 0]
     valued = [row for row in held if row.market_value is not None]
-    cost = sum((row.remaining_cost for row in valued), ZERO).quantize(CENT)
-    gain = sum((row.holding_gain or ZERO for row in valued), ZERO).quantize(CENT)
+    cost = sum((row.remaining_cost for row in valued), ZERO)
+    gain = sum((row.holding_gain or ZERO for row in valued), ZERO)
     return PositionTotals(
         count=len(held),
-        market_value=sum((r.market_value or ZERO for r in valued), ZERO).quantize(CENT),
-        remaining_cost=cost,
-        holding_gain=gain,
+        market_value=sum_asset_amount(valued, lambda r: r.market_value),
+        remaining_cost=sum_asset_amount(valued, lambda r: r.remaining_cost),
+        holding_gain=sum_asset_amount(valued, lambda r: r.holding_gain),
         holding_gain_pct=percentage(gain, cost),
-        realized_gain=sum((r.realized_gain for r in rows), ZERO).quantize(CENT),
+        realized_gain=sum_asset_amount(rows, lambda r: r.realized_gain),
         missing_price=sum(r.latest_price is None for r in held),
         missing_fx=sum(r.valuation_fx_rate is None for r in held),
         invested_cost=sum((r.invested_cost for r in rows), ZERO),
@@ -282,6 +295,9 @@ def _replay_balances(ledger: Ledger) -> list[Balance]:
         key = (tx.asset_id, tx.channel_id, tx.venue)
         if key not in buckets:
             buckets[key] = Balance(tx.asset, tx.channel, tx.venue, event.day)
+        if tx.type == Transaction.Type.BUY:
+            # OTC purchases enter on confirmation but their holding period starts at payment.
+            buckets[key].first_day = min(buckets[key].first_day, tx.trade_date)
         return buckets[key]
 
     destinations = _transfer_destinations(ledger.settlements)
@@ -455,8 +471,9 @@ def calculate_positions(  # noqa: PLR0913
     totals.opening_market_value = (
         None if None in values else sum((v for v in values if v is not None), ZERO)
     )
+    total_value = sum((row.market_value or ZERO for row in rows if row.shares > 0), ZERO)
     for row in rows:
-        row.weight = percentage(row.market_value, totals.market_value) or ZERO
+        row.weight = percentage(row.market_value, total_value)
     rows.sort(key=lambda r: r.market_value or ZERO, reverse=True)
     return [row for row in rows if include_zero or row.shares > 0], totals
 

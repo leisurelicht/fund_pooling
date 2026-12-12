@@ -76,9 +76,11 @@ export interface Position {
   cost_per_share: string | null
   remaining_cost: string
   remaining_cost_original: string
-  cost_fx_rate: string
+  cost_fx_rate: string | null
   latest_price: string | null
   price_date: string | null
+  valuation_fx_rate: string | null
+  valuation_fx_date: string | null
   market_value: string | null
   market_value_original: string | null
   holding_gain: string | null
@@ -86,7 +88,7 @@ export interface Position {
   cumulative_gain_pct: string | null
   realized_gain: string
   holding_days: number
-  weight: string
+  weight: string | null
   fee_total: string | null
   missing_fee_count: number
 }
@@ -95,6 +97,11 @@ export interface ChannelSubtotal {
   channel_id: number
   channel_name: string
   subtotal: PositionTotals
+}
+
+export interface PositionsResponse extends Paginated<Position> {
+  totals: PositionTotals
+  channel_groups?: ChannelSubtotal[]
 }
 
 // ---------- 总览 ----------
@@ -170,7 +177,7 @@ export interface PositionTotals {
   market_value: string
   remaining_cost: string
   holding_gain: string
-  holding_gain_pct: string
+  holding_gain_pct: string | null
   realized_gain: string
   missing_price: number
   missing_fx: number
