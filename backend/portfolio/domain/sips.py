@@ -122,6 +122,7 @@ class PlanHistory:
     """按原币统计实际扣款，并保留所有状态的实扣日期用于判重。"""
 
     dates: list[date]
+    paid_dates: set[date]
     confirmed_count: int
     pending_count: int
     total_invested: Decimal
@@ -138,11 +139,13 @@ class PlanHistory:
     @classmethod
     def read(cls, plan: SIPPlan, today: date) -> "PlanHistory":
         """列表批量预取已按归属、来源及类型筛过的交易，以及按生效日倒序的公告。"""
-        result = cls([], 0, 0, Decimal("0.00"), 0, [])
+        result = cls([], set(), 0, 0, Decimal("0.00"), 0, [])
         changes: Counter[date] = Counter()
         versions = list(plan.asset.rules.all())
         for tx in plan.transactions.all():
             result.dates.append(tx.trade_date)
+            if tx.status != Transaction.Status.VOIDED:
+                result.paid_dates.add(tx.trade_date)
             record_quota_changes(tx, changes)
             if tx.status == Transaction.Status.CONFIRMED:
                 result.confirmed_count += 1
@@ -251,8 +254,27 @@ class Schedule:
             or day <= terms.end_date
         )
 
-    def next_execution(self, today: date) -> date | None:
-        """从当期开始预告。已生成、失败或作废的实际扣款日均不会再次扣款。"""
+    def shows_skip(self, period: Period, today: date) -> bool:
+        """跳过仅标记原期，整期休市另保留到紧接的一期，供核对重合扣款。"""
+        if (
+            self.plan.frequency == SIPPlan.Frequency.DAILY
+            or self.plan.end_type == SIPPlan.EndType.BY_DATE
+            and self.plan.end_date is not None
+            and today > self.plan.end_date
+        ):
+            return False
+        index = self.cycle.index(today)
+        original = self.cycle.index(period.scheduled)
+        prior_collision = period.skip_reason == "postpone_exceeded" and original + 1 == index
+        return (
+            original >= self.first_index
+            and self.cycle.scheduled(original) == period.scheduled
+            and (original == index or prior_collision)
+            and self.eligible_original(period.scheduled, today)
+        )
+
+    def next_period(self, today: date) -> Period | None:
+        """从当期开始预告并保留其原定日。已实扣的日期均不会再次扣款。"""
         plan = self.plan
         occupied = self.history.confirmed_count + self.history.pending_count
         if plan.end_type == SIPPlan.EndType.BY_COUNT and occupied >= (plan.end_count or 0):
@@ -285,7 +307,37 @@ class Schedule:
                     return None
                 booked = bisect_left(self.history.dates, day)
                 if booked == len(self.history.dates) or self.history.dates[booked] != day:
-                    return day
+                    return period
+        return None
+
+    def current_postponement(self, today: date, upcoming: Period | None) -> Period | None:
+        """顺延说明跟随原期。实扣后保留到下一原定日，无实扣则仅预告可执行的本期。"""
+        if (
+            self.plan.frequency == SIPPlan.Frequency.DAILY
+            or self.plan.on_non_trading != SIPPlan.OnNonTrading.POSTPONE
+        ):
+            return None
+        index = self.cycle.index(today)
+        scheduled = self.cycle.scheduled(index)
+        if index < self.first_index or scheduled is None:
+            return None
+        if upcoming and upcoming.scheduled == scheduled:
+            return upcoming if upcoming.execution != scheduled else None
+        if not self.history.paid_dates:
+            return None
+        period = period_for(
+            self.plan, self.market, scheduled, self.cycle.scheduled(index + 1), self.calendar
+        )
+        day = period.execution
+        end = self.plan.end_date if self.plan.end_type == SIPPlan.EndType.BY_DATE else None
+        if (
+            day is not None
+            and scheduled < day <= today
+            and day in self.history.paid_dates
+            and (end is None or day <= end)
+            and self.eligible_original(scheduled, today)
+        ):
+            return period
         return None
 
 
@@ -295,8 +347,15 @@ class PlanRow:
 
     plan: SIPPlan
     history: PlanHistory
-    next_deduction_date: date | None
+    next_period: Period | None
+    current_postponement: Period | None
     last_skip: Period | None
+    show_last_skip: bool
+
+    @property
+    def next_deduction_date(self) -> date | None:
+        """按同一期次的实际执行日排序并展示。"""
+        return self.next_period.execution if self.next_period else None
 
     @classmethod
     def from_plan(cls, plan: SIPPlan, today: date) -> "PlanRow":
@@ -316,9 +375,12 @@ class PlanRow:
                 # 变更日内无法证明原期次是在变更前还是变更后执行的。
                 through = min(today, timezone.localdate(prior.ended_at) - ONE_DAY)
                 last_skip = previous.last_skip(through)
+        upcoming = current.next_period(today) if current else None
         return cls(
             plan,
             history,
-            current.next_execution(today) if current else None,
+            upcoming,
+            current.current_postponement(today, upcoming) if current else None,
             last_skip,
+            bool(current and last_skip and current.shows_skip(last_skip, today)),
         )

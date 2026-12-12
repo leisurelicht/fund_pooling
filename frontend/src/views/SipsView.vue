@@ -15,6 +15,7 @@ import type { SIPPlan } from '@/types/portfolio'
 const { result, page, loading, error, load, stayOnPage, retry } = useSIPPlans()
 const pageElement = ref<HTMLElement | null>(null)
 const showEmptyGuide = ref(true)
+const dueNoticeDismissed = ref(false)
 const editing = ref<SIPPlan | null>(null)
 const formOpen = ref(false)
 const userId = session.user!.id
@@ -181,6 +182,7 @@ onMounted(() => { if (pending.value) void checkCreate(navigation) })
 onBeforeUnmount(() => { mounted = false; advanceNavigation() })
 // Re-read the requested destination even if a save or page change is still loading.
 watch(ledgerRevision, refreshDestination)
+watch(() => result.value?.due_plan_count, () => { dueNoticeDismissed.value = false })
 </script>
 
 <template>
@@ -211,6 +213,11 @@ watch(ledgerRevision, refreshDestination)
       </div>
     </EmptyState>
     <template v-else-if="result">
+      <button v-if="result.due_plan_count > 0 && !dueNoticeDismissed" type="button" class="due-notice"
+        title="点击收起提示" @click="dueNoticeDismissed = true">
+        <span aria-hidden="true">⚠</span> {{ result.due_plan_count }} 个计划有到期未确认的交易
+        <span class="dismiss">收起</span>
+      </button>
       <p v-if="result.all_ended" class="notice">没有进行中的计划</p>
       <div class="sip-grid">
         <SIPPlanCard v-for="plan in result.results" :key="plan.id" :plan="plan" :busy="changing.has(plan.id)"
@@ -234,6 +241,12 @@ h2 { margin: 0; color: var(--text-strong); font-size: 24px; }
 .sip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 .notice { margin: 0 0 12px; }
 .notice, nav span { color: var(--text-muted); font-size: 13px; }
+.due-notice {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 12px; margin-bottom: 12px;
+  border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-soft);
+  color: var(--warning); font: inherit; text-align: left; cursor: pointer;
+}
+.dismiss { margin-left: auto; font-size: 12px; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
 .sip-error { margin-bottom: 12px; color: var(--error); }
