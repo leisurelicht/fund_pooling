@@ -59,6 +59,12 @@ export async function fetchTransactions(
   return request(`/portfolio/transactions/${qs ? '?' + qs : ''}`)
 }
 
+export const PENDING_PAGE_SIZE = 5
+
+export function fetchPending(params: Record<string, string> = {}): Promise<TransactionsResponse> {
+  return fetchTransactions({ page_size: String(PENDING_PAGE_SIZE), ...params, status: 'pending' })
+}
+
 export function fetchHoldingOptions(date: string): Promise<HoldingOption[]> {
   const params = new URLSearchParams({ trade_date: date })
   return request(`/portfolio/transactions/holding-options/?${params}`)

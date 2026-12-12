@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
-import { fetchTransactions } from '@/api/portfolio'
+import { fetchPending, fetchTransactions, PENDING_PAGE_SIZE } from '@/api/portfolio'
 import { ledgerRevision } from '@/composables/useRecordEntry'
 import type { TransactionsResponse } from '@/types/portfolio'
 
@@ -70,7 +70,7 @@ export function useTransactions() {
     error.value = ''
     result.value = null
     try {
-      const response = await fetchTransactions(params.value)
+      const response = await fetchTransactions({ ...params.value, page_size: String(pageSize.value) })
       if (current === version) result.value = response
     } catch (e) {
       if (current !== version) return
@@ -100,4 +100,43 @@ export function useTransactions() {
   }, { immediate: true })
   onBeforeUnmount(() => { version++ })
   return { result, loading, error, params, page, pageSize, ordering, pageNumbers, load, setParam, reset }
+}
+
+export function usePendingTransactions() {
+  const result = ref<TransactionsResponse | null>(null)
+  const page = ref(1)
+  const loading = ref(false)
+  const error = ref('')
+  const remaining = computed(() => Math.max(0, (result.value?.count ?? 0) - page.value * PENDING_PAGE_SIZE))
+  let requested: number | 'last' = 1
+  let version = 0
+
+  async function load(target: number | 'last' = requested): Promise<void> {
+    const current = ++version
+    requested = target
+    loading.value = true
+    error.value = ''
+    try {
+      const response = await fetchPending({ page: String(target) })
+      if (current !== version) return
+      result.value = response
+      page.value = target === 'last' ? Math.max(1, Math.ceil(response.count / PENDING_PAGE_SIZE)) : target
+      requested = page.value
+    } catch (e) {
+      if (current !== version) return
+      if (e instanceof ApiError && e.status === 404 && typeof target === 'number' && target > 1) {
+        // A confirmation can remove the last row on this page.
+        await load('last')
+        return
+      }
+      result.value = null
+      error.value = e instanceof Error ? e.message : '待确认交易加载失败'
+    } finally {
+      if (current === version) loading.value = false
+    }
+  }
+
+  watch(ledgerRevision, () => { void load() }, { immediate: true })
+  onBeforeUnmount(() => { version++ })
+  return { result, page, remaining, loading, error, load }
 }
