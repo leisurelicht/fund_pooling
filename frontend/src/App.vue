@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import RecordEntry from '@/components/overview/RecordEntry.vue'
 import AppTopbar from '@/components/app/AppTopbar.vue'
-import { logout } from '@/auth/session'
+import { logout, session } from '@/auth/session'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,7 +17,7 @@ async function handleLogout() {
   loggingOut.value = true
   try {
     await logout()
-    await router.push({ name: 'home' })
+    await router.replace({ name: 'login' })
   } finally {
     loggingOut.value = false
   }
@@ -25,7 +25,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div v-if="showChrome" class="app-layout">
+  <div v-if="showChrome && session.user" :key="session.user.id" class="app-layout">
     <AppTopbar :logging-out="loggingOut" @logout="handleLogout" />
     <RecordEntry />
     <main class="app-main">
@@ -35,7 +35,7 @@ async function handleLogout() {
   <div v-else-if="isBare" class="app-bare">
     <router-view />
   </div>
-  <div v-else class="app--plain">
+  <div v-else-if="!showChrome" class="app--plain">
     <router-view />
   </div>
 </template>

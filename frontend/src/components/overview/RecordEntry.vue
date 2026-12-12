@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import SIPPlanSelect from '@/components/sips/SIPPlanSelect.vue'
-import { ledgerRevision, useRecordEntry } from '@/composables/useRecordEntry'
+import { session } from '@/auth/session'
+import type { User } from '@/api/auth'
+import { ledgerReceipt as receipt, publishLedgerReceipt, useRecordEntry } from '@/composables/useRecordEntry'
 import type { Transaction } from '@/types/portfolio'
 import HoldingActionForm from './HoldingActionForm.vue'
 
-const receipt = ref<Transaction | null>(null)
 const statusLabel = { pending: '待确认', confirmed: '已确认', failed: '失败', voided: '已作废' }
 const { show, open, type, form, requestId, today, busy, error, available, channelRestriction, loadingHoldings,
   holdingsError, ratesError, retryHoldings, retryRate, editRate, currency, isOpening, otcBuy, otcSell, preview, submit, reset } = useRecordEntry(saved)
@@ -16,17 +17,22 @@ const actionType = computed(() => {
   return value === 'cash_dividend' || value === 'reinvest_dividend' || value === 'share_adjustment' ? value : null
 })
 
+let ownerAtOpen: User | null = null
+function openEntry() {
+  ownerAtOpen = session.user
+  receipt.value = null
+  open()
+}
 function saved(row: Transaction) {
   busy.value = false
   reset()
-  receipt.value = row
-  ledgerRevision.value++
+  publishLedgerReceipt(ownerAtOpen, row)
 }
 </script>
 
 <template>
   <Teleport to="body">
-    <button class="re__fab" type="button" aria-label="记一笔" title="记一笔" @click="receipt = null; open()">
+    <button class="re__fab" type="button" aria-label="记一笔" title="记一笔" @click="openEntry">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
         <path d="M12 5v14M5 12h14" />
       </svg>
@@ -43,7 +49,7 @@ function saved(row: Transaction) {
           </RouterLink>
         </div>
       </template>
-      <button type="button" @click="receipt = null">关闭</button>
+      <button type="button" @click="receipt = null">{{ receipt.recalculate_ranges?.length ? '暂不重算' : '关闭' }}</button>
     </div>
     <div v-if="show" class="re__backdrop" @click.self="reset" @keydown.esc="reset">
       <div class="re__panel" role="dialog" aria-modal="true" aria-label="记一笔">

@@ -232,18 +232,23 @@ class EntryResultSerializer(TransactionRowSerializer):
     @extend_schema_field(SnapshotRangeSerializer(many=True))
     def get_recalculate_ranges(self, order: Transaction) -> list[dict[str, date]]:
         """Every suggested batch starts and ends on an existing affected snapshot."""
-        days = (
-            DailySnapshot.objects.filter(user_id=order.user_id, date__gte=order.trade_date)
-            .order_by("date")
-            .values_list("date", flat=True)
-        )
-        ranges: list[dict[str, date]] = []
-        for day in days.iterator():
-            if ranges and (day - ranges[-1]["from_date"]).days < MAX_RECALCULATION_DAYS:
-                ranges[-1]["to_date"] = day
-            else:
-                ranges.append({"from_date": day, "to_date": day})
-        return ranges
+        return recalculate_ranges(order.user_id, order.trade_date)
+
+
+def recalculate_ranges(user_id: int, since: date) -> list[dict[str, date]]:
+    """Batch the existing snapshots affected by this dated ledger event."""
+    days = (
+        DailySnapshot.objects.filter(user_id=user_id, date__gte=since)
+        .order_by("date")
+        .values_list("date", flat=True)
+    )
+    ranges: list[dict[str, date]] = []
+    for day in days.iterator():
+        if ranges and (day - ranges[-1]["from_date"]).days < MAX_RECALCULATION_DAYS:
+            ranges[-1]["to_date"] = day
+        else:
+            ranges.append({"from_date": day, "to_date": day})
+    return ranges
 
 
 class TransactionCreateView(APIView):

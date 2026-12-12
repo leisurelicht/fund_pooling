@@ -1,5 +1,6 @@
 """交易流水：持仓与成本收益重放的唯一事实来源。"""
 
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -217,6 +218,19 @@ class Transaction(models.Model):
     def __str__(self) -> str:
         return f"{self.user.username} {self.type} {self.asset.code} {self.trade_date}"
 
+    @property
+    def share_history_start(self) -> date:
+        """First possible holding change for this original row and its platform dates."""
+        if self.venue == self.Venue.OTC and self.type == self.Type.BUY and self.confirm_date:
+            return min(self.trade_date, self.confirm_date)
+        if (
+            self.type == self.Type.SELL
+            and self.venue == self.Venue.OTC
+            and self.effective_application_date
+        ):
+            return min(self.trade_date, self.effective_application_date)
+        return self.trade_date
+
     def latest_status_change(self) -> "SIPStatusChange | None":
         """Read the newest transition, using the page's prefetched history when present."""
         history = getattr(self, "latest_changes", None)
@@ -255,6 +269,9 @@ class RedemptionReceipt(models.Model):
 
     transaction = models.ForeignKey(Transaction, on_delete=models.CASCADE, related_name="receipts")
     client_request_id = models.UUIDField()
+    legacy_defaults = models.JSONField(default=dict, editable=False)
+    request_fingerprint = models.CharField(max_length=64, blank=True, default="")
+    result_version = models.DateTimeField(null=True, editable=False)
     confirm_date = models.DateField()
     shares = models.DecimalField(max_digits=18, decimal_places=4)
     nav = models.DecimalField(max_digits=12, decimal_places=4)
@@ -289,6 +306,15 @@ class RedemptionReceipt(models.Model):
 
     def __str__(self) -> str:
         return f"{self.transaction_id} {self.confirm_date} {self.shares}"
+
+    def save(self, **kwargs: Any) -> None:
+        """Capture verifiable application defaults for receipts imported without a request."""
+        if self._state.adding and not self.request_fingerprint:
+            self.legacy_defaults = {
+                name: str(value) if (value := getattr(self.transaction, name)) is not None else None
+                for name in ("nav", "fee", "fx_rate")
+            }
+        super().save(**kwargs)
 
 
 class RedemptionCancellation(models.Model):

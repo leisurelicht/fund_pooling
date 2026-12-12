@@ -85,12 +85,42 @@ export interface Transaction {
 }
 
 export interface TransactionListRow extends Transaction {
+  version: string
   confirmed_shares: string | null
   remaining_shares: string | null
   cancelled_shares: string | null
   refund_amount: string | null
   restorable_void_id: number | null
 }
+
+export interface ConfirmationInput {
+  outcome?: 'confirmed' | 'failed' | 'cancel_remainder'
+  confirm_date?: string
+  effective_application_date?: string | null
+  failed_on?: string
+  cancelled_on?: string
+  confirmed_amount?: string
+  shares?: string
+  nav?: string
+  fee?: string | null
+  net_proceeds?: string
+  fx_rate?: string
+  remainder_action?: 'cancel' | 'defer'
+  version?: string
+  client_request_id?: string
+}
+
+export interface TransactionReceipt extends TransactionListRow {
+  receipts: {
+    id: number; confirm_date: string; shares: string; nav: string; amount: string
+    fee: string | null; net_proceeds: string | null; fx_rate: string
+    remainder: 'complete' | 'cancel' | 'defer'
+  }[]
+  remainder_cancellation: { cancelled_on: string; released_shares: string } | null
+}
+
+// A receipt recorded before version capture can be replayed after a later outcome.
+export type ConfirmationResult = Omit<TransactionReceipt, 'version'> & { version: string | null }
 
 export type TransactionsResponse = Paginated<TransactionListRow>
 

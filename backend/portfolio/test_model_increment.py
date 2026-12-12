@@ -200,7 +200,20 @@ class IncrementMigrationTests(TransactionTestCase):
             list(Transaction.objects.order_by("pk").values()),
             [dict(row, effective_application_date=None) for row in before_orders],
         )
-        self.assertEqual(RedemptionReceipt.objects.values().get(), before_receipt)
+        self.assertEqual(
+            RedemptionReceipt.objects.values().get(),
+            dict(
+                before_receipt,
+                request_fingerprint="",
+                result_version=None,
+                legacy_defaults={
+                    field: str(before_orders[1][field])
+                    if before_orders[1][field] is not None
+                    else None
+                    for field in ("nav", "fee", "fx_rate")
+                },
+            ),
+        )
         self.assertEqual(
             DailySnapshot.objects.values().get(),
             dict(before_snapshot, return_inputs=None, valuation_inputs=None),
@@ -952,8 +965,8 @@ class IncrementMigrationTests(TransactionTestCase):
                 status="pending",
                 fee=None,
             )
-            RedemptionReceipt.objects.create(
-                transaction=sale,
+            historical.get_model("portfolio", "RedemptionReceipt").objects.create(
+                transaction_id=sale.pk,
                 client_request_id=uuid4(),
                 confirm_date=mon,
                 shares=20,

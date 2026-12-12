@@ -3,7 +3,7 @@ import type { Venue } from '../../types/portfolio'
 type Inputs = { venue: Venue; shares: string; nav: string; amount: string; fee: string }
 
 /** Parse the nonnegative, fixed-scale numbers accepted by the DRF entry fields. */
-function scaled(text: string, decimals: number, digits: number): bigint | null {
+export function scaled(text: string, decimals: number, digits: number): bigint | null {
   if (!/^\d+(?:\.\d+)?$/.test(text)) return null
   const [whole = '', fraction = ''] = text.split('.')
   const integer = whole.replace(/^0+/, '')
@@ -11,12 +11,16 @@ function scaled(text: string, decimals: number, digits: number): bigint | null {
   return BigInt(integer + fraction.padEnd(decimals, '0'))
 }
 
-function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
+export function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
   return (2n * numerator + denominator) / (2n * denominator)
 }
 
 function formatPositive(value: bigint, decimals: number): string | null {
   if (value <= 0n || value >= 10n ** 18n) return null
+  return fixedDecimal(value, decimals)
+}
+
+export function fixedDecimal(value: bigint, decimals: number): string {
   const digits = value.toString().padStart(decimals + 1, '0')
   return digits.slice(0, -decimals) + '.' + digits.slice(-decimals)
 }
