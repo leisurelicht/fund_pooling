@@ -140,6 +140,27 @@ class TransactionListTests(TestCase):
         )
         self.assertEqual(len(self.results()), 3)
 
+    def test_pending_default_page_and_explicit_ledger_size(self) -> None:
+        """The panel pages five newest applications while the ledger can request twenty."""
+        day = date(2026, 9, 8)
+        newest = self.row(source="sip", trade_date=day, effective_application_date=day)
+        older_ids = [self.row().pk for _ in range(6)]
+        ordered_ids = [newest.pk, *reversed(older_ids)]
+        self.row(status="voided")
+        pending = {"status": "pending"}
+        first = self.client.get(self.url, pending).json()
+        self.assertEqual(first["count"], 7)
+        self.assertEqual([r["id"] for r in first["results"]], ordered_ids[:5])
+        self.assertEqual(first["results"][0]["expected_confirm_date"], "2026-09-09")
+        self.assertIsNone(first["results"][1]["expected_confirm_date"])
+        second = self.client.get(first["next"]).json()
+        self.assertEqual([r["id"] for r in second["results"]], ordered_ids[5:])
+        self.assertEqual(len(self.results(**pending, page_size=20)), 7)
+        self.assertEqual(
+            [r["id"] for r in self.results(**pending, source="sip", asset_code=self.asset.code)],
+            [newest.pk],
+        )
+
     def test_redemption_fills_replace_parent_amounts_and_fees(self) -> None:
         """Keep receipt nets and unknown fees through deferred cancellation."""
         row = self.row(type="sell", shares=80, amount=None)

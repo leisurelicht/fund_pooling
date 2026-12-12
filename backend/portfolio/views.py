@@ -637,11 +637,26 @@ class SIPPlanListView(generics.ListAPIView[Any]):
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
 
 
+class TransactionPagination(LedgerPagination):
+    """Show five pending applications by default while keeping ordinary ledger pages intact."""
+
+    page_size_query_description = "每页条数，待确认默认 5 条，其他查询默认 20 条，上限 100 条。"
+
+    def get_page_size(self, request: Request) -> int | None:
+        """Explicit sizes use the shared ledger limit, including on filtered pending pages."""
+        self.page_size = (
+            5
+            if request.query_params.get("status") == Transaction.Status.PENDING
+            else LedgerPagination.page_size
+        )
+        return super().get_page_size(request)
+
+
 class TransactionListView(TransactionCreateView, generics.ListAPIView[Transaction]):
     """Browse the current owner's ledger or post one new entry on the same collection."""
 
     serializer_class = TransactionListRowSerializer
-    pagination_class = LedgerPagination
+    pagination_class = TransactionPagination
 
     @extend_schema(
         parameters=[TransactionFilters], responses=TransactionListRowSerializer(many=True)

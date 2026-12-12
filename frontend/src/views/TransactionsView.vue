@@ -4,6 +4,7 @@ import { fetchTransactionReceipt } from '@/api/portfolio'
 import ConfirmDialog from '@/components/transactions/ConfirmDialog.vue'
 import VoidRestoreDialog from '@/components/transactions/VoidRestoreDialog.vue'
 import ReceiptDialog from '@/components/transactions/ReceiptDialog.vue'
+import TransactionActions from '@/components/transactions/TransactionActions.vue'
 import { session } from '@/auth/session'
 import type { User } from '@/api/auth'
 import { ledgerReceipt, publishLedgerReceipt } from '@/composables/useRecordEntry'
@@ -12,22 +13,23 @@ import { useRoute } from 'vue-router'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/components/shared/numberDisplay'
 import { missingShares, rowActions, statusName, typeNames } from '@/components/transactions/transactionDisplay'
-import { useTransactions } from '@/composables/useTransactions'
+import { usePendingTransactions, useTransactions } from '@/composables/useTransactions'
 
 const route = useRoute()
 const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
+const {
+  result: pending, page: pendingPage, remaining: remainingPending, loading: pendingLoading,
+  error: pendingError, load: loadPending,
+} = usePendingTransactions()
 const selected = ref<TransactionReceipt | null>(null)
 const selectedAction = ref('')
 watch(() => session.user, () => { selected.value = null })
 const changeActions = ['撤销', '作废', '恢复为待确认']
 const opening = ref(false)
 const actionError = ref('')
-function enabled(action: string) {
-  return [...changeActions, '确认', '登记剩余结果', '查看回单', '操作历史'].includes(action)
-}
 let selectedOwner: User | null = null
 async function openAction(id: number, action: string) {
-  if (!enabled(action) || opening.value) return
+  if (opening.value) return
   const owner = session.user
   selected.value = null
   ledgerReceipt.value = null
@@ -39,7 +41,7 @@ async function openAction(id: number, action: string) {
     selectedOwner = owner
     if (changeActions.includes(action) && !rowActions(row).includes(action)) {
       actionError.value = '流水状态已更新，请重新核对'
-      await load()
+      await Promise.all([load(), loadPending()])
       return
     }
     selectedAction.value = action
@@ -77,7 +79,37 @@ function sortState(field: string) {
       <h3>持仓转移</h3>
       <p>转移表单将在交易转移功能上线后开放。</p>
     </section>
-    <section v-if="false" aria-label="待确认交易"></section>
+    <section v-if="pending?.count || pendingError" class="pending-panel" aria-label="待确认交易" :aria-busy="pendingLoading">
+      <h3>待确认<span v-if="pending">（{{ pending.count }}）</span></h3>
+      <p v-if="pendingError" role="alert">待确认交易加载失败：{{ pendingError }}
+        <button type="button" class="ghost-button" @click="loadPending()">重试</button>
+      </p>
+      <template v-else-if="pending">
+        <div class="pending-table">
+          <table>
+            <thead><tr><th>日期</th><th>资产</th><th>类型</th><th>场所</th><th class="number">金额</th><th class="number">份额</th><th>操作</th></tr></thead>
+            <tbody>
+              <tr v-for="row in pending.results" :key="row.id">
+                <td>{{ row.trade_date }}<small v-if="row.expected_confirm_date">预计确认 {{ row.expected_confirm_date }}</small></td>
+                <td>{{ row.asset_name }}<small>{{ row.asset_code }} · {{ row.channel_name }}</small></td>
+                <td><span class="badge" :class="row.source">{{ row.source === 'sip' ? '定投' : '手动' }}{{ typeNames[row.type] }}</span></td>
+                <td><span class="badge" :class="row.venue">{{ row.venue === 'exchange' ? '场内' : '场外' }}</span></td>
+                <td class="number">{{ row.amount == null ? missingValue : originalMoney(row.amount, row.currency) }}</td>
+                <td class="number">
+                  <template v-if="row.remaining_shares != null && Number(row.confirmed_shares) > 0">赎回处理中 · 剩余 {{ shareCount(row.remaining_shares) }} 份</template>
+                  <template v-else>{{ row.shares == null ? '份额待定' : shareCount(row.shares) + ' 份' }}</template>
+                </td>
+                <td><TransactionActions :row="row" :busy="opening || pendingLoading" @action="openAction" /></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <nav v-if="pending.previous || pending.next" aria-label="待确认交易分页">
+          <button v-if="pending.previous" type="button" :disabled="pendingLoading" @click="loadPending(pendingPage - 1)">上一页</button>
+          <button v-if="pending.next" type="button" :disabled="pendingLoading" @click="loadPending(pendingPage + 1)">还有 {{ remainingPending }} 条待确认</button>
+        </nav>
+      </template>
+    </section>
     <form class="filters" aria-label="流水筛选" @submit.prevent>
       <label>类型
         <select aria-label="类型" :value="params.type || ''" @change="setParam('type', inputValue($event))">
@@ -147,10 +179,7 @@ function sortState(field: string) {
                 </td>
                 <td class="number">{{ row.nav == null ? missingValue : unitPrice(row.nav, row.currency) }}</td><td class="number">{{ row.fee == null ? '未提供' : originalMoney(row.fee, row.currency) }}</td>
                 <td><span class="badge" :class="row.status">{{ statusName(row) }}</span></td>
-                <td><div class="actions">
-                  <button v-for="action in rowActions(row)" :key="action" type="button" :disabled="!enabled(action) || opening" :title="enabled(action) ? undefined : action + '功能尚未开放'" @click="openAction(row.id, action)">{{ action }}</button>
-                  <span v-if="!rowActions(row).length">—</span>
-                </div></td>
+                <td><TransactionActions :row="row" :busy="opening" @action="openAction" /></td>
               </tr>
             </tbody>
           </table>
@@ -173,6 +202,11 @@ function sortState(field: string) {
 <style scoped>
 .transactions { color: var(--text); }
 h2 { margin: 0 0 16px; font-size: 24px; color: var(--text-strong); }
+.pending-panel { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.pending-panel h3 { margin: 0 0 8px; font-size: 16px; }
+.pending-panel h3 span { color: var(--text-muted); font-weight: normal; }
+.pending-table { overflow: auto; background: var(--surface); }
+.pending-table th, .pending-table td { padding: 6px 10px; }
 .filters, .more, nav { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
 .filters { margin-bottom: 16px; }
 .filters label { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }
@@ -194,9 +228,6 @@ td small { display: block; margin-top: 3px; color: var(--text-muted); }
 .badge.otc { color: var(--ok); background: var(--ok-soft); }
 .badge.voided, .badge.manual { color: var(--text-muted); background: var(--surface-muted); }
 .badge.failed { color: var(--error); background: var(--error-soft); }
-.actions { display: flex; gap: 5px; }
-.actions button { border: 0; padding: 0; background: transparent; color: var(--text-muted); font: inherit; cursor: not-allowed; }
-.actions button:not(:disabled) { color: var(--accent); cursor: pointer; }
 nav { margin-top: 14px; align-items: center; justify-content: end; gap: 6px; color: var(--text-muted); font-size: 13px; }
 nav span:first-child { margin-right: auto; }
 nav button:not(:disabled) { cursor: pointer; }
