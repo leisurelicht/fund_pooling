@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { fetchSipPlans } from '@/api/portfolio'
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ApiError } from '@/api/client'
+import { fetchSipPlans, updateSipPlan } from '@/api/portfolio'
 import { session } from '@/auth/session'
 import { pendingCreate, rememberCreate, type SIPCreateAttempt } from '@/components/sips/createRecovery'
 import { ledgerRevision } from '@/composables/useRecordEntry'
@@ -8,6 +9,7 @@ import { useSIPPlans } from '@/composables/useSIPPlans'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import SIPPlanCard from '@/components/sips/SIPPlanCard.vue'
 import SIPPlanForm from '@/components/sips/SIPPlanForm.vue'
+import { statusLabel } from '@/components/sips/planDisplay'
 import type { SIPPlan } from '@/types/portfolio'
 
 const { result, page, loading, error, load, stayOnPage, retry } = useSIPPlans()
@@ -21,12 +23,24 @@ const recovered = ref<SIPPlan | null>(null)
 const recovering = ref(false)
 const lookupError = ref('')
 const formInstance = ref(0)
+const changing = ref(new Set<number>())
+const statusMessage = ref('')
+interface StatusIssue {
+  id: number
+  name: string
+  message: string
+  verification: string
+  checking: boolean
+}
+const statusIssues = reactive(new Map<number, StatusIssue>())
+let mounted = true
 let navigation = 0
 let focusTarget: number | null = null
 
 function advanceNavigation() {
   stayOnPage()
   focusTarget = null
+  statusMessage.value = ''
   return ++navigation
 }
 
@@ -109,8 +123,62 @@ function saved(id: number) {
   formOpen.value = false
   locate(id)
 }
+async function checkStatus(issue: StatusIssue, refreshPage = false) {
+  if (issue.checking) return
+  issue.checking = true
+  issue.verification = '正在核对当前状态。'
+  try {
+    const data = await fetchSipPlans({ locate: issue.id })
+    const row = data.results.find(item => item.id === issue.id)
+    issue.verification = row
+      ? `已核对，${issue.name}当前为「${statusLabel[row.status]}」。`
+      : `当前账本中找不到计划 #${issue.id}。`
+    if (refreshPage && mounted && statusIssues.get(issue.id) === issue) void retry()
+  } catch {
+    issue.verification = '暂时无法核对，请稍后重试。'
+  } finally {
+    issue.checking = false
+  }
+}
+async function changeStatus(plan: SIPPlan, status: SIPPlan['status']) {
+  if (changing.value.has(plan.id)) return
+  if (status === 'ended' && !window.confirm(
+    `结束「${plan.asset_name} · ${plan.channel_name}」的定投计划 #${plan.id}？结束后无法恢复。已有扣款会保留，待确认交易仍可处理。`,
+  )) return
+  const revision = advanceNavigation()
+  statusIssues.delete(plan.id)
+  changing.value.add(plan.id)
+  const name = `${plan.asset_name}（计划 #${plan.id}）`
+  try {
+    const updated = await updateSipPlan(plan.id, { status }, plan.version)
+    if (!mounted) return
+    if (revision === navigation && result.value) {
+      const rows = result.value.results
+      const index = rows.findIndex(row => row.id === updated.id)
+      if (index >= 0) rows[index] = updated
+      if (rows.length === result.value.count) result.value.all_ended = rows.every(row => row.status === 'ended')
+      statusMessage.value = `${name}${status === 'active' ? '已恢复' : statusLabel[updated.status]}。`
+    }
+  } catch (e) {
+    if (mounted) {
+      const action = { active: '恢复', paused: '暂停', ended: '结束' }[status]
+      const rejected = e instanceof ApiError && e.status < 500
+      const issue = reactive<StatusIssue>({
+        id: plan.id, name, verification: '', checking: false,
+        message: rejected ? `${name}的${action}请求未执行。${e.message}` : `${name}的${action}请求未收到成功回执。`,
+      })
+      statusIssues.set(plan.id, issue)
+      if (!rejected) void checkStatus(issue)
+    }
+  } finally {
+    changing.value.delete(plan.id)
+    // A status change can move a card across pages. Preserve any newer page, dialog or focus.
+    if (mounted && revision === navigation) locate(plan.id)
+    else if (mounted) void retry()
+  }
+}
 onMounted(() => { if (pending.value) void checkCreate(navigation) })
-onBeforeUnmount(advanceNavigation)
+onBeforeUnmount(() => { mounted = false; advanceNavigation() })
 // Re-read the requested destination even if a save or page change is still loading.
 watch(ledgerRevision, refreshDestination)
 </script>
@@ -121,6 +189,13 @@ watch(ledgerRevision, refreshDestination)
       <h2>定投计划</h2>
       <button v-if="result && (result.count || !showEmptyGuide)" type="button" class="ghost-button" @click="openForm()">新建计划</button>
     </header>
+    <p v-if="statusMessage" class="notice" role="status">{{ statusMessage }}</p>
+    <div v-for="[id, issue] in statusIssues" :key="id" class="notice" role="status">
+      {{ issue.message }} {{ issue.verification }}
+      <button type="button" class="ghost-button" :aria-disabled="issue.checking"
+        @click="checkStatus(issue, true)">核对计划状态</button>
+      <button type="button" class="ghost-button" @click="statusIssues.delete(id)">关闭提示</button>
+    </div>
     <p v-if="pending && !formOpen" class="notice" role="status">
       {{ recovered ? `已查到上次新建的计划 #${recovered.id}（${recovered.asset_name}）。` : '上次新建的结果待核对。' }}
       <button type="button" class="ghost-button" @click="openForm()">核对上次新建</button>
@@ -138,7 +213,8 @@ watch(ledgerRevision, refreshDestination)
     <template v-else-if="result">
       <p v-if="result.all_ended" class="notice">没有进行中的计划</p>
       <div class="sip-grid">
-        <SIPPlanCard v-for="plan in result.results" :key="plan.id" :plan="plan" @edit="openForm" />
+        <SIPPlanCard v-for="plan in result.results" :key="plan.id" :plan="plan" :busy="changing.has(plan.id)"
+          @edit="openForm" @change-status="changeStatus" />
       </div>
     </template>
     <nav v-if="result && (result.next || result.previous)" aria-label="定投计划分页">

@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.db import connection
@@ -13,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from portfolio.domain.applications import expected_confirm_date
+from portfolio.domain.ledger import load_ledger
 from portfolio.models import Asset, AssetRule, Channel, SIPPlan, SIPStatusChange, Transaction
 
 
@@ -65,6 +67,121 @@ class SIPPlanListTests(TestCase):
             response = self.client.get(self.url, query)
         self.assertEqual(response.status_code, 200)
         return response.json()["results"]
+
+    def change(
+        self, plan: SIPPlan, target: str, day: str, expected: int = 200, **headers: str
+    ) -> dict[str, Any]:
+        """Submit a lifecycle request with the chosen Shanghai business date."""
+        with patch("portfolio.views.timezone") as clock:
+            clock.localdate.return_value = date.fromisoformat(day)
+            response = self.client.patch(
+                reverse("portfolio:sip-plan-update", args=[plan.pk]),
+                {"status": target},
+                content_type="application/json",
+                headers=headers,
+            )
+        self.assertEqual(response.status_code, expected, response.content)
+        return response.json()
+
+    def test_pause_existing_order_resume_original_cycle_and_end(self) -> None:
+        """Pausing preserves the debit. Two missed Mondays create no reservations or payments."""
+        plan = self.plan(end_type="by_count", end_count=3)
+        order = self.order(plan, plan.start_date, "pending", fee=0)
+        before = plan.transactions.values().get()
+        paused = self.change(plan, "paused", "2026-11-17")
+        self.assertEqual((paused["pending_count"], paused["next_deduction_date"]), (1, None))
+        self.assertEqual(plan.transactions.values().get(), before)
+        self.assertEqual(load_ledger(self.user, plan.start_date).in_transit, 500)
+        res = self.client.post(
+            reverse("portfolio:transaction-confirm", args=[order.pk]),
+            {"confirm_date": "2026-11-18", "shares": 30, "nav": 10, "confirmed_amount": 300},
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        before = plan.transactions.values().get()
+        resumed = self.change(plan, "active", "2026-12-02")
+        version = {"X-SIP-Plan-Version": paused["version"]}
+        retry = self.change(plan, "active", "2026-12-03", **version)
+        self.assertEqual(resumed, retry)
+        plan.refresh_from_db()
+        self.assertEqual(plan.last_resumed_on, date(2026, 12, 2))
+        self.assertEqual(resumed["next_deduction_date"], "2026-12-07")
+        self.assertEqual((resumed["confirmed_count"], resumed["pending_count"]), (1, 0))
+        self.assertEqual(resumed["total_invested"], "300.00")
+        self.change(plan, "ended", "2026-12-03", 409, **version)
+        ended = self.change(plan, "ended", "2026-12-03")
+        self.assertEqual((ended["status"], ended["next_deduction_date"]), ("ended", None))
+        for target in ("active", "paused", "ended"):
+            self.change(plan, target, "2026-12-03", 400, **version)
+        self.assertEqual(plan.transactions.values().get(), before)
+        self.assertEqual(plan.past_schedules.count(), 2)
+
+    def test_resumption_on_due_day_and_same_day_paid_statement(self) -> None:
+        """A Monday resumption skips today, while a real same-day payment can still settle."""
+        plan = self.plan(status="paused", end_type="by_count", end_count=2)
+        self.assertEqual(
+            self.change(plan, "active", "2026-11-30")["next_deduction_date"], "2026-12-07"
+        )
+        payload = dict(
+            asset_code=plan.asset.code,
+            channel_id=plan.channel_id,
+            sip_plan_id=plan.pk,
+            venue="otc",
+            type="buy",
+            trade_date="2026-11-30",
+            amount=500,
+            client_request_id=str(uuid4()),
+        )
+        url = reverse("portfolio:transaction-create")
+        for status in (201, 200):
+            res = self.client.post(url, payload, content_type="application/json")
+            self.assertEqual(res.status_code, status, res.content)
+        duplicate = self.client.post(
+            url, payload | {"client_request_id": str(uuid4())}, content_type="application/json"
+        )
+        self.assertEqual(duplicate.status_code, 409)
+        row = self.rows("2026-11-30")[0]
+        self.assertEqual(
+            (row["confirmed_count"], row["pending_count"], row["total_invested"]), (0, 1, "0.00")
+        )
+        self.assertEqual(load_ledger(self.user, date(2026, 11, 30)).in_transit, 500)
+        self.change(plan, "paused", "2026-12-01")
+        self.change(plan, "ended", "2026-12-01")
+        res = self.client.post(
+            reverse("portfolio:transaction-confirm", args=[plan.transactions.get().pk]),
+            {"confirm_date": "2026-12-01", "shares": 50, "nav": 10, "fee": 0},
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        row = self.rows("2026-12-01")[0]
+        self.assertEqual(
+            (row["status"], row["confirmed_count"], row["total_invested"]), ("ended", 1, "500.00")
+        )
+        self.assertEqual(load_ledger(self.user, date(2026, 12, 1)).in_transit, 0)
+
+    def test_resume_checks_actual_end_conditions_and_owner_under_lock(self) -> None:
+        """Expiry and completed targets block recovery; pending bookings only reserve capacity."""
+        target = self.plan(status="paused", end_type="by_count", end_count=1)
+        order = self.order(target, target.start_date, "confirmed")
+        self.change(target, "active", "2026-11-30", 400)
+        order.status = "pending"
+        order.save(update_fields=["status"])
+        self.assertIsNone(self.change(target, "active", "2026-11-30")["next_deduction_date"])
+        dated = self.plan(status="paused", end_type="by_date", end_date=date(2026, 11, 30))
+        self.change(dated, "active", "2026-12-01", 400)
+        dated.refresh_from_db()
+        self.assertIsNone(dated.last_resumed_on)
+        self.assertIsNone(self.change(dated, "active", "2026-11-30")["next_deduction_date"])
+        url = reverse("portfolio:sip-plan-update", args=[dated.pk])
+        bad = self.client.patch(
+            url, {"status": "paused", "amount": 800}, content_type="application/json"
+        )
+        self.assertEqual(bad.status_code, 400)
+        other = User.objects.create_user("other-status", email="other-status@example.test")
+        self.client.force_login(other)
+        self.change(dated, "ended", "2026-11-30", 404)
+        dated.refresh_from_db()
+        self.assertEqual((dated.status, dated.amount), ("active", 500))
 
     def test_filter_before_pagination_and_ownership(self) -> None:
         """归档渠道的暂停、结束计划均可翻页筛选，且不泄漏其他账本。"""
