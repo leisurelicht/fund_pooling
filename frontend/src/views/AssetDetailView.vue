@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AssetHeader from '@/components/asset-detail/AssetHeader.vue'
 import { annualizedPercent } from '@/components/shared/numberDisplay'
 import { useAssetDetail } from '@/composables/useAssetDetail'
 
@@ -28,10 +29,7 @@ function goBack() {
     <p v-if="loading" role="status">正在读取资产…</p>
     <p v-else-if="error" role="alert">{{ error }} <button type="button" class="ghost-button" @click="retry">重试</button></p>
     <template v-else-if="asset">
-      <section aria-labelledby="asset-name">
-        <h1 id="asset-name">{{ asset.name }}</h1>
-        <p>{{ asset.code }} · {{ asset.currency }}</p>
-      </section>
+      <AssetHeader :asset="asset" />
       <section aria-labelledby="asset-holdings">
         <h2 id="asset-holdings">我的持仓</h2>
         <p>{{ holdings ? `共 ${holdings.length} 组持仓` : '暂无该资产的持仓记录' }}</p>
@@ -56,10 +54,8 @@ function goBack() {
 .detail { display: grid; gap: 16px; }
 .detail__back { justify-self: start; }
 section { padding: 16px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-h1, h2, p, dl, dd { margin: 0; }
-h1, h2 { color: var(--text-strong); }
-h1 { font-size: 24px; }
-h2 { font-size: 18px; }
+h2, p, dl, dd { margin: 0; }
+h2 { color: var(--text-strong); font-size: 18px; }
 dl { display: flex; align-items: baseline; gap: 12px; }
 dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 </style>

@@ -1,13 +1,9 @@
 import type { ColumnDef } from '@/composables/useColumnSettings'
-import type { AssetType, Position } from '@/types/portfolio'
+import type { Position } from '@/types/portfolio'
 
+import { assetTypeLabels } from '../shared/assetTypeLabels.ts'
 import { missingValue, money, originalMoney, shareCount, unitPrice } from '../shared/numberDisplay.ts'
 export { missingValue, money } from '../shared/numberDisplay.ts'
-
-const assetTypes: Record<AssetType, string> = {
-  stock: '股票型', mix: '混合型', bond: '债券型', index: '指数型',
-  qdii: 'QDII', fof: 'FOF', money: '货币型', other: '其他',
-}
 
 export function gainClass(value: string | number | null): string {
   const num = Number(value)
@@ -33,7 +29,7 @@ export function cellValue(row: Position, col: ColumnDef): string {
     const known = originalMoney(row.fee_total, row.currency)
     return missing ? `已知 ${known}（${missing} 笔未提供）` : known
   }
-  if (col.key === 'asset_type') return assetTypes[row.asset_type] || '其他'
+  if (col.key === 'asset_type') return assetTypeLabels[row.asset_type] || '其他'
   const raw = row[col.key]
   if (raw === null) return missingValue
   const value = String(raw)

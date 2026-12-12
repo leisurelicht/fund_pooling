@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue'
 import { ApiError } from '@/api/client'
 import { createAsset } from '@/api/portfolio'
 import type { Asset, AssetType, Currency, Market } from '@/types/portfolio'
+import { assetTypeLabels } from './assetTypeLabels'
 
 const props = defineProps<{ term: string }>()
 const emit = defineEmits<{ created: [asset: Asset]; existing: [code: string]; cancel: [] }>()
@@ -12,10 +13,6 @@ const fields = reactive({
   type: '' as AssetType | '', currency: '' as Currency | '', market: '' as Market | '',
   is_listed: false,
 })
-const typeNames: Record<AssetType, string> = {
-  stock: '股票型', mix: '混合型', bond: '债券型', index: '指数型',
-  qdii: 'QDII', fof: 'FOF', money: '货币型', other: '其他',
-}
 const busy = ref(false)
 const error = ref('')
 async function save() {
@@ -46,7 +43,7 @@ async function save() {
     <label for="new-asset-type">资产类型</label>
     <select id="new-asset-type" v-model="fields.type">
       <option value="" disabled>选择类型</option>
-      <option v-for="(label, value) in typeNames" :key="value" :value="value">{{ label }}</option>
+      <option v-for="(label, value) in assetTypeLabels" :key="value" :value="value">{{ label }}</option>
     </select>
     <label for="new-asset-currency">计价币种</label>
     <select id="new-asset-currency" v-model="fields.currency">
