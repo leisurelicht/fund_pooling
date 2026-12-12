@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { useTemplateRef } from 'vue'
+import { onMounted, onBeforeUnmount, useTemplateRef } from 'vue'
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
 import PositionTable from '@/components/overview/PositionTable.vue'
 import RecordEntry from '@/components/overview/RecordEntry.vue'
 const summary = useTemplateRef('summaryStrip')
 const positions = useTemplateRef('positionTable')
 
-function refresh() {
-  void summary.value?.refresh()
-  void positions.value?.refresh()
+function refresh(periodic = false) {
+  void summary.value?.refresh(periodic)
+  void positions.value?.refresh(periodic)
 }
+
+// 指标和持仓共用同一轮刷新，保留持仓的分组、页码与排序。
+let timer: ReturnType<typeof setInterval>
+onMounted(() => { timer = setInterval(() => refresh(true), 60_000) })
+onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>

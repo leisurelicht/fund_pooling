@@ -386,17 +386,36 @@ class PositionListView(APIView):
 
         include_zero = request.query_params.get("include_zero", "").lower() in {"1", "true"}
         group = "channel" if request.query_params.get("group") == "channel" else "asset"
-        rows, totals = calculate_positions(user, today, include_zero=True, group=group, as_of=as_of)
+        ledger = load_ledger(user, today)
+        rows, totals = calculate_positions(
+            user, today, include_zero=True, group=group, ledger=ledger, as_of=as_of
+        )
         field, reverse = _parse_ordering(request.query_params.get("ordering"))
         # Stable tie-breakers keep equally valued positions on the same page across requests.
         rows.sort(key=lambda row: (row.asset_code, row.venue, row.channel_id or 0))
         rows = _ordered(rows, lambda row: getattr(row, field), reverse)
         paginator = PositionPagination(totals=totals)
         if group == "channel":
-            return self._channels(request, paginator, rows, include_zero, field, reverse)
-        visible = [row for row in rows if include_zero or row.shares > 0]
-        page = paginator.paginate_queryset(visible, request)
-        return paginator.get_paginated_response(list(PositionSerializer(page, many=True).data))
+            response = self._channels(request, paginator, rows, include_zero, field, reverse)
+        else:
+            visible = [row for row in rows if include_zero or row.shares > 0]
+            page = paginator.paginate_queryset(visible, request)
+            response = paginator.get_paginated_response(
+                list(PositionSerializer(page, many=True).data)
+            )
+        if not response.data["count"]:
+            if rows:
+                reason = "closed_hidden"
+            elif ledger.in_transit:
+                reason = "in_transit"
+            elif Transaction.objects.filter(user=user).exists():
+                reason = "no_settled_shares"
+            elif Channel.objects.filter(user=user, is_archived=False).exists():
+                reason = "no_transactions"
+            else:
+                reason = "no_active_channel"
+            response.data["empty_reason"] = reason
+        return response
 
     @staticmethod
     def _channels(  # noqa: PLR0913, PLR0917

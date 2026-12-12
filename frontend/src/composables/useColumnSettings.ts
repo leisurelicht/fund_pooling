@@ -1,13 +1,14 @@
 import { computed, ref, watch } from 'vue'
+import type { Position } from '@/types/portfolio'
 
 // ---------------------------------------------------------------------------
 // 类型定义（与 PositionTable 共享的列元数据）
 // ---------------------------------------------------------------------------
 
-export type ColumnFormat = 'text' | 'money' | 'signedMoney' | 'pct' | 'capsule' | 'shares' | 'days'
+export type ColumnFormat = 'text' | 'money' | 'signedMoney' | 'pct' | 'capsule' | 'shares' | 'days' | 'unitPrice' | 'weight'
 
 export interface ColumnDef {
-  key: string
+  key: keyof Position
   label: string
   sortable: boolean
   align: 'left' | 'right'
@@ -19,26 +20,27 @@ export interface ColumnDef {
 }
 
 // ---------------------------------------------------------------------------
-// 全量列目录（10 列默认可见 + 6 列默认隐藏 = 16 列）
+// 默认九列；其余列可在列设置中启用。
 // ---------------------------------------------------------------------------
 
 const ALL_COLUMNS: ColumnDef[] = [
   { key: 'asset_name', label: '资产', sortable: true, align: 'left', format: 'text' },
-  { key: 'asset_code', label: '基金代码', sortable: false, align: 'left', format: 'text', totals: false },
-  { key: 'venue', label: '场所', sortable: false, align: 'left', format: 'capsule' },
+  { key: 'asset_type', label: '类型', sortable: false, align: 'left', format: 'text' },
   { key: 'channel_name', label: '渠道', sortable: true, align: 'left', format: 'text' },
+  { key: 'venue', label: '场所', sortable: false, align: 'left', format: 'capsule' },
   { key: 'shares', label: '份额', sortable: true, align: 'right', format: 'shares' },
+  { key: 'cost_per_share', label: '成本价', sortable: false, align: 'right', format: 'unitPrice', totals: false },
+  { key: 'latest_price', label: '价格', sortable: false, align: 'right', format: 'unitPrice' },
   { key: 'market_value', label: '市值', sortable: true, align: 'right', format: 'money' },
   { key: 'holding_gain', label: '持仓收益', sortable: true, align: 'right', format: 'signedMoney' },
-  { key: 'holding_gain_pct', label: '收益率', sortable: true, align: 'right', format: 'pct' },
-  { key: 'cumulative_gain_pct', label: '自建账起累计收益率', sortable: false, align: 'right', format: 'pct', totals: false },
-  { key: 'cost_per_share', label: '成本价', sortable: false, align: 'right', format: 'money', totals: false },
-  // 以下默认隐藏
+  { key: 'asset_code', label: '基金代码', sortable: false, align: 'left', format: 'text', totals: false, defaultVisible: false },
+  { key: 'currency', label: '币种', sortable: false, align: 'left', format: 'text', defaultVisible: false },
+  { key: 'holding_gain_pct', label: '收益率', sortable: true, align: 'right', format: 'pct', defaultVisible: false },
+  { key: 'cumulative_gain_pct', label: '自建账起累计收益率', sortable: false, align: 'right', format: 'pct', totals: false, defaultVisible: false },
   { key: 'remaining_cost', label: '成本', sortable: false, align: 'right', format: 'money', defaultVisible: false },
-  { key: 'latest_price', label: '现价', sortable: false, align: 'right', format: 'money', defaultVisible: false },
   { key: 'realized_gain', label: '已实现收益', sortable: false, align: 'right', format: 'signedMoney', defaultVisible: false },
   { key: 'holding_days', label: '天数', sortable: false, align: 'right', format: 'days', defaultVisible: false },
-  { key: 'weight', label: '占比', sortable: false, align: 'right', format: 'pct', defaultVisible: false },
+  { key: 'weight', label: '占比', sortable: false, align: 'right', format: 'weight', defaultVisible: false },
   { key: 'fee_total', label: '累计手续费', sortable: false, align: 'right', format: 'money', defaultVisible: false },
 ]
 
@@ -49,7 +51,7 @@ const STORAGE_KEY = 'portfolio-columns'
 // ---------------------------------------------------------------------------
 
 interface StoredColumn {
-  key: string
+  key: keyof Position
   visible: boolean
 }
 

@@ -71,6 +71,28 @@ class SettlementExamples(TestCase):
         Command()._settle_user(self.user, day, force=True)
         return DailySnapshot.objects.get(user=self.user, date=day)
 
+    def test_position_empty_reason_tracks_this_users_ledger(self) -> None:
+        """空列表区分首次交易、无可用渠道、申购在途、已作废交易和隐藏的清仓行。"""
+        other = User.objects.create_user("empty", email="empty@example.test")
+        self.order("buy", 100, 10)
+        self.client.force_login(other)
+        self.assertEqual(self.positions()["empty_reason"], "no_active_channel")
+        self.user = other
+        self.channel = Channel.objects.create(user=other, name="银行")
+        self.assertEqual(self.positions(group="channel")["empty_reason"], "no_transactions")
+        pending = self.order("buy", 100, None, status="pending")
+        self.assertEqual(self.positions()["empty_reason"], "in_transit")
+        pending.status = Transaction.Status.VOIDED
+        pending.save(update_fields=["status"])
+        self.assertEqual(self.positions(include_zero="1")["empty_reason"], "no_settled_shares")
+        self.order("buy", 100, 10)
+        self.order("sell", 100, 10, fee=0, trade_date=self.second)
+        for group in ("asset", "channel"):
+            self.assertEqual(self.positions(group=group)["empty_reason"], "closed_hidden")
+            closed = self.positions(group=group, include_zero="1")
+            self.assertEqual(len(closed["results"]), 1)
+            self.assertNotIn("empty_reason", closed)
+
     def test_summary_dates_follow_held_venue_and_currency(self) -> None:
         """空账本没有行情日期，持仓使用的旧净值和汇率不被其他行情覆盖。"""
         self.asset.currency, self.asset.is_listed = "USD", True

@@ -99,7 +99,11 @@ export interface ChannelSubtotal {
   subtotal: PositionTotals
 }
 
+export type PositionEmptyReason =
+  | 'closed_hidden' | 'in_transit' | 'no_settled_shares' | 'no_transactions' | 'no_active_channel'
+
 export interface PositionsResponse extends Paginated<Position> {
+  empty_reason?: PositionEmptyReason
   totals: PositionTotals
   channel_groups?: ChannelSubtotal[]
 }
