@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from django.contrib.auth.models import User
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 
 from portfolio.models import Asset, RedemptionReceipt, Transaction
 
@@ -79,7 +79,8 @@ class Ledger:
         """Separate payment, settlement and refund, including historical pending days."""
         assert tx.amount is not None
         paid = tx.amount * tx.fx_rate
-        self.cash(tx.trade_date, paid)
+        if tx.trade_date <= self.day:
+            self.cash(tx.trade_date, paid)
         effective = (
             tx.confirm_date
             if tx.venue == Transaction.Venue.OTC and tx.confirm_date
@@ -98,7 +99,8 @@ class Ledger:
                 )
             )
             return
-        self.in_transit += paid
+        if tx.trade_date <= self.day:
+            self.in_transit += paid
 
     def sell(self, tx: Transaction, fill: Transaction | RedemptionReceipt, day: date) -> None:
         """Book the platform's net redemption once per effective receipt."""
@@ -117,7 +119,7 @@ class Ledger:
                 self.reservations.append((day, booked, tx, change))
                 self.reserved_shares[(tx.asset_id, tx.channel_id, tx.venue)] += change
 
-        reserve(tx.trade_date, tx.created_at, remaining)
+        reserve(tx.share_history_start, tx.created_at, remaining)
         receipts = list(tx.receipts.all())
         if tx.status == Transaction.Status.FAILED:
             if tx.failed_on is not None and tx.failed_on <= self.day:
@@ -194,7 +196,12 @@ def load_ledger(
     if recorded_by is not None:
         receipts = receipts.filter(created_at__lte=recorded_by)
     orders = (
-        Transaction.objects.filter(user=user, trade_date__lte=day)
+        Transaction.objects.filter(
+            Q(trade_date__lte=day)
+            | Q(type="buy", venue="otc", status="confirmed", confirm_date__lte=day)
+            | Q(type="sell", venue="otc", effective_application_date__lte=day),
+            user=user,
+        )
         .exclude(status=Transaction.Status.VOIDED)
         .select_related("asset", "channel", "remainder_cancellation")
         .prefetch_related(Prefetch("receipts", queryset=receipts))

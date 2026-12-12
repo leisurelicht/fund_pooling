@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import { fetchTransactionReceipt } from '@/api/portfolio'
+import ConfirmDialog from '@/components/transactions/ConfirmDialog.vue'
+import ReceiptDialog from '@/components/transactions/ReceiptDialog.vue'
+import { session } from '@/auth/session'
+import type { User } from '@/api/auth'
+import { ledgerReceipt, publishLedgerReceipt } from '@/composables/useRecordEntry'
+import type { Transaction, TransactionReceipt } from '@/types/portfolio'
 import { useRoute } from 'vue-router'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/components/shared/numberDisplay'
@@ -7,6 +15,34 @@ import { useTransactions } from '@/composables/useTransactions'
 
 const route = useRoute()
 const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
+const selected = ref<TransactionReceipt | null>(null)
+const readOnly = ref(false)
+const opening = ref(false)
+const actionError = ref('')
+function enabled(action: string) {
+  return ['确认', '登记剩余结果', '查看回单'].includes(action)
+}
+let selectedOwner: User | null = null
+async function openAction(id: number, action: string) {
+  if (!enabled(action) || opening.value) return
+  const owner = session.user
+  selected.value = null
+  ledgerReceipt.value = null
+  opening.value = true
+  actionError.value = ''
+  try {
+    const row = await fetchTransactionReceipt(id)
+    if (!owner || owner !== session.user) return
+    selectedOwner = owner
+    readOnly.value = action === '查看回单' || row.status !== 'pending'
+    selected.value = row
+  } catch (e) { if (owner === session.user) actionError.value = e instanceof Error ? e.message : '交易读取失败' }
+  finally { opening.value = false }
+}
+function confirmed(row: Transaction) {
+  selected.value = null
+  publishLedgerReceipt(selectedOwner, row)
+}
 const types = ['buy', 'sell', 'cash_dividend', 'reinvest_dividend', 'share_adjustment', 'transfer', 'opening_balance', 'transfer_out', 'transfer_in'] as const
 function inputValue(event: Event) {
   return (event.target as HTMLInputElement | HTMLSelectElement).value
@@ -24,6 +60,10 @@ function sortState(field: string) {
 <template>
   <div class="page transactions">
     <h2>交易记录</h2>
+    <p v-if="actionError" role="alert">{{ actionError }}</p>
+    <ReceiptDialog v-if="selected && readOnly" :row="selected" @close="selected = null" />
+    <ConfirmDialog v-else-if="selected" :key="selected.version" :row="selected" @close="selected = null"
+      @saved="confirmed" @reload="openAction(selected.id, '确认')" />
     <section v-if="route.query.form === 'transfer'" aria-label="持仓转移">
       <h3>持仓转移</h3>
       <p>转移表单将在交易转移功能上线后开放。</p>
@@ -99,7 +139,7 @@ function sortState(field: string) {
                 <td class="number">{{ row.nav == null ? missingValue : unitPrice(row.nav, row.currency) }}</td><td class="number">{{ row.fee == null ? '未提供' : originalMoney(row.fee, row.currency) }}</td>
                 <td><span class="badge" :class="row.status">{{ statusName(row) }}</span></td>
                 <td><div class="actions">
-                  <button v-for="action in rowActions(row)" :key="action" type="button" disabled :title="action + '功能尚未开放'">{{ action }}</button>
+                  <button v-for="action in rowActions(row)" :key="action" type="button" :disabled="!enabled(action) || opening" :title="enabled(action) ? undefined : action + '功能尚未开放'" @click="openAction(row.id, action)">{{ action }}</button>
                   <span v-if="!rowActions(row).length">—</span>
                 </div></td>
               </tr>
@@ -147,6 +187,7 @@ td small { display: block; margin-top: 3px; color: var(--text-muted); }
 .badge.failed { color: var(--error); background: var(--error-soft); }
 .actions { display: flex; gap: 5px; }
 .actions button { border: 0; padding: 0; background: transparent; color: var(--text-muted); font: inherit; cursor: not-allowed; }
+.actions button:not(:disabled) { color: var(--accent); cursor: pointer; }
 nav { margin-top: 14px; align-items: center; justify-content: end; gap: 6px; color: var(--text-muted); font-size: 13px; }
 nav span:first-child { margin-right: auto; }
 nav button:not(:disabled) { cursor: pointer; }

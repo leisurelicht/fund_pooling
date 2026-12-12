@@ -33,7 +33,9 @@ class ShareChange:
     needs_holding: bool = False
 
 
-def validate_share_history(ledger: Ledger, order: Transaction) -> None:
+def validate_share_history(
+    ledger: Ledger, order: Transaction, *, since: date | None = None
+) -> None:
     """Check the selected holding from the new event through subsequent ledger events."""
     changes: dict[tuple[date, datetime, int, int], ShareChange] = defaultdict(ShareChange)
     holding = (order.asset_id, order.channel_id, order.venue)
@@ -58,7 +60,7 @@ def validate_share_history(ledger: Ledger, order: Transaction) -> None:
             changes[day, booked, tx.pk, phase].reserved += reserved
 
     held = available = ZERO
-    first = (order.trade_date, order.created_at, order.pk)
+    first = (since or order.share_history_start, order.created_at, order.pk)
     for key, change in sorted(changes.items()):
         prior_available = available
         previous = held

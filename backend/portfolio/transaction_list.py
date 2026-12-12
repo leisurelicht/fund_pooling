@@ -89,6 +89,8 @@ def cancelled_units(tx: Transaction) -> Decimal:
 class TransactionListRowSerializer(TransactionRowSerializer):
     """Original application with the amounts and outstanding units visible on a platform receipt."""
 
+    amount = serializers.SerializerMethodField()
+    nav = serializers.SerializerMethodField()
     realized_gain = serializers.SerializerMethodField()
     confirmed_amount = serializers.SerializerMethodField()
     refund_amount = serializers.SerializerMethodField()
@@ -110,6 +112,20 @@ class TransactionListRowSerializer(TransactionRowSerializer):
             "remaining_shares",
             "restorable_void_id",
         ]
+
+    def get_amount(self, obj: Transaction) -> str | None:
+        """The original buy debit or the total platform gross for a filled redemption."""
+        fills = list(obj.receipts.all())
+        gross = sum((r.amount for r in fills), ZERO) if fills else obj.amount
+        return f"{gross:.2f}" if gross is not None else None
+
+    def get_nav(self, obj: Transaction) -> str | None:
+        """Only report a single execution NAV when the receipts agree on it."""
+        prices = {r.nav for r in obj.receipts.all()}
+        nav = next(iter(prices)) if len(prices) == 1 else None
+        if not prices:
+            nav = obj.nav
+        return f"{nav:.4f}" if nav is not None else None
 
     def get_realized_gain(self, obj: Transaction) -> str | None:
         """Only an opening position carries historical realized gains in CNY."""

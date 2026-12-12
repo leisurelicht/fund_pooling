@@ -1,4 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
+import { session } from '@/auth/session'
+import type { User } from '@/api/auth'
 import { createTransaction, fetchEntryRate, fetchHoldingOptions } from '@/api/portfolio'
 import { tradePreview } from '@/components/overview/tradePreview'
 import { createRequestId } from '@/components/overview/holdingAction'
@@ -6,6 +8,18 @@ import type { Asset, Channel, HoldingAction, HoldingOption, Transaction, Venue }
 
 type EntryKind = 'buy' | 'sell' | 'opening_balance' | HoldingAction | ''
 export const ledgerRevision = ref(0)
+export const ledgerReceipt = ref<Transaction | null>(null)
+watch(() => session.user, () => {
+  ledgerReceipt.value = null
+  ledgerRevision.value = 0
+}, { flush: 'sync' })
+
+export function publishLedgerReceipt(owner: User | null, row: Transaction) {
+  if (!owner || owner !== session.user) return
+  ledgerReceipt.value = row
+  ledgerRevision.value++
+}
+
 const shanghaiDate = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 
 function emptyForm() {

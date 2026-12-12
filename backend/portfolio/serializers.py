@@ -232,6 +232,7 @@ class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
     currency = serializers.CharField(source="asset.currency")
     channel_name = serializers.CharField(source="channel.name")
 
+    version = serializers.DateTimeField(source="updated_at", read_only=True)
     expected_confirm_date = serializers.SerializerMethodField()
 
     def get_expected_confirm_date(self, obj: Transaction) -> date | None:
@@ -267,6 +268,7 @@ class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
             "sip_plan_id",
             "effective_application_date",
             "expected_confirm_date",
+            "version",
             "confirmed_amount",
             "net_proceeds",
             "transfer_group",

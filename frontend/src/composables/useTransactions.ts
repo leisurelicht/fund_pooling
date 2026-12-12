@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ApiError } from '@/api/client'
 import { fetchTransactions } from '@/api/portfolio'
 import { ledgerRevision } from '@/composables/useRecordEntry'
 import type { TransactionsResponse } from '@/types/portfolio'
@@ -72,7 +73,12 @@ export function useTransactions() {
       const response = await fetchTransactions(params.value)
       if (current === version) result.value = response
     } catch (e) {
-      if (current === version) error.value = e instanceof Error ? e.message : '交易记录加载失败'
+      if (current !== version) return
+      if (e instanceof ApiError && e.status === 404 && Number(params.value.page) > 1) {
+        await setParam('page', 'last')
+        return
+      }
+      error.value = e instanceof Error ? e.message : '交易记录加载失败'
     } finally {
       if (current === version) loading.value = false
     }

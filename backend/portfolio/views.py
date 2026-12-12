@@ -6,6 +6,7 @@ from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import models, transaction
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -34,6 +35,7 @@ from portfolio.models import (
     AssetPrice,
     Channel,
     DailySnapshot,
+    RedemptionReceipt,
     SIPPlan,
     SIPStatusChange,
     Transaction,
@@ -277,7 +279,7 @@ class SummaryView(APIView):
         held_assets = {row.asset_id for row in held_rows}
         first_buy = min(
             (
-                event.order.trade_date
+                min(event.day, event.order.trade_date)
                 for event in ledger.settlements
                 if event.order.asset_id in held_assets
                 and event.order.type in {"opening_balance", "buy"}
@@ -666,7 +668,18 @@ class TransactionListView(TransactionCreateView, generics.ListAPIView[Transactio
             "asset_code": "asset__code",
         }
         rows = rows.filter(**{dimensions.get(key, key): value for key, value in params.items()})
-        field = models.F(order.removeprefix("-"))
+        field_name = order.removeprefix("-")
+        if field_name == "amount":
+            # Older split applications can still store an estimated or empty parent amount.
+            gross = (
+                RedemptionReceipt.objects.filter(transaction_id=models.OuterRef("pk"))
+                .values("transaction_id")
+                .annotate(total=models.Sum("amount"))
+                .values("total")
+            )
+            rows = rows.alias(receipt_gross=Coalesce(models.Subquery(gross), "amount"))
+            field_name = "receipt_gross"
+        field = models.F(field_name)
         ordering = (
             field.desc(nulls_last=True) if order.startswith("-") else field.asc(nulls_last=True)
         )

@@ -4,6 +4,9 @@ import type {
   AssetDetail,
   HoldingOption,
   TransactionInput,
+  ConfirmationInput,
+  ConfirmationResult,
+  TransactionReceipt,
   TransactionsResponse,
   Channel,
   Paginated,
@@ -69,15 +72,17 @@ export function createTransaction(payload: TransactionInput): Promise<Transactio
   return request('/portfolio/transactions/', { method: 'POST', body: JSON.stringify(payload) })
 }
 
-export async function confirmTransaction(
-  _id: number,
-  _payload: Record<string, string>,
-): Promise<Transaction> {
-  // 04-transactions 步 3 实现
-  return request(`/portfolio/transactions/${_id}/confirm/`, {
-    method: 'POST',
-    body: JSON.stringify(_payload),
-  })
+export function confirmTransaction(id: number, payload: ConfirmationInput = {}): Promise<ConfirmationResult> {
+  return request(`/portfolio/transactions/${id}/confirm/`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function fetchTransactionReceipt(id: number): Promise<TransactionReceipt> {
+  return request(`/portfolio/transactions/${id}/`)
+}
+
+export function estimateConfirmation(id: number, day: string): Promise<{ expected_confirm_date: string | null }> {
+  const query = new URLSearchParams({ effective_application_date: day })
+  return request(`/portfolio/transactions/${id}/confirm/?${query}`)
 }
 
 export async function voidTransaction(_id: number): Promise<Transaction> {

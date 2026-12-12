@@ -3,6 +3,11 @@
 from django.urls import path
 
 from portfolio.corporate_actions import HoldingOptionsView
+from portfolio.transaction_confirm import (
+    TransactionConfirmView,
+    TransactionReceiptView,
+    TransactionVoidGuard,
+)
 from portfolio.transaction_entry import EntryRateView
 from portfolio.views import (
     AssetDetailView,
@@ -32,6 +37,13 @@ urlpatterns = [
     path("transactions/", TransactionListView.as_view(), name="transaction-create"),
     path("transactions/entry-rate/", EntryRateView.as_view(), name="entry-rate"),
     path("transactions/holding-options/", HoldingOptionsView.as_view(), name="holding-options"),
+    path(
+        "transactions/<int:pk>/confirm/",
+        TransactionConfirmView.as_view(),
+        name="transaction-confirm",
+    ),
+    path("transactions/<int:pk>/", TransactionReceiptView.as_view(), name="transaction-detail"),
+    path("transactions/<int:pk>/void/", TransactionVoidGuard.as_view(), name="transaction-void"),
     path("channels/", ChannelListCreateView.as_view(), name="channel-list"),
     path("channels/<int:pk>/", ChannelDetailView.as_view(), name="channel-detail"),
 ]
