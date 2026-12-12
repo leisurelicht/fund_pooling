@@ -45,7 +45,7 @@ const router = createRouter({
       component: () => import('@/views/SettingsView.vue'),
     },
     {
-      path: '/assets/:code',
+      path: '/assets/:code?',
       name: 'asset-detail',
       component: () => import('@/views/AssetDetailView.vue'),
     },

@@ -4,12 +4,15 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, cast
 
+from django.contrib.auth.models import User
+from django.db import models
+from django.db.models.functions import Coalesce
 from rest_framework import serializers
 
 from portfolio.domain.applications import expected_confirm_date, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
 from portfolio.domain.position import replay_balances
-from portfolio.models import RedemptionReceipt, Transaction
+from portfolio.models import RedemptionReceipt, SIPStatusChange, Transaction
 from portfolio.serializers import (
     SIPPlanFilterSerializer,
     SnapshotRangeDateField,
@@ -36,6 +39,49 @@ class TransactionFilters(SIPPlanFilterSerializer):
         if attrs.get("date_from", date.min) > attrs.get("date_to", date.max):
             raise serializers.ValidationError({"date_to": "结束日期不能早于开始日期"})
         return attrs
+
+
+def transaction_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
+    """Read the owner's filtered ledger with platform receipts and stable pagination order."""
+    order = params.pop("ordering", "-trade_date")
+    rows = Transaction.objects.filter(user=user, channel__user=user)
+    if params.get("type") == "transfer":
+        rows = rows.filter(type__in=[Transaction.Type.TRANSFER_IN, Transaction.Type.TRANSFER_OUT])
+        del params["type"]
+    dimensions = {
+        "date_from": "trade_date__gte",
+        "date_to": "trade_date__lte",
+        "asset_code": "asset__code",
+    }
+    rows = rows.filter(**{dimensions.get(key, key): value for key, value in params.items()})
+    field_name = order.removeprefix("-")
+    if field_name == "amount":
+        # Older split applications can still store an estimated or empty parent amount.
+        gross = (
+            RedemptionReceipt.objects.filter(transaction_id=models.OuterRef("pk"))
+            .values("transaction_id")
+            .annotate(total=models.Sum("amount"))
+            .values("total")
+        )
+        rows = rows.alias(receipt_gross=Coalesce(models.Subquery(gross), "amount"))
+        field_name = "receipt_gross"
+    field = models.F(field_name)
+    ordering = field.desc(nulls_last=True) if order.startswith("-") else field.asc(nulls_last=True)
+    return (
+        rows.order_by(ordering, "-pk")
+        .select_related("asset", "channel", "remainder_cancellation")
+        .prefetch_related(
+            "asset__rules",
+            "receipts",
+            models.Prefetch(
+                "status_changes",
+                queryset=SIPStatusChange.objects.select_related("reconciliation").order_by(
+                    "-occurred_at", "-pk"
+                )[:1],
+                to_attr="latest_changes",
+            ),
+        )
+    )
 
 
 def has_confirmation(tx: Transaction) -> bool:

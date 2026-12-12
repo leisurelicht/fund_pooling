@@ -7,10 +7,9 @@ from typing import Any, cast
 from django.contrib.auth.models import User
 from django.core.paginator import Paginator
 from django.db import models, transaction
-from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.pagination import PageNumberPagination
@@ -19,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import remove_query_param
 from rest_framework.views import APIView
 
+from portfolio.asset_detail import AssetDetailSerializer
 from portfolio.domain import is_trading_day
 from portfolio.domain.ledger import CENT, load_ledger
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book
@@ -39,14 +39,11 @@ from portfolio.models import (
     AssetPrice,
     Channel,
     DailySnapshot,
-    RedemptionReceipt,
     SIPPlan,
-    SIPStatusChange,
     Transaction,
 )
 from portfolio.quote_sync import sync_quotes
 from portfolio.serializers import (
-    AssetDetailSerializer,
     AssetSerializer,
     ChannelSerializer,
     PositionPaginatedResponseSerializer,
@@ -64,7 +61,11 @@ from portfolio.serializers import (
 )
 from portfolio.transaction_confirm import fingerprint
 from portfolio.transaction_entry import TransactionCreateView
-from portfolio.transaction_list import TransactionFilters, TransactionListRowSerializer
+from portfolio.transaction_list import (
+    TransactionFilters,
+    TransactionListRowSerializer,
+    transaction_rows,
+)
 
 
 def _current_user(request: Request) -> User:
@@ -227,13 +228,52 @@ class ChannelDetailView(generics.RetrieveUpdateDestroyAPIView[Channel]):
         _promote_default(user)
 
 
-class SyncPricesView(APIView):
+class AssetDetailView(APIView):
+    """Return the public asset and the authenticated user's holdings and cash flows."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(responses=AssetDetailSerializer)
+    def get(self, request: Request, code: str | None = None) -> Response:
+        """Compute the return using only this asset's positions and payments in transit."""
+        if code is None:
+            code = request.query_params.get("code")
+        asset = get_object_or_404(Asset, code=code)
+        user = _current_user(request)
+        as_of = timezone.now()
+        day = timezone.localdate(as_of, timezone=SHANGHAI)
+        ledger = load_ledger(user, day, asset=asset)
+        rows, _ = calculate_positions(user, day, ledger=ledger, as_of=as_of)
+        prices: dict[str, list[AssetPrice]] = {kind: [] for kind in AssetPrice.Kind.values}
+        for price in asset.prices.filter(date__range=(day - timedelta(days=29), day)).order_by(
+            "-date"
+        ):
+            prices[price.kind].append(price)
+        data = {
+            **AssetSerializer(asset).data,
+            "prices": prices,
+            "holdings": rows or None,
+            "recent_transactions": transaction_rows(user, asset=asset)[:10],
+            "annualized_return": ledger_return(ledger, rows),
+        }
+        return Response(AssetDetailSerializer(data).data)
+
+
+@extend_schema_view(get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]))
+class AssetDetailByCodeView(AssetDetailView):
+    """Look up the exact code as query data when a browser would normalize its path."""
+
+
+class SyncPricesView(AssetDetailView):
     """手动触发价格与汇率同步。
 
     POST /api/portfolio/assets/sync/  返回同步结果与成功 / 失败清单
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    @extend_schema(responses=AssetDetailSerializer)
+    def get(self, request: Request, code: str | None = "sync") -> Response:
+        """The catalog may contain an asset named sync at this same URL."""
+        return super().get(request, code)
 
     @extend_schema(
         request=None,
@@ -497,40 +537,6 @@ class PositionListView(APIView):
             for key in page
         ]
         return response
-
-
-class AssetDetailView(APIView):
-    """Return the public asset and the authenticated user's holdings and cash flows."""
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    @extend_schema(responses=AssetDetailSerializer)
-    def get(self, request: Request, code: str) -> Response:
-        """Compute the return using only this asset's positions and payments in transit."""
-        asset = get_object_or_404(Asset, code=code)
-        user = _current_user(request)
-        as_of = timezone.now()
-        day = timezone.localdate(as_of)
-        ledger = load_ledger(user, day, asset=asset)
-        rows, _ = calculate_positions(user, day, ledger=ledger, as_of=as_of)
-        prices: dict[str, list[AssetPrice]] = {kind: [] for kind in AssetPrice.Kind.values}
-        for price in asset.prices.filter(date__range=(day - timedelta(days=29), day)).order_by(
-            "-date"
-        ):
-            prices[price.kind].append(price)
-        recent = (
-            Transaction.objects.filter(user=user, asset=asset)
-            .select_related("asset", "channel")
-            .order_by("-trade_date", "-pk")[:10]
-        )
-        data = {
-            **AssetSerializer(asset).data,
-            "prices": prices,
-            "holdings": rows or None,
-            "recent_transactions": recent,
-            "annualized_return": ledger_return(ledger, rows),
-        }
-        return Response(AssetDetailSerializer(data).data)
 
 
 class SnapshotRecalculateView(APIView):
@@ -831,46 +837,4 @@ class TransactionListView(TransactionCreateView, generics.ListAPIView[Transactio
         form = TransactionFilters(data=self.request.query_params)
         form.is_valid(raise_exception=True)
         params: dict[str, Any] = dict(form.validated_data)
-        order = params.pop("ordering")
-        rows = Transaction.objects.filter(user=_current_user(self.request))
-        if params.get("type") == "transfer":
-            rows = rows.filter(
-                type__in=[Transaction.Type.TRANSFER_IN, Transaction.Type.TRANSFER_OUT]
-            )
-            del params["type"]
-        dimensions = {
-            "date_from": "trade_date__gte",
-            "date_to": "trade_date__lte",
-            "asset_code": "asset__code",
-        }
-        rows = rows.filter(**{dimensions.get(key, key): value for key, value in params.items()})
-        field_name = order.removeprefix("-")
-        if field_name == "amount":
-            # Older split applications can still store an estimated or empty parent amount.
-            gross = (
-                RedemptionReceipt.objects.filter(transaction_id=models.OuterRef("pk"))
-                .values("transaction_id")
-                .annotate(total=models.Sum("amount"))
-                .values("total")
-            )
-            rows = rows.alias(receipt_gross=Coalesce(models.Subquery(gross), "amount"))
-            field_name = "receipt_gross"
-        field = models.F(field_name)
-        ordering = (
-            field.desc(nulls_last=True) if order.startswith("-") else field.asc(nulls_last=True)
-        )
-        return (
-            rows.order_by(ordering, "-pk")
-            .select_related("asset", "channel", "remainder_cancellation")
-            .prefetch_related(
-                "asset__rules",
-                "receipts",
-                models.Prefetch(
-                    "status_changes",
-                    queryset=SIPStatusChange.objects.select_related("reconciliation").order_by(
-                        "-occurred_at", "-pk"
-                    )[:1],
-                    to_attr="latest_changes",
-                ),
-            )
-        )
+        return transaction_rows(_current_user(self.request), **params)

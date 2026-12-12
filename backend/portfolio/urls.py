@@ -1,6 +1,6 @@
 """持仓管理的 API 路由（挂载在 ``/api/portfolio/`` 下）。"""
 
-from django.urls import path
+from django.urls import path, re_path
 
 from portfolio.corporate_actions import HoldingOptionsView
 from portfolio.transaction_confirm import TransactionConfirmView
@@ -12,6 +12,7 @@ from portfolio.transaction_void import (
     TransactionVoidView,
 )
 from portfolio.views import (
+    AssetDetailByCodeView,
     AssetDetailView,
     AssetListCreateView,
     ChannelDetailView,
@@ -35,9 +36,11 @@ urlpatterns = [
     path("sip-plans/", SIPPlanListView.as_view(), name="sip-plan-list"),
     path("sip-plans/<int:pk>/", SIPPlanUpdateView.as_view(), name="sip-plan-update"),
     path("positions/", PositionListView.as_view(), name="position-list"),
+    path("asset-detail/", AssetDetailByCodeView.as_view(), name="asset-detail-by-code"),
     path("assets/", AssetListCreateView.as_view(), name="asset-list"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
-    path("assets/<str:code>/", AssetDetailView.as_view(), name="asset-detail"),
+    # Previously issued paths can contain encoded slashes or newlines in a catalog code.
+    re_path(r"^assets/(?P<code>[\s\S]+)/$", AssetDetailView.as_view(), name="asset-detail"),
     path("transactions/", TransactionListView.as_view(), name="transaction-create"),
     path("transactions/transfer/", TransferCreateView.as_view(), name="transaction-transfer"),
     path("transactions/entry-rate/", EntryRateView.as_view(), name="entry-rate"),

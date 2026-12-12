@@ -341,8 +341,10 @@ export interface HoldingOption {
 }
 
 export interface AssetDetail extends Asset {
+  manager: string
+  risk_level: string
   prices: Record<PriceKind, AssetPrice[]>
-  holdings: Position[] | null
+  holdings: (Position & { channel_id: number; channel_name: string })[] | null
   recent_transactions: Transaction[]
   annualized_return: string | null
 }

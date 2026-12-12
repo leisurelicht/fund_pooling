@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
+import { assetDetailLocation } from '@/router/assetDetail'
 import { usePositions } from '@/composables/usePositions'
 import { useColumnSettings } from '@/composables/useColumnSettings'
 import type { ColumnDef } from '@/composables/useColumnSettings'
@@ -84,7 +85,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / pageS
 // ---------------------------------------------------------------------------
 
 function goAsset(code: string): void {
-  router.push({ name: 'asset-detail', params: { code } })
+  router.push(assetDetailLocation(code))
 }
 </script>
 
@@ -215,7 +216,7 @@ function goAsset(code: string): void {
               :tabindex="missingReason(row, col.key) && !priceLink(row, col) ? 0 : undefined"
             >
               <template v-if="col.key === 'asset_name'">
-                <RouterLink :to="{ name: 'asset-detail', params: { code: row.asset_code } }" class="pt__asset" @click.stop>
+                <RouterLink :to="assetDetailLocation(row.asset_code)" class="pt__asset" @click.stop>
                   {{ row.asset_name }}
                 </RouterLink>
                 <span v-if="!hasCodeColumn" class="pt__detail">{{ row.asset_code }}</span>
@@ -227,7 +228,7 @@ function goAsset(code: string): void {
               </template>
               <RouterLink
                 v-else-if="priceLink(row, col)"
-                :to="{ name: 'asset-detail', params: { code: row.asset_code } }"
+                :to="assetDetailLocation(row.asset_code)"
                 class="pt__price-link"
                 :aria-label="`${row.asset_name}，${missingReason(row, col.key)}`"
                 @click.stop

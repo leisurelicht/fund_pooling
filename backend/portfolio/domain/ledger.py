@@ -201,6 +201,7 @@ def load_ledger(
             | Q(type="buy", venue="otc", status="confirmed", confirm_date__lte=day)
             | Q(type="sell", venue="otc", effective_application_date__lte=day),
             user=user,
+            channel__user=user,
         )
         .exclude(status=Transaction.Status.VOIDED)
         .select_related("asset", "channel", "remainder_cancellation")
