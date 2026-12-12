@@ -1,7 +1,7 @@
 """持仓管理 API 接口。"""
 
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -11,7 +11,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, permissions, status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -26,6 +26,8 @@ from portfolio.domain.position import (
     position_totals,
 )
 from portfolio.domain.returns import ledger_return
+from portfolio.domain.snapshots import current_return
+from portfolio.domain.valuation import Calendar
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
 from portfolio.serializers import (
     AssetDetailSerializer,
@@ -34,6 +36,7 @@ from portfolio.serializers import (
     PositionPaginatedResponseSerializer,
     PositionSerializer,
     PositionTotalsSerializer,
+    SnapshotSerializer,
     SummarySerializer,
     SyncPricesResponseSerializer,
 )
@@ -246,24 +249,10 @@ class SummaryView(APIView):
         user = _current_user(request)
         today = timezone.localdate()
 
-        # ---- 快照：当日涨跌与原因 ----
-        latest = DailySnapshot.objects.filter(user=user, date__lte=today).order_by("-date").first()
-
-        daily_gain: str | None = None
-        daily_gain_pct: str | None = None
-        daily_gain_reason: str | None = None
-        if latest is not None:
-            if latest.daily_gain is not None:
-                daily_gain = str(latest.daily_gain)
-                dgp = latest.daily_gain_pct
-                daily_gain_pct = str(dgp) if dgp is not None else None
-            else:
-                # 快照存在但当日涨跌算不出来，把原因带给前端展示
-                daily_gain_reason = latest.daily_gain_reason or None
-
         # ---- 持仓聚合：与持仓表格同一套算法 ----
         ledger = load_ledger(user, today)
         held_rows, totals = calculate_positions(user, today, group="asset", ledger=ledger)
+        daily_gain, daily_gain_pct, daily_gain_reason = current_return(user, ledger, totals)
         total_gain = totals.holding_gain + totals.realized_gain
         total_gain_pct = percentage(total_gain - totals.opening_gain, totals.invested_cost)
         in_transit = ledger.in_transit.quantize(CENT)
@@ -284,8 +273,11 @@ class SummaryView(APIView):
         ]
         fx_as_of = FxRate.objects.filter(date__lte=today).aggregate(d=models.Max("date"))["d"]
 
+        calendar = Calendar()
+        calendar.is_open("CN", today)
         return Response(
             {
+                "calendar_expired": calendar.expired or totals.calendar_expired,
                 "total_market_value": str(totals.market_value),
                 "daily_gain": daily_gain,
                 "daily_gain_pct": daily_gain_pct,
@@ -481,3 +473,35 @@ class AssetDetailView(APIView):
             "annualized_return": ledger_return(ledger, rows),
         }
         return Response(AssetDetailSerializer(data).data)
+
+
+class SnapshotListView(generics.ListAPIView[DailySnapshot]):
+    """Return only stored daily results, including incomplete valuations, in chronological order."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = SnapshotSerializer
+    pagination_class = None
+
+    @extend_schema(parameters=[OpenApiParameter("from", date), OpenApiParameter("to", date)])
+    def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Read a closed date interval without recalculating data."""
+        return super().get(request, *args, **kwargs)
+
+    def get_queryset(self) -> models.QuerySet[DailySnapshot, DailySnapshot]:
+        """Validate optional inclusive bounds and restrict the series to the authenticated user."""
+        days = {}
+        for name in ("from", "to"):
+            raw = self.request.query_params.get(name)
+            if raw is not None:
+                try:
+                    days[name] = date.fromisoformat(raw)
+                except ValueError as exc:
+                    raise ValidationError({name: "请填写有效日期 YYYY-MM-DD"}) from exc
+        if "from" in days and "to" in days and days["from"] > days["to"]:
+            raise ValidationError({"to": "结束日期不能早于开始日期"})
+        qs = DailySnapshot.objects.filter(user=_current_user(self.request)).order_by("date")
+        if "from" in days:
+            qs = qs.filter(date__gte=days["from"])
+        if "to" in days:
+            qs = qs.filter(date__lte=days["to"])
+        return qs

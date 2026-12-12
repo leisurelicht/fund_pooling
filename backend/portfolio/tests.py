@@ -4,6 +4,7 @@ import datetime as dt
 import json
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
@@ -223,6 +224,14 @@ class PositionReplayTests(TestCase):
         )
         cls.venue_otc = Transaction.Venue.OTC
         cls.venue_exchange = Transaction.Venue.EXCHANGE
+
+    def setUp(self) -> None:
+        """Value the fixture at its stated date, independently of the system clock."""
+        self.enterContext(
+            patch(
+                "portfolio.domain.position.timezone.localdate", return_value=dt.date(2026, 12, 10)
+            )
+        )
 
     # -- helpers --
 
@@ -679,13 +688,13 @@ class PositionReplayTests(TestCase):
             amount=Decimal("500"),
             shares=Decimal("50"),
         )
-        self._price(self.cn_asset, "nav", "10.0000", date=dt.date(2026, 12, 6))
+        self._price(self.cn_asset, "nav", "10.0000", date=dt.date(2026, 12, 8))
         self._price(self.cn_asset, "nav", "20.0000", date=dt.date(2026, 12, 21))
 
         rows, totals = calculate_positions(self.user, dt.date(2026, 12, 10))
 
         self.assertEqual(len(rows), 1)
-        # 只看到 12-05 的 100 份 × 12-06 的 10 元
+        # 只看到 12-05 的 100 份 × 12-08 的 10 元
         self.assertEqual(totals.market_value, Decimal("1000.00"))
 
     def test_realized_gain_not_double_counted_across_channels(self) -> None:

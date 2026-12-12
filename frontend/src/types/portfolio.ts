@@ -100,6 +100,7 @@ export interface ChannelSubtotal {
 // ---------- 总览 ----------
 
 export interface Summary {
+  calendar_expired: boolean
   total_market_value: string
   daily_gain: string | null
   daily_gain_pct: string | null

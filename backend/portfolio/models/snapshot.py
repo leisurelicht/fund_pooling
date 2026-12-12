@@ -26,12 +26,18 @@ class DailySnapshot(models.Model):
     net_inflow = models.DecimalField(max_digits=14, decimal_places=2)
     daily_gain = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
 
-    daily_gain_pct = models.DecimalField(max_digits=8, decimal_places=4, null=True, blank=True)
+    # A 14-digit cent amount over a one-cent base needs 16 integer percent digits.
+    daily_gain_pct = models.DecimalField(max_digits=20, decimal_places=4, null=True, blank=True)
 
     missing_price = models.PositiveIntegerField(default=0)
     missing_fx = models.PositiveIntegerField(default=0)
 
     daily_gain_reason = models.CharField(max_length=64, blank=True)
+
+    # Dated cash adjustments and opening marks frozen at settlement. Legacy rows
+    # populate these on their next explicit settlement.
+    valuation_inputs = models.JSONField(null=True, blank=True, editable=False)
+    return_inputs = models.JSONField(null=True, blank=True, editable=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
 
