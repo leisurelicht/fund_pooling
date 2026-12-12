@@ -613,10 +613,15 @@ class SIPPlanPagination(LedgerPagination):
         return response
 
     def get_paginated_response_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
-        """在标准分页字段外描述 all_ended。"""
+        """描述分页前的全量计划状态和到期未确认计划数。"""
         result = super().get_paginated_response_schema(schema)
         result["properties"]["page"] = {"type": "integer", "description": "定位卡片时的页码"}
-        result["required"].append("all_ended")
+        result["required"].extend(("all_ended", "due_plan_count"))
+        result["properties"]["due_plan_count"] = {
+            "type": "integer",
+            "minimum": 0,
+            "description": "当前账本匹配筛选条件且有到期未确认交易的计划数。",
+        }
         result["properties"]["all_ended"] = {
             "type": "boolean",
             "description": "当前账本中匹配筛选条件的计划非空且全部已结束。",
@@ -695,6 +700,7 @@ class SIPPlanListView(generics.ListAPIView[Any]):
         response.data["all_ended"] = bool(rows) and all(
             row.plan.status == SIPPlan.Status.ENDED for row in rows
         )
+        response.data["due_plan_count"] = sum(row.history.due_unconfirmed > 0 for row in rows)
         return response
 
     @extend_schema(

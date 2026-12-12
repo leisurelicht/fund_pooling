@@ -17,3 +17,29 @@ export function frequencyLabel(plan: Pick<SIPPlan, 'frequency' | 'deduction_day'
 export function planMoney(value: string, currency: Currency): string {
   return currency === 'CNY' ? money(value) : originalMoney(value, currency)
 }
+
+export function progressLabel(plan: SIPPlan): string {
+  const { end_count: target, confirmed_count: confirmed, pending_count: pending } = plan
+  if (plan.end_type !== 'by_count' || target == null || confirmed == null || pending == null) return ''
+  if (confirmed > target) {
+    return `目标 ${target} 期，实际完成 ${confirmed} 期${pending ? `，${pending} 笔待确认` : ''}`
+  }
+  return `${confirmed}/${target} 期已确认，${pending} 笔待确认`
+}
+
+export function skipLabel(plan: SIPPlan): string {
+  if (plan.frequency === 'daily' || !plan.show_last_skip || !plan.last_skip_scheduled_date) return ''
+  const day = plan.last_skip_scheduled_date.slice(5)
+  switch (plan.last_skip_reason) {
+    case 'postpone_exceeded': return `${day} 休市，未执行`
+    case 'domestic_holiday': return `${day} 本期跳过`
+    case 'overseas_holiday': return `${day} 本期跳过（海外休市）`
+    default: return ''
+  }
+}
+
+export function postponementLabel(plan: SIPPlan): string {
+  if (plan.frequency === 'daily' || !plan.current_postponement) return ''
+  const { scheduled, execution } = plan.current_postponement
+  return `${scheduled.slice(5)} 顺延至 ${execution.slice(5)}`
+}

@@ -193,6 +193,7 @@ class SIPPlanListTests(TestCase):
                 "previous": None,
                 "results": [],
                 "all_ended": False,
+                "due_plan_count": 0,
             },
         )
         for _ in range(20):
@@ -263,6 +264,29 @@ class SIPPlanListTests(TestCase):
             [row["next_deduction_date"] for row in rows],
             ["2026-11-23", "2026-11-23", "2026-11-25", None, None, None],
         )
+
+    def test_due_plan_count_before_pagination(self) -> None:
+        """按筛选后的计划而非逾期交易数汇总，包括其他页的已结束计划。"""
+        self.plan()
+        paused = self.plan(status="paused")
+        archive = Channel.objects.create(user=self.user, name="历史渠道")
+        ended = self.plan(status="ended", channel=archive)
+        for plan, day in [(paused, 16), (paused, 17), (ended, 18)]:
+            paid = date(2026, 11, day)
+            self.order(plan, paid, "pending", effective_application_date=paid)
+        other = User.objects.create_user("other-due", email="other-due@example.test")
+        other_plan = self.plan(user=other, channel=Channel.objects.create(user=other, name="外部"))
+        self.order(other_plan, paid, "pending", effective_application_date=paid)
+        with patch("portfolio.views.timezone") as clock:
+            clock.localdate.return_value = date(2026, 11, 26)
+            for page, due in [(1, 0), (2, 2), (3, 1)]:
+                body = self.client.get(self.url, {"page_size": 1, "page": page}).json()
+                self.assertEqual(
+                    (body["due_plan_count"], body["results"][0]["due_unconfirmed"]), (2, due)
+                )
+            self.assertEqual(
+                self.client.get(self.url, {"channel_id": archive.pk}).json()["due_plan_count"], 1
+            )
 
     def test_partial_legacy_over_target_and_failed_voided_deduplication(self) -> None:
         """部分确认计含费确认原币，历史回退实付；失败及作废释放名额但不在原日重扣。"""
@@ -337,12 +361,18 @@ class SIPPlanListTests(TestCase):
             ("postpone_exceeded", "2024-02-12"),
         )
         self.assertEqual(row["next_deduction_date"], "2024-02-19")
+        self.assertTrue(row["show_last_skip"])
         self.order(plan, day, "pending")
         row = self.rows(day.isoformat())[0]
         self.assertEqual(
             (row["last_skip_scheduled_date"], row["next_deduction_date"]),
             ("2024-02-12", "2024-02-26"),
         )
+        self.assertTrue(row["show_last_skip"])
+        self.assertIsNone(row["current_postponement"])
+        after = self.rows("2024-02-26")[0]
+        self.assertFalse(after["show_last_skip"])
+        self.assertEqual(after["last_skip_scheduled_date"], "2024-02-12")
 
     def test_skip_overseas_holiday_daily_weekend_and_resume(self) -> None:
         """感恩节仅美国休市，固定日期跳过，daily 取下次共同开市日。"""
@@ -357,6 +387,8 @@ class SIPPlanListTests(TestCase):
             ("overseas_holiday", "2026-12-03"),
         )
         self.assertEqual(rows[fixed.pk]["last_skip_scheduled_date"], "2026-11-26")
+        self.assertTrue(rows[fixed.pk]["show_last_skip"])
+        self.assertFalse(rows[daily.pk]["show_last_skip"])
         self.assertEqual(
             (rows[daily.pk]["last_skip_reason"], rows[daily.pk]["next_deduction_date"]),
             (None, "2026-11-27"),
@@ -369,6 +401,8 @@ class SIPPlanListTests(TestCase):
         daily.save()
         rows = {r["id"]: r for r in self.rows("2026-11-27")}
         self.assertEqual(rows[daily.pk]["next_deduction_date"], "2026-11-30")
+        later = {r["id"]: r for r in self.rows("2026-12-03")}
+        self.assertFalse(later[fixed.pk]["show_last_skip"])
 
     def test_resume_preserves_biweekly_anchor_excludes_pending_postponement(self) -> None:
         """起始周的扣款日早于起始日则等到隔周。恢复当天和之前的原期均排除。"""
@@ -398,6 +432,47 @@ class SIPPlanListTests(TestCase):
         plan.save()
         self.order(plan, date(2026, 12, 14), "pending")
         self.assertEqual(self.rows("2026-12-14")[0]["next_deduction_date"], "2027-01-12")
+
+    def test_current_postponement_survives_booking_until_next_original_day(self) -> None:
+        """已实扣的顺延期和未来排期独立；名额占满和跨月都保留原期归属。"""
+        monthly = self.plan(frequency="monthly", deduction_day=12)
+        weekly = self.plan(deduction_day=6)
+        limited = self.plan(deduction_day=6, end_type="by_count", end_count=1)
+        monday = self.plan()
+        missed = self.plan(deduction_day=6)
+        voided = self.plan(deduction_day=6)
+        wrong_day = self.plan(deduction_day=6)
+        expected = {"scheduled": "2026-12-12", "execution": "2026-12-14"}
+        before = {r["id"]: r for r in self.rows("2026-12-13")}
+        self.assertEqual(before[weekly.pk]["current_postponement"], expected)
+        self.assertIsNone(before[monday.pk]["current_postponement"])
+        for plan in (monthly, weekly, limited, monday):
+            self.order(plan, date(2026, 12, 14), "pending")
+        self.order(voided, date(2026, 12, 14), "voided")
+        self.order(wrong_day, date(2026, 12, 15), "pending")
+        for day in ("2026-12-14", "2026-12-15"):
+            rows = {r["id"]: r for r in self.rows(day)}
+            for plan, next_date in [
+                (monthly, "2027-01-12"),
+                (weekly, "2026-12-21"),
+                (limited, None),
+            ]:
+                self.assertEqual(
+                    (rows[plan.pk]["current_postponement"], rows[plan.pk]["next_deduction_date"]),
+                    (expected, next_date),
+                )
+            self.assertIsNone(rows[monday.pk]["current_postponement"])
+            self.assertIsNone(rows[voided.pk]["current_postponement"])
+        self.assertIsNone(rows[missed.pk]["current_postponement"])
+        self.assertIsNone(rows[wrong_day.pk]["current_postponement"])
+        following = {r["id"]: r for r in self.rows("2026-12-19")}
+        self.assertEqual(
+            following[weekly.pk]["current_postponement"],
+            {"scheduled": "2026-12-19", "execution": "2026-12-21"},
+        )
+        self.assertIsNone(following[limited.pk]["current_postponement"])
+        january = {r["id"]: r for r in self.rows("2027-01-12")}
+        self.assertIsNone(january[monthly.pk]["current_postponement"])
 
     def test_blocked_products_and_last_representable_date(self) -> None:
         """资产暂停申购或已清盘时保留实扣进度；无法表示的下一期不影响全页。"""
@@ -664,7 +739,9 @@ class SIPPlanListTests(TestCase):
                 }
                 self.assertEqual(rows[was_full.pk]["next_deduction_date"], "2027-01-12")
                 self.assertEqual(rows[had_room.pk]["next_deduction_date"], "2026-12-14")
+                self.assertEqual(rows[had_room.pk]["next_scheduled_date"], "2026-12-12")
                 self.assertEqual(rows[monday.pk]["next_deduction_date"], "2026-12-14")
+                self.assertEqual(rows[monday.pk]["next_scheduled_date"], "2026-12-14")
 
 
 class SIPScheduleUpgradeTests(TransactionTestCase):

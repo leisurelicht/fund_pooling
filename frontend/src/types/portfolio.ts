@@ -258,6 +258,7 @@ export interface SIPPlansResponse extends Paginated<SIPPlan> {
   page?: number
   /** 当前用户匹配筛选的全部计划非空且均为已结束。 */
   all_ended: boolean
+  due_plan_count: number
 }
 
 export interface SIPPlan {
@@ -278,12 +279,15 @@ export interface SIPPlan {
   end_date: string | null
   status: 'active' | 'paused' | 'ended'
   next_deduction_date: string | null
+  next_scheduled_date: string | null
+  current_postponement: { scheduled: string; execution: string } | null
   total_invested: string
   due_unconfirmed: number
   confirmed_count?: number
   pending_count?: number
   last_skip_reason: string | null
   last_skip_scheduled_date: string | null
+  show_last_skip: boolean
 }
 
 export type SIPPlanTerms = Pick<SIPPlan,

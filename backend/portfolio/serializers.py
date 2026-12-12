@@ -10,7 +10,7 @@ from typing import Any
 from rest_framework import serializers
 
 from portfolio.domain.applications import expected_confirm_date
-from portfolio.domain.sips import DAYS_PER_WEEK, LAST_MONTHLY_DAY, PlanRow
+from portfolio.domain.sips import DAYS_PER_WEEK, LAST_MONTHLY_DAY, Period, PlanRow
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, SIPPlan, Transaction
 
 TWO_DECIMAL_PERCENT_PATTERN = r"^-?[0-9]+\.[0-9]{2}$"
@@ -418,6 +418,13 @@ class SIPUpdateSerializer(SIPTermsSerializer):
         return super().validate(attrs)
 
 
+class SIPPostponementSerializer(serializers.Serializer[Period]):
+    """本期顺延的原定日和执行日，两者均独立于下一次扣款预告。"""
+
+    scheduled = serializers.DateField()
+    execution = serializers.DateField()
+
+
 class SIPPlanSerializer(serializers.Serializer[PlanRow]):
     """定投列表，资产币种下的金额统一返回字符串。"""
 
@@ -440,6 +447,8 @@ class SIPPlanSerializer(serializers.Serializer[PlanRow]):
     end_date = serializers.DateField(source="plan.end_date", allow_null=True)
     status = serializers.ChoiceField(source="plan.status", choices=SIPPlan.Status.choices)
     next_deduction_date = serializers.DateField(allow_null=True)
+    next_scheduled_date = serializers.DateField(source="next_period.scheduled", allow_null=True)
+    current_postponement = SIPPostponementSerializer(allow_null=True)
     total_invested = serializers.DecimalField(
         source="history.total_invested", max_digits=None, decimal_places=2
     )
@@ -448,6 +457,7 @@ class SIPPlanSerializer(serializers.Serializer[PlanRow]):
     pending_count = serializers.IntegerField(source="history.pending_count", required=False)
     last_skip_reason = serializers.CharField(source="last_skip.skip_reason", allow_null=True)
     last_skip_scheduled_date = serializers.DateField(source="last_skip.scheduled", allow_null=True)
+    show_last_skip = serializers.BooleanField(help_text="最近一次休市与本期相关，可在卡片标注。")
 
     def to_representation(self, instance: PlanRow) -> dict[str, Any]:
         """按次数计划额外公开已完成和预占的名额。"""
