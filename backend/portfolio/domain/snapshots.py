@@ -3,13 +3,15 @@
 import datetime as dt
 import heapq
 from collections.abc import Iterable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
 from typing import TypedDict
 
 from django.contrib.auth.models import User
-from django.db import connection, transaction
+from django.db import DataError, connection, transaction
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
@@ -209,12 +211,12 @@ def current_return(
     )
 
 
-def _market_data_lock(*, writing: bool) -> None:
+def _market_data_lock(*, writing: bool, database: BaseDatabaseWrapper = connection) -> None:
     """Prevent a backfill passing between a settlement's quote read and dependency insert."""
     # The same transaction-level lock is shared by all daily settlements; only a quote
     # batch holds it exclusively. Acquire before any account/row locks on both paths.
     function = "pg_advisory_xact_lock" if writing else "pg_advisory_xact_lock_shared"
-    with connection.cursor() as cursor:
+    with database.cursor() as cursor:
         cursor.execute(f"SELECT {function}(18493, 1)")
 
 
@@ -671,22 +673,21 @@ def _refresh_affected(affected: dict[tuple[int, dt.date], bool]) -> None:
                 heapq.heappush(pending, (user_id, successor))
 
 
-@transaction.atomic
-def settle_day(user: User, day: dt.date, *, force: bool = False) -> bool:
-    """Store valuation, frozen difference inputs and pending quotes in one transaction."""
+def _lock_settlement(user: User) -> None:
     _market_data_lock(writing=False)
     User.objects.select_for_update().only("pk").get(pk=user.pk)
-    existing = DailySnapshot.objects.filter(user=user, date=day).first()
-    if existing is not None and not force:
-        return False
+
+
+def _write_snapshot(
+    user: User, day: dt.date, previous: DailySnapshot | None
+) -> tuple[DailySnapshot, bool]:
     ledger = load_ledger(user, day)
     # An explicit early daily settlement still freezes the closing valuation.
     # Current holdings use the live clock even if this snapshot already exists.
     _, totals = calculate_positions(
         user, day, group="asset", ledger=ledger, as_of=settlement_cutoff(day)
     )
-    previous = DailySnapshot.objects.filter(user=user, date__lt=day).order_by("-date").first()
-    snapshot, _ = DailySnapshot.objects.update_or_create(
+    snapshot, created = DailySnapshot.objects.update_or_create(
         user=user,
         date=day,
         defaults={
@@ -704,11 +705,85 @@ def settle_day(user: User, day: dt.date, *, force: bool = False) -> bool:
     _save_gaps(snapshot, DependencyScope.VALUATION, totals.valuation_gaps)
     inputs = _freeze_inputs(user, ledger, totals, previous)
     _apply_return(snapshot, previous, inputs)
-    if existing is None:
+    return snapshot, created
+
+
+@transaction.atomic
+def settle_day(user: User, day: dt.date, *, force: bool = False) -> bool:
+    """Store valuation, frozen difference inputs and pending quotes in one transaction."""
+    _lock_settlement(user)
+    snapshots = DailySnapshot.objects.filter(user=user)
+    if not force and snapshots.filter(date=day).exists():
+        return False
+    previous = snapshots.filter(date__lt=day).order_by("-date").first()
+    _, created = _write_snapshot(user, day, previous)
+    if created:
         successor = DailySnapshot.objects.filter(user=user, date__gt=day).order_by("date").first()
         if successor:
             _refresh_affected({(successor.user_id, successor.date): False})
     return True
+
+
+class SkippedDay(TypedDict):
+    """A date that could not be settled and its user-facing explanation."""
+
+    date: dt.date
+    reason: str
+
+
+class RecalculateResult(TypedDict):
+    """Outcome for every day in the confirmed interval."""
+
+    recalculated: list[dt.date]
+    skipped: list[SkippedDay]
+    total: int
+
+
+@contextmanager
+def _range_transaction(user: User) -> Iterator[None]:
+    """Pin the read version *after* any competing settlement or quote batch commits."""
+    # Lock acquisition itself takes an MVCC snapshot. On one REPEATABLE READ
+    # connection, waiting for a quote batch could then miss both its price and
+    # its chance to repair our dependencies. Keep the guards on a separate
+    # short-lived connection until the replay commits. NO KEY UPDATE serializes
+    # book writers while allowing the replay's own snapshot foreign keys.
+    with closing(connection.copy()) as guard:
+        guard.set_autocommit(False)
+        _market_data_lock(writing=False, database=guard)
+        with guard.cursor() as cursor:
+            cursor.execute("SELECT id FROM auth_user WHERE id = %s FOR NO KEY UPDATE", [user.pk])
+        with transaction.atomic(durable=True):
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            yield
+
+
+def recalculate_range(user: User, start: dt.date, end: dt.date) -> RecalculateResult:
+    """Replay the selected book in order, leaving the successor outside the range frozen."""
+    with _range_transaction(user):
+        return _recalculate_days(user, start, end)
+
+
+def _recalculate_days(user: User, start: dt.date, end: dt.date) -> RecalculateResult:
+    previous = DailySnapshot.objects.filter(user=user, date__lt=start).order_by("-date").first()
+    total = (end - start).days + 1
+    days = [start + dt.timedelta(days=offset) for offset in range(total)]
+    result = RecalculateResult(recalculated=[], skipped=[], total=total)
+    for offset, day in enumerate(days):
+        try:
+            with transaction.atomic():
+                previous, _ = _write_snapshot(user, day, previous)
+        except (DataError, ArithmeticError):
+            # Roll back the failed day, including its dependencies. Later days
+            # cannot use a freshly recalculated predecessor until this is fixed.
+            result["skipped"].append({"date": day, "reason": "该日结算数据超出可计算或存储范围"})
+            for later in days[offset + 1 :]:
+                result["skipped"].append(
+                    {"date": later, "reason": f"{day} 未能重算，缺少更新的基准"}
+                )
+            break
+        result["recalculated"].append(day)
+    return result
 
 
 def _fx_dependents(rate: FxRate) -> Iterable[tuple[int, dt.date, str]]:

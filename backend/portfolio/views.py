@@ -25,7 +25,7 @@ from portfolio.domain.position import (
     position_totals,
 )
 from portfolio.domain.returns import ledger_return
-from portfolio.domain.snapshots import current_return
+from portfolio.domain.snapshots import current_return, recalculate_range
 from portfolio.domain.valuation import Calendar
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
 from portfolio.quote_sync import sync_quotes
@@ -36,6 +36,8 @@ from portfolio.serializers import (
     PositionPaginatedResponseSerializer,
     PositionSerializer,
     PositionTotalsSerializer,
+    RecalculateResultSerializer,
+    SnapshotRangeSerializer,
     SnapshotSerializer,
     SummarySerializer,
     SyncPricesResponseSerializer,
@@ -485,6 +487,21 @@ class AssetDetailView(APIView):
             "annualized_return": ledger_return(ledger, rows),
         }
         return Response(AssetDetailSerializer(data).data)
+
+
+class SnapshotRecalculateView(APIView):
+    """按当前账本和用户确认的日期区间重新结算。"""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(request=SnapshotRangeSerializer, responses=RecalculateResultSerializer)
+    def post(self, request: Request) -> Response:
+        """覆盖已有快照，补齐缺失日期，并按日返回结果。"""
+        interval = SnapshotRangeSerializer(data=request.data)
+        interval.is_valid(raise_exception=True)
+        dates = interval.validated_data
+        result = recalculate_range(_current_user(request), dates["from_date"], dates["to_date"])
+        return Response(RecalculateResultSerializer(result).data)
 
 
 class SnapshotListView(generics.ListAPIView[DailySnapshot]):

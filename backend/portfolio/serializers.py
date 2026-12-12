@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from rest_framework import serializers
@@ -9,6 +10,49 @@ from rest_framework import serializers
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
 
 TWO_DECIMAL_PERCENT_PATTERN = r"^-?[0-9]+\.[0-9]{2}$"
+MAX_RECALCULATION_DAYS = 365
+
+
+class SnapshotRangeDateField(serializers.DateField):
+    """Require a full YYYY-MM-DD calendar date on the range endpoint."""
+
+    def to_internal_value(self, value: Any) -> date:
+        """Reject compact dates, week dates and unpadded months or days."""
+        parsed = super().to_internal_value(value)
+        if value != parsed.isoformat():
+            raise serializers.ValidationError("请填写有效日期 YYYY-MM-DD")
+        return parsed
+
+
+class SnapshotRangeSerializer(serializers.Serializer[Any]):
+    """Inclusive date bounds selected by the owner of the book."""
+
+    from_date = SnapshotRangeDateField()
+    to_date = SnapshotRangeDateField()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """Limit the number of calendar days before opening a write transaction."""
+        days = (attrs["to_date"] - attrs["from_date"]).days + 1
+        if days < 1:
+            raise serializers.ValidationError({"to_date": "结束日期不能早于开始日期"})
+        if days > MAX_RECALCULATION_DAYS:
+            raise serializers.ValidationError({"to_date": "重算区间最多包含 365 天（含首尾）"})
+        return attrs
+
+
+class SkippedDaySerializer(serializers.Serializer[Any]):
+    """The date and reason shown for an unsuccessful day."""
+
+    date = serializers.DateField()
+    reason = serializers.CharField()
+
+
+class RecalculateResultSerializer(serializers.Serializer[Any]):
+    """Chronological accounting of the selected days."""
+
+    recalculated = serializers.ListField(child=serializers.DateField())
+    skipped = SkippedDaySerializer(many=True)
+    total = serializers.IntegerField()
 
 
 class AssetSerializer(serializers.ModelSerializer[Asset]):
