@@ -774,6 +774,125 @@ class SettlementExamples(TestCase):
         row = self.positions()["results"][0]
         self.assertEqual((row["fee_total"], row["missing_fee_count"]), ("5.00", 0))
 
+    def test_channel_fees_come_only_from_effective_fills(self) -> None:
+        """三张真实回单跨渠道汇总，申请、未办余量及初始持仓不充当零费成交。"""
+        bank = Channel.objects.create(user=self.user, name="银行")
+        receipts = []
+        for channel, fills in [(self.channel, 2), (bank, 1)]:
+            self.order("opening_balance", 1000, 100, channel=channel)
+            sell = self.order("sell", None, 40, status="pending", channel=channel)
+            for _ in range(fills):
+                receipts.append(
+                    RedemptionReceipt.objects.create(
+                        transaction=sell,
+                        client_request_id=uuid4(),
+                        confirm_date=self.second,
+                        shares=10,
+                        nav=10,
+                        amount=100,
+                        fee=None,
+                        net_proceeds=98,
+                        fx_rate=1,
+                        remainder="defer",
+                    )
+                )
+        cases: list[tuple[list[int | None], tuple[str | None, int]]] = [
+            ([None, None, None], (None, 3)),
+            ([2, 3, None], ("5.00", 1)),
+            ([2, 3, 0], ("5.00", 0)),
+        ]
+        for fees, expected in cases:
+            for receipt, known_fee in zip(receipts, fees, strict=True):
+                RedemptionReceipt.objects.filter(pk=receipt.pk).update(fee=known_fee)
+            row = self.positions()["results"][0]
+            self.assertEqual((row["fee_total"], row["missing_fee_count"]), expected)
+            self.assertEqual((row["shares"], row["available_shares"]), ("170.0000", "120.0000"))
+            self.assertEqual(row["realized_gain"], "-6.00")
+
+    def test_position_ratios_and_channel_totals_use_unrounded_amounts(self) -> None:
+        """微小浮盈在金额展示前计算比率；切换拆合渠道不改变组合金额或各行占比。"""
+        bank = Channel.objects.create(user=self.user, name="银行")
+        for channel in (self.channel, bank):
+            self.order("buy", 1, 1, channel=channel, confirm_date=self.second)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", price="1.0040", date=self.third)
+        merged, page = self.positions(), self.positions(group="channel", page_size=100)
+        self.assertEqual((len(page["channel_groups"]), len(page["results"])), (1, 1))
+        self.assertEqual(page["count"], 2)
+        self.assertEqual(merged["totals"]["market_value"], "2.01")
+        self.assertEqual(page["totals"]["market_value"], self.summary()["total_market_value"])
+        for key in ("holding_gain", "holding_gain_pct", "remaining_cost", "market_value"):
+            self.assertEqual(page["totals"][key], merged["totals"][key])
+        row, subtotal = page["results"][0], page["channel_groups"][0]["subtotal"]
+        self.assertEqual((row["holding_gain"], row["holding_gain_pct"]), ("0.00", "0.40"))
+        self.assertEqual((row["weight"], row["holding_days"]), ("50.00", 4))
+        self.assertEqual(
+            (subtotal["holding_gain_pct"], merged["totals"]["holding_gain_pct"]), ("0.40", "0.40")
+        )
+
+    def test_position_order_and_venue_gap_counts(self) -> None:
+        """各场所选自身价格，缺汇价的行始终在有市值的行之后，已清仓不占缺口数。"""
+        self.order("buy", 100, 10)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=11)
+        other = Channel.objects.create(user=self.user, name="银行")
+        self.asset = Asset.objects.create(code="USDLOF", currency="USD", is_listed=True)
+        self.order("buy", 100, 10)
+        self.order("buy", 100, 10, channel=other)
+        self.order("buy", 100, 10, venue="exchange")
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.second, price=2)
+        self.asset = Asset.objects.create(code="CLOSED", currency="USD")
+        self.order("buy", 100, 10)
+        self.order("sell", 100, 10, fee=0)
+        for ordering in ("market_value", "-market_value", "invalid", "--shares"):
+            page = self.positions(ordering=ordering)
+            self.assertEqual(page["results"][0]["market_value"], "110.00")
+            self.assertEqual([r["market_value"] for r in page["results"][1:]], [None, None])
+        full = self.positions(include_zero=True)
+        self.assertEqual((full["count"], full["totals"]["count"]), (4, 3))
+        self.assertEqual((full["totals"]["missing_price"], full["totals"]["missing_fx"]), (1, 2))
+        self.assertEqual(full["totals"]["remaining_cost"], "100.00")
+        otc = next(
+            r for r in full["results"] if r["asset_code"] == "USDLOF" and r["venue"] == "otc"
+        )
+        self.assertEqual(
+            (otc["price_date"], otc["market_value_original"]), (str(self.second), "40.00")
+        )
+        self.assertEqual(
+            (otc["valuation_fx_rate"], otc["valuation_fx_date"], otc["weight"]), (None, None, None)
+        )
+        split = self.positions(group="channel")["totals"]
+        self.assertEqual((split["count"], split["missing_price"], split["missing_fx"]), (4, 1, 3))
+        FxRate.objects.create(base="USD", quote="CNY", date=self.first, rate=7)
+        priced = self.positions(ordering="market_value")
+        self.assertEqual([r["market_value"] for r in priced["results"]], ["110.00", "280.00", None])
+        self.assertEqual(priced["results"][1]["valuation_fx_date"], str(self.first))
+        self.assertEqual(
+            [r["market_value"] for r in self.positions()["results"]], ["280.00", "110.00", None]
+        )
+
+    def test_cost_fx_rate_requires_foreign_cost_basis(self) -> None:
+        """成本汇率使用实际剩余成本池；零成本或完全赎回后，只有人民币保留固定汇率。"""
+        FxRate.objects.create(base="USD", quote="CNY", date=self.third, rate=8)
+        for currency, trade_rate, zero_cost_rate in [("USD", 7, None), ("CNY", 1, "1.000000")]:
+            self.asset = Asset.objects.create(code=currency, currency=currency)
+            detail = reverse("portfolio:asset-detail", args=[currency])
+            AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=10)
+            self.order("opening_balance", 0, 10, fx_rate=trade_rate)
+            held = self.client.get(detail).json()["holdings"][0]
+            self.assertEqual(held["cost_fx_rate"], zero_cost_rate)
+            self.assertEqual(held["market_value"], "800.00" if currency == "USD" else "100.00")
+            self.order("buy", 10, 1, fx_rate=trade_rate)
+            self.assertEqual(self.positions()["results"][0]["cost_fx_rate"], f"{trade_rate:.6f}")
+            self.order("sell", 110, 11, fee=0, fx_rate=trade_rate)
+            for group in ("asset", "channel"):
+                rows = self.positions(group=group, include_zero=True)["results"]
+                closed = next(row for row in rows if row["asset_code"] == currency)
+                self.assertEqual(
+                    (closed["remaining_cost_original"], closed["cost_fx_rate"]),
+                    ("0.00", zero_cost_rate),
+                )
+        field = SchemaGenerator().get_schema(public=True)["components"]["schemas"]["Position"]
+        self.assertTrue(field["properties"]["cost_fx_rate"]["nullable"])
+
     def test_asset_venue_and_channel_subtotals(self) -> None:
         """按渠道分别结转成本，再并同场所；分页不拆渠道或改变合计。"""
         other = Channel.objects.create(user=self.user, name="银行", type="bank")

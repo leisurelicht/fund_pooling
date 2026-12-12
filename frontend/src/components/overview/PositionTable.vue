@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePositions } from '@/composables/usePositions'
 import { useColumnSettings } from '@/composables/useColumnSettings'
@@ -9,6 +9,7 @@ import ColumnSettings from '@/components/overview/ColumnSettings.vue'
 import type { Position } from '@/types/portfolio'
 
 const router = useRouter()
+const tableScroller = useTemplateRef<HTMLElement>('tableScroller')
 const {
   positions,
   channelGroups,
@@ -28,7 +29,7 @@ const {
   setIncludeZero,
   setGroupBy,
   refresh,
-} = usePositions()
+} = usePositions(tableScroller)
 defineExpose({ refresh })
 
 const { visibleColumns: selectedColumns } = useColumnSettings()
@@ -252,7 +253,7 @@ function goAsset(code: string): void {
     <!-- ================================================================ -->
     <!-- 表格                                                             -->
     <!-- ================================================================ -->
-    <div v-if="positions.length > 0" class="pt__table-wrap">
+    <div v-if="positions.length > 0" ref="tableScroller" class="pt__table-wrap">
       <table class="pt__table">
         <thead class="pt__thead">
           <tr>

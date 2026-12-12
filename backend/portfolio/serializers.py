@@ -101,9 +101,11 @@ class PositionSerializer(serializers.Serializer[Any]):
     cost_per_share = serializers.DecimalField(max_digits=18, decimal_places=4, allow_null=True)
     remaining_cost = serializers.DecimalField(max_digits=20, decimal_places=2)
     remaining_cost_original = serializers.DecimalField(max_digits=20, decimal_places=2)
-    cost_fx_rate = serializers.DecimalField(max_digits=18, decimal_places=6)
+    cost_fx_rate = serializers.DecimalField(max_digits=18, decimal_places=6, allow_null=True)
     latest_price = serializers.DecimalField(max_digits=12, decimal_places=4, allow_null=True)
     price_date = serializers.CharField(max_length=10, allow_null=True)
+    valuation_fx_rate = serializers.DecimalField(max_digits=18, decimal_places=6, allow_null=True)
+    valuation_fx_date = serializers.DateField(allow_null=True)
     market_value = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
     market_value_original = serializers.DecimalField(
         max_digits=20, decimal_places=2, allow_null=True
