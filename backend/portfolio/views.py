@@ -25,9 +25,10 @@ from portfolio.domain.position import (
     position_totals,
 )
 from portfolio.domain.returns import ledger_return
+from portfolio.domain.sips import PlanRow
 from portfolio.domain.snapshots import current_return, recalculate_range
 from portfolio.domain.valuation import Calendar
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, SIPPlan, Transaction
 from portfolio.quote_sync import sync_quotes
 from portfolio.serializers import (
     AssetDetailSerializer,
@@ -37,6 +38,8 @@ from portfolio.serializers import (
     PositionSerializer,
     PositionTotalsSerializer,
     RecalculateResultSerializer,
+    SIPPlanFilterSerializer,
+    SIPPlanSerializer,
     SnapshotRangeSerializer,
     SnapshotSerializer,
     SummarySerializer,
@@ -534,3 +537,67 @@ class SnapshotListView(generics.ListAPIView[DailySnapshot]):
         if "to" in days:
             qs = qs.filter(date__lte=days["to"])
         return qs
+
+
+class SIPPlanPagination(PageNumberPagination):
+    """定投页和补记入口共用的分页上限。"""
+
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+class SIPPlanListView(generics.ListAPIView[Any]):
+    """定投计划列表，包括可补记历史扣款的已暂停和已结束计划。"""
+
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = SIPPlanSerializer
+    pagination_class = SIPPlanPagination
+
+    def get_queryset(self) -> models.QuerySet[SIPPlan]:
+        """先按当前用户、资产和渠道限制计划，再批量取得相关公告和扣款。"""
+        user = _current_user(self.request)
+        plans = SIPPlan.objects.filter(user=user, channel__user=user)
+        filters = SIPPlanFilterSerializer(data=self.request.query_params)
+        filters.is_valid(raise_exception=True)
+        if code := filters.validated_data.get("asset_code"):
+            plans = plans.filter(asset__code=code)
+        if channel := filters.validated_data.get("channel_id"):
+            plans = plans.filter(channel_id=channel)
+        deductions = Transaction.objects.filter(
+            user=user,
+            type=Transaction.Type.BUY,
+            venue=Transaction.Venue.OTC,
+            source=Transaction.Source.SIP,
+        ).only(
+            "sip_plan_id",
+            "status",
+            "trade_date",
+            "failed_on",
+            "effective_application_date",
+            "confirmed_amount",
+            "amount",
+        )
+        return plans.select_related("asset", "channel").prefetch_related(
+            "asset__rules",
+            "past_schedules",
+            models.Prefetch(
+                "transactions", queryset=deductions.order_by().prefetch_related("status_changes")
+            ),
+        )
+
+    @extend_schema(parameters=[SIPPlanFilterSerializer])
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """对全部匹配计划按状态、实际下次扣款日和 ID 稳定排序后分页。"""
+        today = timezone.localdate()
+        rows = [PlanRow.from_plan(plan, today) for plan in self.get_queryset()]
+        status_order = {status: i for i, status in enumerate(SIPPlan.Status.values)}
+        rows.sort(
+            key=lambda row: (
+                status_order[row.plan.status],
+                row.next_deduction_date is None,
+                row.next_deduction_date,
+                row.plan.pk,
+            )
+        )
+        page = self.paginate_queryset(rows)
+        return self.get_paginated_response(self.get_serializer(page, many=True).data)

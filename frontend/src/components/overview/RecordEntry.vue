@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import HoldingActionForm from './HoldingActionForm.vue'
-import type { TransactionType } from '@/types/portfolio'
+import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
+import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
+import SIPPlanSelect from '@/components/sips/SIPPlanSelect.vue'
+import type { Asset, TransactionType, Venue } from '@/types/portfolio'
 
 // ---------------------------------------------------------------------------
 // 状态
@@ -11,6 +14,25 @@ const emit = defineEmits<{ saved: [] }>()
 const busy = ref(false)
 const open = ref(false)
 const selectedType = ref<TransactionType | ''>('')
+
+const buy = reactive({
+  asset: null as Asset | null,
+  channel_id: null as number | null,
+  venue: 'otc' as Venue,
+  sip_plan_id: null as number | null,
+})
+
+watch(selectedType, () => {
+  Object.assign(buy, { asset: null, channel_id: null, venue: 'otc', sip_plan_id: null })
+})
+watch(() => [buy.asset?.code, buy.channel_id, buy.venue], () => {
+  buy.sip_plan_id = null
+}, { flush: 'sync' })
+
+function pickBuyAsset(asset: Asset) {
+  buy.asset = asset
+  if (!asset.is_listed) buy.venue = 'otc'
+}
 
 // ---------------------------------------------------------------------------
 // 类型选项
@@ -161,31 +183,43 @@ function onBackdropClick(e: MouseEvent): void {
           <HoldingActionForm v-if="actionType" :key="actionType" :kind="actionType" @cancel="close" @saved="saved" @busy="busy = $event" />
           <template v-else-if="hasType">
             <div v-if="fieldSet.showAsset" class="re__field">
-              <label class="re__label">资产</label>
-              <input class="re__input" type="text" placeholder="搜索资产代码或名称…" disabled readonly />
+              <label class="re__label" for="re-asset">资产</label>
+              <AssetSearchSelect v-if="selectedType === 'buy'" input-id="re-asset" @select="pickBuyAsset" @clear="buy.asset = null" />
+              <input v-else id="re-asset" class="re__input" type="text" placeholder="搜索资产代码或名称…" disabled readonly />
             </div>
 
             <div v-if="fieldSet.showChannel" class="re__field">
-              <label class="re__label">渠道</label>
-              <input class="re__input" type="text" placeholder="选择渠道…" disabled readonly />
+              <label class="re__label" for="re-channel">渠道</label>
+              <ChannelDropdown v-if="selectedType === 'buy'" v-model="buy.channel_id" input-id="re-channel" include-archived />
+              <input v-else id="re-channel" class="re__input" type="text" placeholder="选择渠道…" disabled readonly />
             </div>
 
             <div v-if="fieldSet.showVenue" class="re__field">
               <label class="re__label">场所</label>
               <div class="re__row">
                 <label class="re__radio">
-                  <input type="radio" name="venue" value="otc" disabled />
+                  <input type="radio" name="venue" value="otc" :disabled="selectedType !== 'buy'"
+                    :checked="selectedType === 'buy' && buy.venue === 'otc'" @change="buy.venue = 'otc'" />
                   场外
                 </label>
                 <label class="re__radio">
-                  <input type="radio" name="venue" value="exchange" disabled />
+                  <input type="radio" name="venue" value="exchange" :disabled="selectedType !== 'buy' || !buy.asset?.is_listed"
+                    :checked="selectedType === 'buy' && buy.venue === 'exchange'" @change="buy.venue = 'exchange'" />
                   场内
                 </label>
               </div>
             </div>
 
+            <SIPPlanSelect
+              v-if="selectedType === 'buy' && buy.venue === 'otc' && buy.asset && buy.channel_id !== null"
+              :key="`${buy.asset.code}-${buy.channel_id}`"
+              v-model="buy.sip_plan_id"
+              :asset-code="buy.asset.code"
+              :channel-id="buy.channel_id"
+            />
+
             <div v-if="fieldSet.showAmount" class="re__field">
-              <label class="re__label">金额 (CNY)</label>
+              <label class="re__label">金额 ({{ selectedType === 'buy' && buy.asset ? buy.asset.currency : 'CNY' }})</label>
               <input class="re__input" type="text" placeholder="0.00" disabled readonly />
             </div>
 
@@ -414,8 +448,9 @@ function onBackdropClick(e: MouseEvent): void {
   font-size: 14px;
   color: var(--text);
   cursor: pointer;
-  opacity: 0.5;
 }
+
+.re__radio:has(input:disabled) { opacity: 0.5; }
 
 .re__textarea {
   width: 100%;

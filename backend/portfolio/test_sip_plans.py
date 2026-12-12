@@ -1,0 +1,600 @@
+"""定投列表在真实交易日历、历史产品公告、实扣流水及分页下的契约。"""
+
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from portfolio.domain.applications import expected_confirm_date
+from portfolio.models import Asset, AssetRule, Channel, SIPPlan, SIPStatusChange, Transaction
+
+
+class SIPPlanListTests(TestCase):
+    """通过已登录列表检查计划的真实原币金额、名额和排期。"""
+
+    def setUp(self) -> None:
+        """准备独立账本与普通境内基金。"""
+        self.user = User.objects.create_user("sip-reader", email="sip-reader@example.test")
+        self.client.force_login(self.user)
+        self.url = reverse("portfolio:sip-plan-list")
+        self.asset = Asset.objects.create(code="SIP", name="指数基金", type="index")
+        self.channel = Channel.objects.create(user=self.user, name="银行")
+
+    def plan(self, **fields: Any) -> SIPPlan:
+        """默认从 2026-11-16 周一开始，每周一扣 500。"""
+        base = dict(
+            user=self.user,
+            asset=self.asset,
+            channel=self.channel,
+            start_date=date(2026, 11, 16),
+            amount=500,
+            frequency="weekly",
+            deduction_day=1,
+        )
+        return SIPPlan.objects.create(**(base | fields))
+
+    def order(self, plan: SIPPlan, day: date, status: str, **fields: Any) -> Transaction:
+        """按实际扣款日准备场外定投，并允许构造旧流水。"""
+        base = dict(
+            user=plan.user,
+            asset=plan.asset,
+            channel=plan.channel,
+            sip_plan=plan,
+            trade_date=day,
+            status=status,
+            type="buy",
+            venue="otc",
+            source="sip",
+            amount=500,
+            shares=10 if status == "confirmed" else None,
+        )
+        return Transaction.objects.create(**(base | fields))
+
+    def rows(self, today: str, **query: Any) -> list[dict[str, Any]]:
+        """在指定账本日期查询，当日的预计确认仍在正常等待期内。"""
+        with patch(
+            "portfolio.views.timezone", SimpleNamespace(localdate=lambda: date.fromisoformat(today))
+        ):
+            response = self.client.get(self.url, query)
+        self.assertEqual(response.status_code, 200)
+        return response.json()["results"]
+
+    def test_filter_before_pagination_and_ownership(self) -> None:
+        """归档渠道的暂停、结束计划均可翻页筛选，且不泄漏其他账本。"""
+        self.assertEqual(
+            self.client.get(self.url).json(),
+            {
+                "count": 0,
+                "next": None,
+                "previous": None,
+                "results": [],
+            },
+        )
+        for _ in range(20):
+            self.plan()
+        target = Asset.objects.create(code="TARGET", type="index")
+        channel = Channel.objects.create(user=self.user, name="归档", is_archived=True)
+        paused = self.plan(asset=target, channel=channel, status="paused")
+        ended = self.plan(asset=target, channel=channel, status="ended")
+        self.plan(asset=target)
+        other = User.objects.create_user("other-sip", email="other-sip@example.test")
+        other_channel = Channel.objects.create(user=other, name="他人渠道")
+        self.plan(user=other, channel=other_channel, asset=target)
+        self.assertIn(paused.pk, [p["id"] for p in self.rows("2026-11-20", page=2)])
+        query: dict[str, str | int] = {
+            "asset_code": "TARGET",
+            "channel_id": channel.pk,
+            "page_size": 1,
+        }
+        first = self.client.get(self.url, query).json()
+        self.assertEqual((first["count"], first["results"][0]["id"]), (2, paused.pk))
+        self.assertEqual(self.client.get(first["next"]).json()["results"][0]["id"], ended.pk)
+        self.assertEqual(
+            self.client.get(self.url, {"channel_id": other_channel.pk}).json()["count"], 0
+        )
+        self.assertEqual(self.client.get(self.url, {"channel_id": "abc"}).status_code, 400)
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_sort_by_actual_execution_then_id_with_nulls_last(self) -> None:
+        """同状态必须按实际扣款日排序，空排期居后，翻页仍稳定。"""
+        paused = self.plan(status="paused")
+        ended = self.plan(status="ended")
+        full = self.plan(end_type="by_count", end_count=1)
+        self.order(full, date(2026, 11, 16), "pending")
+        later = self.plan(deduction_day=3)
+        earlier = self.plan()
+        tied = self.plan()
+        rows = self.rows("2026-11-21")
+        self.assertEqual(
+            [row["id"] for row in rows],
+            [
+                earlier.pk,
+                tied.pk,
+                later.pk,
+                full.pk,
+                paused.pk,
+                ended.pk,
+            ],
+        )
+        self.assertEqual(
+            [row["next_deduction_date"] for row in rows],
+            ["2026-11-23", "2026-11-23", "2026-11-25", None, None, None],
+        )
+
+    def test_partial_legacy_over_target_and_failed_voided_deduplication(self) -> None:
+        """部分确认计含费确认原币，历史回退实付；失败及作废释放名额但不在原日重扣。"""
+        self.asset.currency = "USD"
+        self.asset.save()
+        plan = self.plan(end_type="by_count", end_count=3)
+        self.order(plan, date(2026, 11, 16), "confirmed", confirmed_amount=300, fee=5, fx_rate=7)
+        self.order(plan, date(2026, 11, 23), "confirmed", amount=250, fx_rate=7)
+        last = self.order(plan, date(2026, 11, 30), "pending")
+        self.order(plan, date(2026, 11, 12), "confirmed", source="manual")
+        row = self.rows("2026-11-30")[0]
+        self.assertEqual(
+            (row["confirmed_count"], row["pending_count"], row["next_deduction_date"]), (2, 1, None)
+        )
+        self.assertEqual(
+            (row["currency"], row["total_invested"], row["amount"], row["status"]),
+            ("USD", "550.00", "500.00", "active"),
+        )
+        for state in ["voided", "failed"]:
+            Transaction.objects.filter(pk=last.pk).update(
+                status=state,
+                confirmed_amount=0,
+                failed_on=last.trade_date,
+            )
+            row = self.rows("2026-11-30")[0]
+            self.assertEqual((row["pending_count"], row["next_deduction_date"]), (0, "2026-12-07"))
+        self.order(plan, date(2026, 12, 7), "confirmed")
+        self.order(plan, date(2026, 12, 14), "confirmed")
+        row = self.rows("2026-12-14")[0]
+        self.assertEqual(
+            (row["confirmed_count"], row["total_invested"], row["next_deduction_date"]),
+            (4, "1550.00", None),
+        )
+
+    def test_due_uses_effective_date_historical_notices_and_joint_openings(self) -> None:
+        """美股感恩节休市，旧申请沿用原公告；未知 T 不因实扣已久而报逾期。"""
+        self.asset.type, self.asset.market = "qdii", "US"
+        self.asset.save()
+        plan = self.plan(status="paused")
+        t = date(2026, 11, 24)
+        self.assertEqual(expected_confirm_date(self.asset, t), date(2026, 11, 27))
+        AssetRule.objects.create(
+            asset=self.asset,
+            effective_from=t,
+            announcement="T+1",
+            confirmation_days=1,
+            open_calendar="CN_US",
+        )
+        AssetRule.objects.create(
+            asset=self.asset,
+            effective_from=date(2026, 11, 27),
+            announcement="T+0",
+            confirmation_days=0,
+        )
+        self.order(plan, date(2026, 11, 20), "pending")
+        self.order(plan, date(2026, 11, 23), "pending", effective_application_date=t)
+        self.order(plan, t, "pending", effective_application_date=date(2026, 11, 25))
+        self.order(
+            plan, date(2026, 11, 27), "pending", effective_application_date=date(2026, 11, 27)
+        )
+        self.assertEqual(self.rows("2026-11-25")[0]["due_unconfirmed"], 0)
+        self.assertEqual(self.rows("2026-11-27")[0]["due_unconfirmed"], 1)
+        self.assertEqual(self.rows("2026-11-28")[0]["due_unconfirmed"], 3)
+
+    def test_close_entire_week_and_skip_original_period(self) -> None:
+        """春节整周休市，上期顺延不可挤占本周一，本周原笔生成后推下周。"""
+        plan = self.plan(start_date=date(2024, 2, 5))
+        day = date(2024, 2, 19)
+        row = self.rows(day.isoformat())[0]
+        self.assertEqual(
+            (row["last_skip_reason"], row["last_skip_scheduled_date"]),
+            ("postpone_exceeded", "2024-02-12"),
+        )
+        self.assertEqual(row["next_deduction_date"], "2024-02-19")
+        self.order(plan, day, "pending")
+        row = self.rows(day.isoformat())[0]
+        self.assertEqual(
+            (row["last_skip_scheduled_date"], row["next_deduction_date"]),
+            ("2024-02-12", "2024-02-26"),
+        )
+
+    def test_skip_overseas_holiday_daily_weekend_and_resume(self) -> None:
+        """感恩节仅美国休市，固定日期跳过，daily 取下次共同开市日。"""
+        self.asset.market = "US"
+        self.asset.save()
+        fixed = self.plan(deduction_day=4, on_non_trading="skip")
+        daily = self.plan(frequency="daily")
+        weekend = self.plan(deduction_day=7, on_non_trading="skip")
+        rows = {r["id"]: r for r in self.rows("2026-11-26")}
+        self.assertEqual(
+            (rows[fixed.pk]["last_skip_reason"], rows[fixed.pk]["next_deduction_date"]),
+            ("overseas_holiday", "2026-12-03"),
+        )
+        self.assertEqual(rows[fixed.pk]["last_skip_scheduled_date"], "2026-11-26")
+        self.assertEqual(
+            (rows[daily.pk]["last_skip_reason"], rows[daily.pk]["next_deduction_date"]),
+            (None, "2026-11-27"),
+        )
+        self.assertEqual(
+            (rows[weekend.pk]["last_skip_reason"], rows[weekend.pk]["next_deduction_date"]),
+            ("domestic_holiday", None),
+        )
+        daily.last_resumed_on = date(2026, 11, 27)
+        daily.save()
+        rows = {r["id"]: r for r in self.rows("2026-11-27")}
+        self.assertEqual(rows[daily.pk]["next_deduction_date"], "2026-11-30")
+
+    def test_resume_preserves_biweekly_anchor_excludes_pending_postponement(self) -> None:
+        """起始周的扣款日早于起始日则等到隔周。恢复当天和之前的原期均排除。"""
+        biweekly = self.plan(frequency="biweekly", start_date=date(2026, 11, 18))
+        weekly = self.plan(deduction_day=7, start_date=date(2026, 11, 22))
+        rows = {r["id"]: r for r in self.rows("2026-11-22")}
+        self.assertEqual(rows[biweekly.pk]["next_deduction_date"], "2026-11-30")
+        self.assertEqual(rows[weekly.pk]["next_deduction_date"], "2026-11-23")
+        weekly.last_resumed_on = date(2026, 11, 22)
+        weekly.save()
+        biweekly.last_resumed_on = date(2026, 11, 30)
+        biweekly.save()
+        rows = {r["id"]: r for r in self.rows("2026-11-23")}
+        self.assertEqual(rows[weekly.pk]["next_deduction_date"], "2026-11-30")
+        self.assertEqual(rows[biweekly.pk]["next_deduction_date"], "2026-12-14")
+
+    def test_monthly_actual_cutoff_inclusive_and_anchor_preserved(self) -> None:
+        """每月 12 日在周六休市，顺延到 14 日；截止日包含当天。"""
+        plan = self.plan(
+            frequency="monthly", deduction_day=12, end_type="by_date", end_date=date(2026, 12, 14)
+        )
+        self.assertEqual(self.rows("2026-12-13")[0]["next_deduction_date"], "2026-12-14")
+        plan.end_date = date(2026, 12, 13)
+        plan.save()
+        self.assertIsNone(self.rows("2026-12-13")[0]["next_deduction_date"])
+        plan.end_type = "unlimited"
+        plan.save()
+        self.order(plan, date(2026, 12, 14), "pending")
+        self.assertEqual(self.rows("2026-12-14")[0]["next_deduction_date"], "2027-01-12")
+
+    def test_blocked_products_and_last_representable_date(self) -> None:
+        """资产暂停申购或已清盘时保留实扣进度；无法表示的下一期不影响全页。"""
+        plan = self.plan(end_type="by_count", end_count=2)
+        self.order(plan, date(2026, 11, 16), "confirmed", confirmed_amount=300)
+        for state in ["suspended", "liquidated"]:
+            Asset.objects.filter(pk=self.asset.pk).update(status=state)
+            row = self.rows("2026-11-30")[0]
+            self.assertEqual(
+                (row["status"], row["next_deduction_date"], row["total_invested"]),
+                ("active", None, "300.00"),
+            )
+            self.assertEqual(row["confirmed_count"], 1)
+        Asset.objects.filter(pk=self.asset.pk).update(status="normal")
+        terminal = self.plan(start_date=date.max, deduction_day=6)
+        rows = {r["id"]: r for r in self.rows("2026-11-30")}
+        self.assertIsNone(rows[terminal.pk]["next_deduction_date"])
+        self.assertEqual(rows[plan.pk]["next_deduction_date"], "2026-11-30")
+
+    def test_last_skip_checks_quota_on_the_scheduled_date(self) -> None:
+        """满额期间不存在休市漏期；之后的作废或恢复不改写历史可用名额。"""
+        self.asset.market = "US"
+        self.asset.save()
+        plan = self.plan(deduction_day=4, on_non_trading="skip", end_type="by_count", end_count=1)
+        original = self.order(plan, date(2026, 11, 19), "pending")
+        self.assertIsNone(self.rows("2026-11-27")[0]["last_skip_reason"])
+        original.status = "voided"
+        original.save()
+        void = SIPStatusChange.objects.create(
+            transaction=original, previous_status="pending", new_status="voided"
+        )
+        SIPStatusChange.objects.filter(pk=void.pk).update(
+            occurred_at=datetime(2026, 11, 27, 8, tzinfo=UTC)
+        )
+        row = self.rows("2026-11-28")[0]
+        self.assertEqual(
+            (row["next_deduction_date"], row["last_skip_reason"]), ("2026-12-03", None)
+        )
+        SIPStatusChange.objects.filter(pk=void.pk).update(
+            occurred_at=datetime(2026, 11, 25, 8, tzinfo=UTC)
+        )
+        original.status = "pending"
+        original.save()
+        restore = SIPStatusChange.objects.create(
+            transaction=original, previous_status="voided", new_status="pending"
+        )
+        SIPStatusChange.objects.filter(pk=restore.pk).update(
+            occurred_at=datetime(2026, 11, 27, 8, tzinfo=UTC)
+        )
+        row = self.rows("2026-11-28")[0]
+        self.assertEqual(
+            (row["next_deduction_date"], row["last_skip_scheduled_date"]), (None, "2026-11-26")
+        )
+
+    def test_only_eligible_periods_under_known_plan_terms_can_be_reported(self) -> None:
+        """仅改金额不影响历史；暂停和改排期不能凭当前规则重写已有的节假日归因。"""
+        self.asset.market = "US"
+        self.asset.save()
+        plan = self.plan(deduction_day=4, on_non_trading="skip")
+        plan.amount = 400
+        plan.save()
+        self.assertEqual(self.rows("2026-11-27")[0]["last_skip_scheduled_date"], "2026-11-26")
+        plan.status = "paused"
+        plan.save()
+        plan.amount = 300
+        plan.save()
+        plan.past_schedules.update(ended_at=datetime(2026, 12, 12, 8, tzinfo=UTC))
+        self.assertEqual(self.rows("2026-11-27")[0]["last_skip_scheduled_date"], "2026-11-26")
+        edited = self.plan(deduction_day=5, on_non_trading="skip")
+        self.assertIsNone(self.rows("2026-11-30")[0]["last_skip_reason"])
+        SIPPlan.objects.filter(pk=edited.pk).update(deduction_day=4)
+        edited.refresh_from_db()
+        self.assertIsNotNone(edited.schedule_known_since)
+        edited.amount = 200
+        edited.save()
+        self.assertIsNone(self.rows("2026-11-30")[0]["last_skip_reason"])
+
+    def test_restored_legacy_order_occupies_one_slot(self) -> None:
+        """仅留恢复记录的旧扣款在恢复后只占一期。"""
+        self.asset.market = "US"
+        self.asset.save()
+        plan = self.plan(deduction_day=4, on_non_trading="skip", end_type="by_count", end_count=2)
+        old = self.order(plan, date(2026, 11, 19), "pending")
+        restore = SIPStatusChange.objects.create(
+            transaction=old, previous_status="voided", new_status="pending"
+        )
+        SIPStatusChange.objects.filter(pk=restore.pk).update(
+            occurred_at=datetime(2026, 11, 24, 8, tzinfo=UTC)
+        )
+        row = self.rows("2026-11-27")[0]
+        self.assertEqual((row["pending_count"], row["last_skip_scheduled_date"]), (1, "2026-11-26"))
+
+    def test_failed_history_is_fetched_in_bulk(self) -> None:
+        """同一列表从一笔失败增长到二十笔，消费失败日和名额历史的 SQL 数量恒定。"""
+        plan = self.plan(end_type="by_count", end_count=1)
+        first = date(2026, 10, 1)
+        self.order(plan, first, "failed", confirmed_amount=0, failed_on=first)
+        with CaptureQueriesContext(connection) as single:
+            self.rows("2026-11-27")
+        for offset in range(1, 20):
+            day = first + timedelta(days=offset)
+            self.order(plan, day, "failed", confirmed_amount=0, failed_on=day)
+        with self.assertNumQueries(len(single)):
+            self.rows("2026-11-27")
+
+    def test_closed_product_and_ended_plan_preserve_prior_eligible_skips(self) -> None:
+        """产品或计划停扣以前可证的跳过保留，暂停中的计划不会产生新记录。"""
+        self.asset.market = "US"
+        self.asset.save()
+        stopped = self.plan(deduction_day=4, on_non_trading="skip")
+        ended = self.plan(deduction_day=4, on_non_trading="skip")
+        always_paused = self.plan(status="paused", deduction_day=4, on_non_trading="skip")
+        SIPPlan.objects.filter(pk=ended.pk).update(status="ended")
+        Asset.objects.filter(pk=self.asset.pk).update(status="suspended")
+        for plan in (stopped, ended):
+            plan.past_schedules.update(ended_at=datetime(2026, 12, 12, 8, tzinfo=UTC))
+        rows = {r["id"]: r for r in self.rows("2026-12-12")}
+        for plan in (stopped, ended):
+            row = rows[plan.pk]
+            self.assertEqual(
+                (
+                    row["last_skip_reason"],
+                    row["last_skip_scheduled_date"],
+                    row["next_deduction_date"],
+                ),
+                ("overseas_holiday", "2026-11-26", None),
+            )
+        self.assertIsNone(rows[always_paused.pk]["last_skip_reason"])
+
+    def test_no_postponement_from_period_with_full_quota(self) -> None:
+        """周日原期无名额，周一作废旧扣款只允许下一期生成。"""
+        plan = self.plan(deduction_day=7, end_type="by_count", end_count=1)
+        old = self.order(plan, date(2026, 12, 7), "voided")
+        release = SIPStatusChange.objects.create(
+            transaction=old, previous_status="pending", new_status="voided"
+        )
+        SIPStatusChange.objects.filter(pk=release.pk).update(
+            occurred_at=datetime(2026, 12, 14, 2, tzinfo=UTC)
+        )
+        self.assertEqual(self.rows("2026-12-14")[0]["next_deduction_date"], "2026-12-21")
+
+    def test_last_real_date_orders_before_null(self) -> None:
+        """无未来日期的计划即使 ID 更小，排序也在可执行的最后一天之后。"""
+        no_date = self.plan(start_date=date.max, deduction_day=6)
+        last_day = self.plan(start_date=date.max, deduction_day=date.max.isoweekday())
+        rows = self.rows("2026-12-12")
+        self.assertEqual(
+            [(r["id"], r["next_deduction_date"]) for r in rows],
+            [(last_day.pk, "9999-12-31"), (no_date.pk, None)],
+        )
+
+    def test_old_count_limit_applies_to_history_after_switch_to_unlimited(self) -> None:
+        """切换为不限期数后，旧版本仍按各原定日的实际可用名额解释休市。"""
+        self.asset.market = "US"
+        self.asset.save()
+        full = self.plan(deduction_day=4, on_non_trading="skip", end_type="by_count", end_count=1)
+        free = self.plan(deduction_day=4, on_non_trading="skip", end_type="by_count", end_count=2)
+        for plan in (full, free):
+            self.order(plan, date(2026, 11, 19), "pending")
+        SIPPlan.objects.update(end_type="unlimited", end_count=None)
+        with patch("portfolio.domain.sips.timezone.localdate", return_value=date(2026, 12, 12)):
+            rows = {r["id"]: r for r in self.rows("2026-12-12")}
+        self.assertIsNone(rows[full.pk]["last_skip_reason"])
+        self.assertEqual(rows[free.pk]["last_skip_scheduled_date"], "2026-11-26")
+
+    def test_count_changes_keep_only_previously_eligible_postponements(self) -> None:
+        """顺延日改目标：原有名额且当前仍有名额才可执行，周期修改则重新排期。"""
+        self.asset.market = "US"
+        self.asset.save()
+        eligible = self.plan(deduction_day=4, end_type="by_count", end_count=2)
+        full = self.plan(deduction_day=4, end_type="by_count", end_count=1)
+        shrunk = self.plan(deduction_day=4, end_type="by_count", end_count=2)
+        reanchored = self.plan(deduction_day=3, end_type="unlimited")
+        for plan in (eligible, full, shrunk):
+            self.order(plan, date(2026, 11, 19), "pending")
+        SIPPlan.objects.filter(pk__in=[eligible.pk, full.pk]).update(end_count=3)
+        SIPPlan.objects.filter(pk=shrunk.pk).update(end_count=1)
+        SIPPlan.objects.filter(pk=reanchored.pk).update(deduction_day=4)
+        with patch("portfolio.domain.sips.timezone.localdate", return_value=date(2026, 11, 27)):
+            rows = {r["id"]: r for r in self.rows("2026-11-27")}
+        self.assertEqual(rows[eligible.pk]["next_deduction_date"], "2026-11-27")
+        self.assertEqual(rows[full.pk]["next_deduction_date"], "2026-12-03")
+        self.assertIsNone(rows[shrunk.pk]["next_deduction_date"])
+        self.assertEqual(rows[reanchored.pk]["next_deduction_date"], "2026-12-03")
+
+    def test_continuous_terms_share_eligible_skip_on_edit_day(self) -> None:
+        """同一个休市日内连续调整目标和结束条件，所有版本均可执行时保留原期。"""
+        day = date(2026, 12, 12)
+        plan = self.plan(
+            start_date=date(2026, 12, 6),
+            frequency="monthly",
+            deduction_day=12,
+            on_non_trading="skip",
+            end_type="by_count",
+            end_count=2,
+        )
+        before = self.rows(day.isoformat())[0]
+        self.assertEqual(
+            (before["last_skip_scheduled_date"], before["last_skip_reason"]),
+            ("2026-12-12", "domestic_holiday"),
+        )
+        SIPPlan.objects.filter(pk=plan.pk).update(end_count=3)
+        SIPPlan.objects.filter(pk=plan.pk).update(end_type="by_date", end_date=day)
+        with patch("portfolio.domain.sips.timezone.localdate", return_value=day):
+            for viewing in [day, day + timedelta(days=1)]:
+                after = self.rows(viewing.isoformat())[0]
+                self.assertEqual(
+                    (after["last_skip_scheduled_date"], after["last_skip_reason"]),
+                    ("2026-12-12", "domestic_holiday"),
+                )
+
+    def test_edit_day_skip_requires_eligibility_across_every_version(self) -> None:
+        """原版或中间版满额、改周期或停扣时，当天不臆造可执行的休市期次。"""
+        stamp = date(2026, 12, 12)
+        args = dict(
+            start_date=date(2026, 12, 6),
+            frequency="weekly",
+            deduction_day=6,
+            on_non_trading="skip",
+            end_type="by_count",
+            end_count=2,
+        )
+        old_full = self.plan(**(args | {"end_count": 1}))
+        once_full = self.plan(**args)
+        prior_friday = self.plan(**(args | {"deduction_day": 5}))
+        paused = self.plan(**args)
+        for plan in (old_full, once_full):
+            self.order(plan, date(2026, 12, 7), "pending")
+        SIPPlan.objects.filter(pk=old_full.pk).update(end_count=3)
+        SIPPlan.objects.filter(pk=once_full.pk).update(end_count=1)
+        SIPPlan.objects.filter(pk=once_full.pk).update(end_count=3)
+        SIPPlan.objects.filter(pk=prior_friday.pk).update(deduction_day=6)
+        SIPPlan.objects.filter(pk=paused.pk).update(status="paused")
+        with patch("portfolio.domain.sips.timezone.localdate", return_value=stamp):
+            for viewing in (stamp, stamp + timedelta(days=1)):
+                rows = self.rows(viewing.isoformat())
+                self.assertEqual(
+                    [(r["last_skip_scheduled_date"], r["last_skip_reason"]) for r in rows],
+                    [(None, None)] * 4,
+                )
+
+    def test_postponed_capacity_is_stable_from_scheduled_day_through_execution(self) -> None:
+        """跨周末连续查询：原有名额才可顺延，原定日扩大目标不会追补满额期次。"""
+        saturday = date(2026, 12, 12)
+        fields = dict(
+            start_date=date(2026, 11, 1),
+            frequency="monthly",
+            deduction_day=12,
+            on_non_trading="postpone",
+            end_type="by_count",
+        )
+        was_full = self.plan(**fields, end_count=1)
+        had_room = self.plan(**fields, end_count=2)
+        monday = self.plan(end_type="by_count", end_count=1)
+        for plan in (was_full, had_room):
+            self.order(plan, date(2026, 11, 12), "pending")
+        SIPPlan.objects.filter(pk=was_full.pk).update(end_count=2)
+        SIPPlan.objects.filter(pk=had_room.pk).update(end_count=3)
+        with patch("portfolio.domain.sips.timezone.localdate", return_value=saturday):
+            for days_later in range(3):
+                rows = {
+                    r["id"]: r
+                    for r in self.rows((saturday + timedelta(days=days_later)).isoformat())
+                }
+                self.assertEqual(rows[was_full.pk]["next_deduction_date"], "2027-01-12")
+                self.assertEqual(rows[had_room.pk]["next_deduction_date"], "2026-12-14")
+                self.assertEqual(rows[monday.pk]["next_deduction_date"], "2026-12-14")
+
+
+class SIPScheduleUpgradeTests(TransactionTestCase):
+    """旧库缺少排期和标的历史版本。升级保留真实流水以及未来可用期次。"""
+
+    def test_legacy_partial_update_cannot_prove_historical_terms(self) -> None:
+        """旧版仅保存扣款日时不会改变 updated_at，不能以该时间溯推当前排期。"""
+        executor = MigrationExecutor(connection)
+        previous = [("portfolio", "0006_quote_provider")]
+        latest = executor.loader.graph.leaf_nodes()
+        executor.migrate(previous)
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        old = executor.loader.project_state(previous).apps
+        user = User.objects.create_user("old-sip", email="old-sip@example.test")
+        assets = old.get_model("portfolio", "Asset").objects
+        asset = assets.create(code="OLD", type="qdii", market="US")
+        channel = old.get_model("portfolio", "Channel").objects.create(
+            user_id=user.pk, name="旧渠道"
+        )
+        owner = dict(user_id=user.pk, asset_id=asset.pk, channel_id=channel.pk)
+        plans = old.get_model("portfolio", "SIPPlan").objects
+        plan = plans.create(
+            **owner,
+            start_date=date(2024, 11, 18),
+            amount=500,
+            frequency="weekly",
+            deduction_day=5,
+            on_non_trading="skip",
+            end_type="by_count",
+            end_count=12,
+        )
+        stamp = datetime(2024, 11, 18, 8, tzinfo=UTC)
+        assets.filter(pk=asset.pk).update(updated_at=stamp)
+        plans.filter(pk=plan.pk).update(created_at=stamp, updated_at=stamp)
+        plan.deduction_day = 4
+        plan.save(update_fields=["deduction_day"])
+        orders = old.get_model("portfolio", "Transaction").objects
+        orders.create(
+            **owner,
+            sip_plan_id=plan.pk,
+            trade_date=date(2024, 11, 22),
+            status="confirmed",
+            type="buy",
+            source="sip",
+            venue="otc",
+            amount=500,
+            confirmed_amount=300,
+            shares=10,
+        )
+        before = list(orders.values())
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT clock_timestamp()")
+            upgrade_started = cursor.fetchone()[0]
+        MigrationExecutor(connection).migrate(latest)
+        self.assertGreaterEqual(
+            SIPPlan.objects.get(pk=plan.pk).schedule_known_since, upgrade_started
+        )
+        self.assertEqual(list(Transaction.objects.values()), before)
+        self.client.force_login(user)
+        with patch(
+            "portfolio.views.timezone", SimpleNamespace(localdate=lambda: date(2024, 11, 29))
+        ):
+            row = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"][0]
+        self.assertEqual((row["last_skip_reason"], row["last_skip_scheduled_date"]), (None, None))
+        self.assertEqual(
+            (row["confirmed_count"], row["total_invested"], row["next_deduction_date"]),
+            (1, "300.00", "2024-12-05"),
+        )

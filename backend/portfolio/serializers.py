@@ -7,7 +7,8 @@ from typing import Any
 
 from rest_framework import serializers
 
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
+from portfolio.domain.sips import PlanRow
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, SIPPlan, Transaction
 
 TWO_DECIMAL_PERCENT_PATTERN = r"^-?[0-9]+\.[0-9]{2}$"
 MAX_RECALCULATION_DAYS = 365
@@ -305,3 +306,48 @@ class SnapshotSerializer(serializers.ModelSerializer[DailySnapshot]):
             "missing_price",
             "missing_fx",
         )
+
+
+class SIPPlanFilterSerializer(serializers.Serializer[Any]):
+    """补记录入以资产代码和计划所属渠道定位历史计划。"""
+
+    asset_code = serializers.CharField(required=False, max_length=8)
+    channel_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class SIPPlanSerializer(serializers.Serializer[PlanRow]):
+    """定投列表，资产币种下的金额统一返回字符串。"""
+
+    id = serializers.IntegerField(source="plan.pk")
+    asset_code = serializers.CharField(source="plan.asset.code")
+    asset_name = serializers.CharField(source="plan.asset.name")
+    currency = serializers.CharField(source="plan.asset.currency")
+    channel_id = serializers.IntegerField(source="plan.channel_id")
+    channel_name = serializers.CharField(source="plan.channel.name")
+    amount = serializers.DecimalField(source="plan.amount", max_digits=14, decimal_places=2)
+    frequency = serializers.ChoiceField(source="plan.frequency", choices=SIPPlan.Frequency.choices)
+    deduction_day = serializers.IntegerField(source="plan.deduction_day", allow_null=True)
+    on_non_trading = serializers.ChoiceField(
+        source="plan.on_non_trading", choices=SIPPlan.OnNonTrading.choices
+    )
+    start_date = serializers.DateField(source="plan.start_date")
+    end_type = serializers.ChoiceField(source="plan.end_type", choices=SIPPlan.EndType.choices)
+    end_count = serializers.IntegerField(source="plan.end_count", allow_null=True)
+    end_date = serializers.DateField(source="plan.end_date", allow_null=True)
+    status = serializers.ChoiceField(source="plan.status", choices=SIPPlan.Status.choices)
+    next_deduction_date = serializers.DateField(allow_null=True)
+    total_invested = serializers.DecimalField(
+        source="history.total_invested", max_digits=None, decimal_places=2
+    )
+    due_unconfirmed = serializers.IntegerField(source="history.due_unconfirmed")
+    confirmed_count = serializers.IntegerField(source="history.confirmed_count", required=False)
+    pending_count = serializers.IntegerField(source="history.pending_count", required=False)
+    last_skip_reason = serializers.CharField(source="last_skip.skip_reason", allow_null=True)
+    last_skip_scheduled_date = serializers.DateField(source="last_skip.scheduled", allow_null=True)
+
+    def to_representation(self, instance: PlanRow) -> dict[str, Any]:
+        """按次数计划额外公开已完成和预占的名额。"""
+        row = super().to_representation(instance)
+        if instance.plan.end_type != SIPPlan.EndType.BY_COUNT:
+            del row["confirmed_count"], row["pending_count"]
+        return row

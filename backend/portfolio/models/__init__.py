@@ -7,7 +7,7 @@
 from portfolio.models.asset import Asset, AssetPrice, AssetRule
 from portfolio.models.channel import Channel
 from portfolio.models.fx import FxRate
-from portfolio.models.sip import SIPPlan
+from portfolio.models.sip import SIPPlan, SIPScheduleWindow
 from portfolio.models.snapshot import (
     DailySnapshot,
     DependencyScope,
@@ -35,6 +35,7 @@ __all__ = [
     "RedemptionCancellation",
     "RedemptionReceipt",
     "SIPPlan",
+    "SIPScheduleWindow",
     "SIPReconciliation",
     "SIPStatusChange",
     "SnapshotFxDependency",
