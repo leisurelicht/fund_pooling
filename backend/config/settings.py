@@ -251,6 +251,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "HealthStatusEnum": ["ok", "error"],
         "AssetStatusEnum": ["normal", "liquidated", "suspended"],
+        "SIPPlanStatusEnum": "portfolio.models.SIPPlan.Status",
     },
 }
 

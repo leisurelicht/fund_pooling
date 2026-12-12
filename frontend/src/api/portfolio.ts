@@ -181,9 +181,9 @@ export function createSipPlan(payload: SIPPlanInput, key: string): Promise<SIPPl
   })
 }
 
-export function updateSipPlan(id: number, terms: Partial<SIPPlanTerms>, version: string): Promise<SIPPlan> {
+export function updateSipPlan(id: number, changes: Partial<SIPPlanTerms> | Pick<SIPPlan, 'status'>, version: string): Promise<SIPPlan> {
   return request(`/portfolio/sip-plans/${id}/`, {
-    method: 'PATCH', body: JSON.stringify(terms), headers: { 'X-SIP-Plan-Version': version },
+    method: 'PATCH', body: JSON.stringify(changes), headers: { 'X-SIP-Plan-Version': version },
   })
 }
 

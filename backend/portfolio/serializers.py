@@ -402,6 +402,22 @@ class SIPCreateSerializer(SIPTermsSerializer):
         return value
 
 
+class SIPUpdateSerializer(SIPTermsSerializer):
+    """Submit either a status action alone or a partial edit to future terms."""
+
+    status = serializers.ChoiceField(
+        choices=SIPPlan.Status.choices, required=False, help_text="变更状态时仅提交 status。"
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """Keep a status action separate from changes to the terms."""
+        if "status" in attrs:
+            if self.initial_data.keys() != {"status"}:
+                raise serializers.ValidationError("请单独提交计划状态修改")
+            return {"status": attrs["status"]}
+        return super().validate(attrs)
+
+
 class SIPPlanSerializer(serializers.Serializer[PlanRow]):
     """定投列表，资产币种下的金额统一返回字符串。"""
 

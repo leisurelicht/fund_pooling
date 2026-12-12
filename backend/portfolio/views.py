@@ -1,6 +1,6 @@
 """持仓管理 API 接口。"""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from typing import Any, cast
 
@@ -55,7 +55,7 @@ from portfolio.serializers import (
     SIPCreateSerializer,
     SIPPlanFilterSerializer,
     SIPPlanSerializer,
-    SIPTermsSerializer,
+    SIPUpdateSerializer,
     SnapshotRangeSerializer,
     SnapshotSerializer,
     SummarySerializer,
@@ -746,13 +746,28 @@ def sip_plan_response(user: User, pk: int, code: int = status.HTTP_200_OK) -> Re
     )
 
 
+def set_sip_status(plan: SIPPlan, target: str) -> None:
+    """Apply a status-only PATCH to the locked, nonterminal plan."""
+    fields = ["status", "updated_at"]
+    if target == SIPPlan.Status.ACTIVE:
+        today = timezone.localdate()
+        if plan.end_type == SIPPlan.EndType.BY_DATE and plan.end_date and plan.end_date < today:
+            raise ValidationError({"detail": "已过计划截止日，无法恢复"})
+        if confirmed_target_reached(plan):
+            raise ValidationError({"detail": "已确认期数达到目标，无法恢复"})
+        plan.last_resumed_on = today
+        fields.append("last_resumed_on")
+    plan.status = target
+    plan.save(update_fields=fields)
+
+
 class SIPPlanUpdateView(APIView):
     """Change future plan terms while preserving its identity and existing deductions."""
 
     permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
-        request=SIPTermsSerializer,
+        request=SIPUpdateSerializer,
         parameters=[OpenApiParameter("X-SIP-Plan-Version", str, OpenApiParameter.HEADER)],
         responses={200: SIPPlanSerializer},
     )
@@ -763,16 +778,25 @@ class SIPPlanUpdateView(APIView):
         plan = get_object_or_404(
             SIPPlan.objects.select_for_update(of=("self",)), pk=pk, user=user, channel__user=user
         )
+        if isinstance(request.data, Mapping) and "status" in request.data:
+            if plan.status == SIPPlan.Status.ENDED:
+                raise ValidationError({"detail": "计划已结束，无法变更状态"})
+            if request.data.keys() == {"status"} and request.data["status"] == plan.status:
+                # A lost receipt may be replayed with the originally reviewed version.
+                return sip_plan_response(user, pk)
         if "X-SIP-Plan-Version" in request.headers:
             reviewed = serializers.DateTimeField().run_validation(
                 request.headers["X-SIP-Plan-Version"]
             )
             if reviewed != plan.updated_at:
-                raise LedgerConflict("计划已更新，请关闭浮层后重新核对")
+                raise LedgerConflict("计划已更新，请重新核对当前计划")
         if plan.status == SIPPlan.Status.ENDED:
             raise ValidationError({"detail": "已结束的计划不能修改"})
-        inputs = SIPTermsSerializer(plan, data=request.data, partial=True)
+        inputs = SIPUpdateSerializer(plan, data=request.data, partial=True)
         inputs.is_valid(raise_exception=True)
+        if "status" in inputs.validated_data:
+            set_sip_status(plan, inputs.validated_data["status"])
+            return sip_plan_response(user, pk)
         changes = {k: v for k, v in inputs.validated_data.items() if getattr(plan, k) != v}
         if changes:
             target_changed = bool({"end_type", "end_count"} & changes.keys())

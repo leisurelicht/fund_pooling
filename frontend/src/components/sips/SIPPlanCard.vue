@@ -3,8 +3,8 @@ import { missingValue } from '@/components/shared/numberDisplay'
 import type { SIPPlan } from '@/types/portfolio'
 import { frequencyLabel, planMoney, statusLabel } from './planDisplay'
 
-defineProps<{ plan: SIPPlan }>()
-defineEmits<{ edit: [plan: SIPPlan] }>()
+defineProps<{ plan: SIPPlan; busy: boolean }>()
+defineEmits<{ edit: [plan: SIPPlan]; changeStatus: [plan: SIPPlan, status: SIPPlan['status']] }>()
 </script>
 
 <template>
@@ -18,9 +18,10 @@ defineEmits<{ edit: [plan: SIPPlan] }>()
     <footer>
       <span class="status" :class="`status--${plan.status}`">{{ statusLabel[plan.status] }}</span>
       <div v-if="plan.status !== 'ended'" class="actions">
-        <button type="button" class="ghost-button" disabled>{{ plan.status === 'active' ? '暂停' : '恢复' }}</button>
-        <button type="button" class="ghost-button" @click="$emit('edit', plan)">修改</button>
-        <button type="button" class="ghost-button" disabled>结束</button>
+        <button type="button" class="ghost-button" :disabled="busy"
+          @click="$emit('changeStatus', plan, plan.status === 'active' ? 'paused' : 'active')">{{ plan.status === 'active' ? '暂停' : '恢复' }}</button>
+        <button type="button" class="ghost-button" :disabled="busy" @click="$emit('edit', plan)">修改</button>
+        <button type="button" class="ghost-button" :disabled="busy" @click="$emit('changeStatus', plan, 'ended')">结束</button>
       </div>
     </footer>
   </article>

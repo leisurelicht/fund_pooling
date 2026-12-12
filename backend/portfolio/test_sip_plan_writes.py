@@ -242,7 +242,7 @@ class ConcurrentPlanWrites(TransactionTestCase):
     """Test the book/plan locks through independently committed HTTP requests."""
 
     def test_concurrent_create_and_conflicting_edits(self) -> None:
-        """A create retry saves once; only one edit of the same reviewed version wins."""
+        """Create retries save once; competing edits and lifecycle actions serialize."""
         user = User.objects.create_user("race-plan", email="race-plan@example.test")
         asset = Asset.objects.create(code="PLAN")
         channel = Channel.objects.create(user=user, name="渠道")
@@ -284,5 +284,14 @@ class ConcurrentPlanWrites(TransactionTestCase):
                 workers.submit(send, "patch", {"amount": amount}, headers) for amount in (300, 400)
             ]
             self.assertCountEqual([job.result(timeout=10)[0] for job in edits], [200, 409])
+            current = SIPPlan.objects.get()
+            headers = {"X-SIP-Plan-Version": current.updated_at.isoformat()}
+            actions = [
+                workers.submit(send, "patch", {"status": target}, headers)
+                for target in ("paused", "ended")
+            ]
+            codes = sorted(job.result(timeout=10)[0] for job in actions)
+            current.refresh_from_db()
+            self.assertEqual(codes, [200, 400 if current.status == "ended" else 409])
         self.assertEqual(SIPPlan.objects.count(), 1)
         self.assertIn(SIPPlan.objects.get().amount, (300, 400))
