@@ -2,11 +2,15 @@
 
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from operator import itemgetter
+from uuid import UUID
 
+from django.contrib.auth.models import User
+from django.db import models
 from django.utils import timezone
 
 from portfolio.domain import DECEMBER, SATURDAY
@@ -18,6 +22,33 @@ type Terms = SIPPlan | SIPScheduleWindow
 
 DAYS_PER_WEEK = 7
 LAST_MONTHLY_DAY = 28
+
+
+def sip_plan_rows(user: User) -> models.QuerySet[SIPPlan]:
+    """Load only this book's plans, with the same facts for list and write responses."""
+    plans = SIPPlan.objects.filter(user=user, channel__user=user)
+    deductions = Transaction.objects.filter(
+        user=user,
+        type=Transaction.Type.BUY,
+        venue=Transaction.Venue.OTC,
+        source=Transaction.Source.SIP,
+    ).only(
+        "sip_plan_id",
+        "status",
+        "trade_date",
+        "failed_on",
+        "effective_application_date",
+        "confirmed_amount",
+        "amount",
+    )
+    return plans.select_related("asset", "channel").prefetch_related(
+        "asset__rules",
+        "past_schedules",
+        "fx_skips",
+        models.Prefetch(
+            "transactions", queryset=deductions.order_by().prefetch_related("status_changes")
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -75,6 +106,15 @@ class Period:
     skip_reason: str | None = None
 
 
+@dataclass(frozen=True)
+class DueDeduction:
+    """The executable period and the unoccupied places under its actual count target."""
+
+    period: Period
+    count_limited: bool
+    remaining: dict[date, int]
+
+
 def period_for(
     plan: Terms, market: str, scheduled: date, following: date | None, calendar: Calendar
 ) -> Period:
@@ -95,26 +135,32 @@ def period_for(
         day += ONE_DAY
 
 
-def record_quota_changes(tx: Transaction, changes: Counter[date]) -> None:
-    """实扣起占一期，已知失败、作废与恢复日才改变历史名额。"""
-    changes[tx.trade_date] += 1
-    occupied = True
-    for event in sorted(tx.status_changes.all(), key=lambda e: (e.occurred_at, e.pk)):
-        if event.new_status == Transaction.Status.FAILED:
-            continue  # 整笔失败按平台失败日结算。
-        now_occupied = event.new_status in (
-            Transaction.Status.PENDING,
-            Transaction.Status.CONFIRMED,
-        )
-        if occupied != now_occupied:
-            changes[max(tx.trade_date, timezone.localdate(event.occurred_at))] += (
-                1 if now_occupied else -1
-            )
-            occupied = now_occupied
-    if occupied and tx.status == Transaction.Status.FAILED and tx.failed_on:
-        changes[tx.failed_on] -= 1
-    # 缺少作废日期的旧笔无法证实历史哪天腾出了名额，跳过标注从严；
-    # 当前进度及未来名额仍严格按流水的实际状态计算。
+def occupied_periods(
+    tx: Transaction, current_slot: UUID | None = None
+) -> Iterator[tuple[date, date | None, UUID | None]]:
+    """Actual occupancy intervals [debit/restore, release), optionally with their slot identity."""
+    start: date | None = tx.trade_date
+    for change in sorted(tx.status_changes.all(), key=lambda event: (event.occurred_at, event.pk)):
+        if change.new_status in (Transaction.Status.FAILED, Transaction.Status.VOIDED):
+            if start is not None:
+                end = (
+                    tx.failed_on
+                    if change.new_status == Transaction.Status.FAILED
+                    else max(tx.trade_date, timezone.localdate(change.occurred_at))
+                )
+                # A platform outcome can be dated before a later bookkeeping restore.
+                yield start, max(start, end) if end is not None else None, change.quota_slot
+                start = None
+        elif start is None:
+            start = max(tx.trade_date, timezone.localdate(change.occurred_at))
+    if start is not None:
+        end = None
+        if tx.status == Transaction.Status.FAILED:
+            end = tx.failed_on
+        elif tx.status == Transaction.Status.VOIDED:
+            # Without a dated release, the current observation only proves it is free now.
+            end = max(tx.trade_date, timezone.localdate())
+        yield start, max(start, end) if end is not None else None, current_slot
 
 
 @dataclass
@@ -129,12 +175,21 @@ class PlanHistory:
     due_unconfirmed: int
     occupancy: list[tuple[date, int]]
 
+    def occupied_on(self, day: date) -> int:
+        """Read the dated ledger balance after the last known change through that day."""
+        after = bisect_right(self.occupancy, day, key=itemgetter(0))
+        return self.occupancy[after - 1][1] if after else 0
+
     def full_on(self, day: date, target: int | None) -> bool:
         """已知扣款及其有日期的处置能否证明该历史期次尚有可用名额。"""
-        if target is None:
-            return False
-        index = bisect_right(self.occupancy, day, key=itemgetter(0))
-        return index > 0 and self.occupancy[index - 1][1] >= target
+        return target is not None and self.occupied_on(day) >= target
+
+    def balances_between(self, start: date, end: date) -> Iterator[tuple[date, int]]:
+        """Yield the opening balance and each dated change inside a single version."""
+        first = bisect_right(self.occupancy, start, key=itemgetter(0))
+        last = bisect_right(self.occupancy, end, key=itemgetter(0))
+        yield start, self.occupancy[first - 1][1] if first else 0
+        yield from self.occupancy[first:last]
 
     @classmethod
     def read(cls, plan: SIPPlan, today: date) -> "PlanHistory":
@@ -146,7 +201,10 @@ class PlanHistory:
             result.dates.append(tx.trade_date)
             if tx.status != Transaction.Status.VOIDED:
                 result.paid_dates.add(tx.trade_date)
-            record_quota_changes(tx, changes)
+            for start, end, _ in occupied_periods(tx):
+                changes[start] += 1
+                if end is not None:
+                    changes[end] -= 1
             if tx.status == Transaction.Status.CONFIRMED:
                 result.confirmed_count += 1
                 invested = tx.confirmed_amount if tx.confirmed_amount is not None else tx.amount
@@ -273,11 +331,15 @@ class Schedule:
             and self.eligible_original(period.scheduled, today)
         )
 
-    def next_period(self, today: date) -> Period | None:
+    def next_period(self, today: date, *, through: date | None = None) -> Period | None:
         """从当期开始预告并保留其原定日。已实扣的日期均不会再次扣款。"""
         plan = self.plan
         occupied = self.history.confirmed_count + self.history.pending_count
-        if plan.end_type == SIPPlan.EndType.BY_COUNT and occupied >= (plan.end_count or 0):
+        if (
+            through is None
+            and plan.end_type == SIPPlan.EndType.BY_COUNT
+            and occupied >= (plan.end_count or 0)
+        ):
             return None
         if (
             plan.frequency in (SIPPlan.Frequency.WEEKLY, SIPPlan.Frequency.BIWEEKLY)
@@ -286,6 +348,8 @@ class Schedule:
         ):
             return None  # 固定周末且遇休市跳过，没有任何可执行的未来期次。
         end = plan.end_date if plan.end_type == SIPPlan.EndType.BY_DATE else None
+        if through is not None:
+            end = min(end, through) if end else through
         index = max(self.first_index, self.cycle.index(today))
         while (scheduled := self.cycle.scheduled(index)) is not None and (
             not end or scheduled <= end
@@ -309,6 +373,59 @@ class Schedule:
                 if booked == len(self.history.dates) or self.history.dates[booked] != day:
                     return period
         return None
+
+    def quota_at_execution(self, day: date) -> tuple[Terms, dict[date, int]] | None:
+        """Find the original target and check every later version across the pending interval."""
+        terms = self.plan
+        until = date.max
+        execution_terms: Terms | None = None
+        remaining: dict[date, int] = {}
+        while True:
+            since = terms.schedule_known_since
+            start = timezone.localdate(since) if since is not None else date.min
+            if terms.end_type == SIPPlan.EndType.BY_COUNT:
+                for stamp, occupied in self.history.balances_between(max(day, start), until):
+                    room = (terms.end_count or 0) - occupied
+                    if room <= 0:
+                        return None
+                    remaining[stamp] = min(room, remaining.get(stamp, room))
+            if start <= day:
+                execution_terms = execution_terms or terms
+                if (
+                    terms.end_type == SIPPlan.EndType.BY_DATE
+                    and terms.end_date
+                    and day > terms.end_date
+                ):
+                    return None
+            if since is None or start < day:
+                break
+            prior = self.previous_versions.get(since)
+            if prior is None or not prior.continues_cycle:
+                if start > day:
+                    return None  # Today's active version cannot invent an earlier period.
+                break
+            if prior.schedule_known_since is not None and prior.schedule_known_since >= since:
+                return None
+            until, terms = start, prior
+
+        assert execution_terms is not None
+        return execution_terms, remaining
+
+    def deduction_on(self, day: date) -> DueDeduction | None:
+        """Check today's book, the actual execution period and its available places."""
+        current = self.plan
+        occupied = self.history.confirmed_count + self.history.pending_count
+        if current.end_type == SIPPlan.EndType.BY_COUNT and occupied >= (current.end_count or 0):
+            return None
+        quota = self.quota_at_execution(day)
+        if quota is None:
+            return None
+        execution_terms, remaining = quota
+        # Only continuous revisions were traversed, so the calendar and cycle remain valid.
+        period = replace(self, plan=execution_terms).next_period(day, through=day)
+        if period is None or period.execution != day:
+            return None
+        return DueDeduction(period, day in remaining, remaining)
 
     def current_postponement(self, today: date, upcoming: Period | None) -> Period | None:
         """顺延说明跟随原期。实扣后保留到下一原定日，无实扣则仅预告可执行的本期。"""
@@ -375,6 +492,12 @@ class PlanRow:
                 # 变更日内无法证明原期次是在变更前还是变更后执行的。
                 through = min(today, timezone.localdate(prior.ended_at) - ONE_DAY)
                 last_skip = previous.last_skip(through)
+        for missed in plan.fx_skips.all():
+            if last_skip and missed.scheduled <= last_skip.scheduled:
+                break
+            if missed.execution <= today and missed.execution not in history.dates:
+                last_skip = Period(missed.scheduled, None, "fx_unavailable")
+                break
         upcoming = current.next_period(today) if current else None
         return cls(
             plan,

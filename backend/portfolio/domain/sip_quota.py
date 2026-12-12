@@ -1,12 +1,14 @@
 """Keep the identity of a released installment slot across subsequent bookings and corrections."""
 
-from collections import defaultdict
-from datetime import datetime
-from typing import NamedTuple
+from collections import Counter, defaultdict
+from datetime import date, datetime
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 from django.db.models import Exists, Max, OuterRef, Q, QuerySet, Subquery
+from django.utils import timezone
 
+from portfolio.domain.sips import DueDeduction, occupied_periods
 from portfolio.legacy_sip_statements import (
     adopt_verified_statements,
     paid_period,
@@ -221,8 +223,144 @@ def adopt_unlinked_releases(plan: SIPPlan) -> None:
     SIPStatusChange.objects.bulk_update(releases, ["legacy_slot_options"])
 
 
-def assign_slot(plan: SIPPlan, order: Transaction, preferred: UUID | None = None) -> None:
+class HistoricalSlotTakenError(Exception):
+    """All the proven places at execution were subsequently claimed by other payments."""
+
+
+def scheduled_legacy_vacancies(
+    plan: SIPPlan, day: date
+) -> tuple[dict[UUID, list[SIPStatusChange]], list[SIPStatusChange]]:
+    """Separate possible old owners of an empty place by their verifiable release dates."""
+    empty = set(
+        plan.slots.filter(transaction__isnull=True, successor__isnull=True).values_list(
+            "slot", flat=True
+        )
+    )
+    owners: dict[UUID, list[SIPStatusChange]] = defaultdict(list)
+    later: list[SIPStatusChange] = []
+    if not empty:
+        return owners, later
+    latest = SIPStatusChange.objects.filter(transaction_id=OuterRef("transaction_id")).order_by(
+        "-occurred_at", "-pk"
+    )
+    legacy = SIPStatusChange.objects.filter(
+        pk=Subquery(latest.values("pk")[:1]),
+        transaction__in=deductions(plan),
+        transaction__status="voided",
+        new_status="voided",
+        released_capacity=True,
+        quota_slot__isnull=True,
+        replacement__isnull=True,
+        legacy_slot_options__isnull=False,
+    ).select_related("transaction")
+    for release in legacy:
+        if max(timezone.localdate(release.occurred_at), release.transaction.trade_date) > day:
+            later.append(release)
+            continue
+        for raw in legacy_slot_options(plan, release):
+            slot = UUID(raw)
+            if slot in empty:
+                owners[slot].append(release)
+    return owners, later
+
+
+def ordinary_places(
+    plan: SIPPlan, day: date, remaining: dict[date, int], released: QuerySet[SIPStatusChange]
+) -> tuple[int, set[UUID]]:
+    """Count places available throughout the debit, protecting numbered places used later."""
+    slots: set[UUID] = set()
+    reserved: set[UUID] = set()
+    for slot, booked in released.values_list("quota_slot", "replacement__trade_date"):
+        if slot is not None:
+            slots.add(slot)
+            # Explicit old links may predate per-transaction slot identities.
+            if booked is not None and booked > day:
+                reserved.add(slot)
+    if not slots:
+        return min(remaining.values()), reserved
+    live = dict(plan.slots.filter(slot__in=slots).values_list("transaction_id", "slot"))
+    deltas: dict[date, Counter[UUID]] = defaultdict(Counter)
+    for tx in plan.transactions.all():
+        for start, end, slot in occupied_periods(tx, live.get(tx.pk)):
+            if slot is None or slot not in slots:
+                continue
+            if start > day:
+                reserved.add(slot)  # Includes restorations of earlier trades.
+            deltas[start][slot] += 1
+            if end is not None:
+                deltas[end][slot] -= 1
+    places = min(remaining.values())
+    if reserved:
+        # A protected place is either occupied (already charged in the ledger balance)
+        # or empty but promised to its later occupant. Ordinary bookings count on all dates.
+        paid: Counter[UUID] = Counter()
+        for stamp in sorted(deltas.keys() | remaining.keys()):
+            paid += deltas.get(stamp, Counter())
+            if stamp in remaining:
+                places = min(places, remaining[stamp] - len(reserved - paid.keys()))
+    return places, reserved
+
+
+def assign_scheduled_slot(plan: SIPPlan, order: Transaction, due: DueDeduction) -> None:
+    """Select only a place that existed at execution and has no later documented occupant."""
+    if not due.count_limited:
+        if plan.end_type == SIPPlan.EndType.BY_COUNT:
+            claim(order, uuid4())
+        return
+    day = order.trade_date
+    eligible = (
+        Q(new_status="failed", transaction__failed_on__lte=day)
+        | Q(new_status="voided", occurred_at__date__lte=day)
+    ) & Q(transaction__trade_date__lte=day)
+    released = SIPStatusChange.objects.filter(
+        eligible, transaction__in=deductions(plan), released_capacity=True
+    )
+    places, taken = ordinary_places(plan, day, due.remaining, released)
+    free = free_releases(plan).filter(eligible).exclude(quota_slot__in=taken)
+    owners, later = scheduled_legacy_vacancies(plan, day)
+    # A single unnumbered legacy release can list several possible places. It still
+    # contributes at most one vacancy. A slot already reserved after this day is counted once.
+    legacy_count = min(len(owners), len({r.pk for choices in owners.values() for r in choices}))
+    vacant = free.values("quota_slot").order_by().distinct().count() + legacy_count
+    if places > vacant:
+        claim(order, uuid4())
+        return
+    if owners:
+        slot = min(owners)
+        possibilities = owners[slot]
+        if (
+            len(possibilities) == 1
+            and {UUID(raw) for raw in possibilities[0].legacy_slot_options or []} <= owners.keys()
+        ):
+            release = possibilities[0]
+            release.quota_slot = slot
+            occupy(release, order)
+        else:
+            claim(order, slot)  # keep genuine earlier ambiguity for the statement review
+        # This debit predates those releases, so it is not a possible replacement for them.
+        for future in later:
+            options = future.legacy_slot_options or []
+            if str(slot) in options:
+                future.legacy_slot_options = [raw for raw in options if raw != str(slot)]
+                future.save(update_fields=["legacy_slot_options"])
+        return
+    if definite := free.first():
+        occupy(definite, order)
+        return
+    raise HistoricalSlotTakenError
+
+
+def assign_slot(
+    plan: SIPPlan,
+    order: Transaction,
+    preferred: UUID | None = None,
+    *,
+    automatic: DueDeduction | None = None,
+) -> None:
     """Allocate an actual unused or released slot under the plan lock."""
+    if automatic is not None:
+        assign_scheduled_slot(plan, order, automatic)
+        return
     if plan.end_type != SIPPlan.EndType.BY_COUNT or plan.end_count is None:
         return
     free = free_releases(plan)
@@ -441,3 +579,20 @@ def review_candidates(plan: SIPPlan, change: SIPStatusChange) -> list[int]:
     # freeze exactly this evidence before a new booking or release can change it.
     periods = {} if change.quota_slot else legacy_live_periods(plan)
     return sorted(pk for pk, since in periods.items() if since > change.occurred_at)
+
+
+def book_deduction(
+    plan: SIPPlan, *, automatic: DueDeduction | None = None, **fields: Any
+) -> Transaction:
+    """Book a checked deduction and its slot together under the owner's and plan's locks."""
+    adopt_legacy_slots(plan)
+    order = Transaction.objects.create(
+        user_id=plan.user_id,
+        asset_id=plan.asset_id,
+        channel_id=plan.channel_id,
+        sip_plan=plan,
+        source=Transaction.Source.SIP,
+        **fields,
+    )
+    assign_slot(plan, order, automatic=automatic)
+    return order

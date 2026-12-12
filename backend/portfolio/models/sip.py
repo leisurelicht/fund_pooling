@@ -142,3 +142,24 @@ class SIPScheduleWindow(models.Model):
 
     def __str__(self) -> str:
         return f"{self.plan_id} {self.ended_at}"
+
+
+class SIPMissingRate(models.Model):
+    """本期开市但调度找不到实扣汇率。保留当时的原期及执行日供历史查询。"""
+
+    plan = models.ForeignKey(SIPPlan, on_delete=models.CASCADE, related_name="fx_skips")
+    scheduled = models.DateField()
+    execution = models.DateField()
+
+    class Meta:
+        """按最近原期查询，重复运行只记录一次。"""
+
+        ordering = ["-scheduled", "-execution"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["plan", "scheduled", "execution"], name="unique_sip_fx_skip"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.plan_id} {self.scheduled} → {self.execution}"
