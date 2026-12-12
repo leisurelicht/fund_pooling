@@ -1,206 +1,180 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRefs, type Ref } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchPositions } from '@/api/portfolio'
-import type { ChannelSubtotal, Position, PositionTotals } from '@/types/portfolio'
+import type { ChannelSubtotal, Position, PositionEmptyReason, PositionTotals } from '@/types/portfolio'
 
-/** 可排序的列名（对应服务端 ordering 白名单）。 */
-type SortableColumn =
-  | 'asset_name'
-  | 'shares'
-  | 'market_value'
-  | 'holding_gain'
-  | 'holding_gain_pct'
-  | 'channel_name'
+const SORT_FIELDS = {
+  资产: 'asset_name',
+  份额: 'shares',
+  市值: 'market_value',
+  持仓收益: 'holding_gain',
+  收益率: 'holding_gain_pct',
+  渠道: 'channel_name',
+} as const
 
-const SORT_LABEL_TO_KEY: Record<string, SortableColumn> = {
-  '资产': 'asset_name',
-  '份额': 'shares',
-  '市值': 'market_value',
-  '持仓收益': 'holding_gain',
-  '收益': 'holding_gain',
-  '收益率': 'holding_gain_pct',
-  '渠道': 'channel_name',
+type SortColumn = keyof typeof SORT_FIELDS
+
+function sortLabel(label: string): SortColumn | undefined {
+  if (label === '收益') return '持仓收益'
+  return Object.hasOwn(SORT_FIELDS, label) ? label as SortColumn : undefined
 }
 
-/** 每页条数。 */
-const PAGE_SIZE = 20
+interface PositionQuery {
+  sortColumn: SortColumn
+  sortDir: 'asc' | 'desc'
+  currentPage: number
+  includeZero: boolean
+  groupBy: 'asset' | 'channel'
+}
 
-/**
- * 持仓列表的数据与交互状态。
- *
- * 排序与分页全部走服务端；暴露 `setSort` 切换排序列，`setPage` 翻页。
- * 挂载时从 sessionStorage 恢复筛选 / 排序 / 页码。
- *
- * ```vue
- * <script setup lang="ts">
- * const { positions, totals, setSort, setPage, refresh } = usePositions(tableScroller)
- * </script>
- * ```
- */
+const PAGE_SIZE = 20
+function rowsPerPage(group: PositionQuery['groupBy']): number {
+  return group === 'channel' ? 1 : PAGE_SIZE
+}
+
+/** 持仓视图只在请求成功后切换页码、排序及分组，使控件和服务端结果保持一致。 */
 export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>) {
+  const state = reactive<PositionQuery>({
+    sortColumn: '市值', sortDir: 'desc', currentPage: 1, includeZero: false, groupBy: 'asset',
+  })
   const positions = ref<Position[]>([])
   const channelGroups = ref<ChannelSubtotal[]>([])
   const totals = ref<PositionTotals | null>(null)
+  const totalCount = ref(0)
+  const emptyReason = ref<PositionEmptyReason>()
   const loading = ref(true)
   const error = ref<string | null>(null)
+  const pageSize = computed(() => rowsPerPage(state.groupBy))
+  const hasMore = computed(() => state.currentPage * pageSize.value < totalCount.value)
 
-  /** 当前排序列标签（UI 用）。 */
-  const sortColumn = ref<string>('市值')
-  /** 'asc' | 'desc'。 */
-  const sortDir = ref<'asc' | 'desc'>('desc')
-  /** 当前页码（1-based）。 */
-  const currentPage = ref(1)
-  /** 总条数（来自服务端 count）。 */
-  const totalCount = ref(0)
-
-  /** 是否还有更多页。 */
-  const hasMore = computed(() => {
-    return currentPage.value * pageSize.value < totalCount.value
-  })
-
-  /** 是否展示已清仓持仓（include_zero 参数）。 */
-  const includeZero = ref(false)
-
-  /** 分组方式：asset（按资产）或 channel（按渠道）。 */
-  const groupBy = ref<'asset' | 'channel'>('asset')
-
-  const pageSize = computed(() => groupBy.value === 'channel' ? 1 : PAGE_SIZE)
-
-  /**
-   * 根据当前排序与页码构建请求参数。
-   */
-  function buildParams(): Record<string, string> {
-    const key = SORT_LABEL_TO_KEY[sortColumn.value]
-    const ordering = key ? (sortDir.value === 'desc' ? `-${key}` : key) : '-market_value'
-    return {
-      ordering,
-      page: String(currentPage.value),
-      page_size: String(pageSize.value),
-      include_zero: includeZero.value ? '1' : '0',
-      group: groupBy.value,
-    }
-  }
-
-  /**
-   * 从 sessionStorage 恢复上次状态（筛选 / 排序 / 页码）。
-   * 写入逻辑在 06-asset-detail 步 7，本步只做读取。
-   */
+  /** 06 步 7 负责写入；此处兼容历史标签与接口 ordering。 */
   function restoreState(): { scrollTop?: number; tableScrollTop?: number } {
     try {
       const raw = sessionStorage.getItem('portfolio-positions-state')
       if (!raw) return {}
       const saved = JSON.parse(raw) as {
-        sortColumn?: string
-        sortDir?: 'asc' | 'desc'
-        page?: number
-        group?: 'asset' | 'channel'
-        ordering?: string
-        include_zero?: boolean | string
-        scrollTop?: number
-        tableScrollTop?: number
+        sortColumn?: string; sortDir?: string; ordering?: string; group?: string
+        include_zero?: boolean | string; page?: number; scrollTop?: number; tableScrollTop?: number
       }
-      if (saved.sortColumn && Object.hasOwn(SORT_LABEL_TO_KEY, saved.sortColumn)) {
-        sortColumn.value = saved.sortColumn
+      if (typeof saved.sortColumn === 'string') {
+        state.sortColumn = sortLabel(saved.sortColumn) ?? state.sortColumn
       }
-      if (saved.sortDir === 'asc' || saved.sortDir === 'desc') {
-        sortDir.value = saved.sortDir
-      }
+      if (saved.sortDir === 'asc' || saved.sortDir === 'desc') state.sortDir = saved.sortDir
       if (typeof saved.ordering === 'string') {
         const key = saved.ordering.replace(/^-/, '')
-        const column = Object.keys(SORT_LABEL_TO_KEY).find(label => SORT_LABEL_TO_KEY[label] === key)
+        const column = (Object.keys(SORT_FIELDS) as SortColumn[]).find(label => SORT_FIELDS[label] === key)
         if (column) {
-          sortColumn.value = column
-          sortDir.value = saved.ordering.startsWith('-') ? 'desc' : 'asc'
+          state.sortColumn = column
+          state.sortDir = saved.ordering.startsWith('-') ? 'desc' : 'asc'
         }
       }
-      if (saved.group === 'asset' || saved.group === 'channel') groupBy.value = saved.group
-      includeZero.value = [true, '1', 'true'].includes(saved.include_zero ?? false)
-      if (typeof saved.page === 'number' && Number.isSafeInteger(saved.page) && saved.page > 0) {
-        currentPage.value = saved.page
-      }
+      if (saved.group === 'asset' || saved.group === 'channel') state.groupBy = saved.group
+      state.includeZero = [true, '1', 'true'].includes(saved.include_zero ?? false)
+      if (typeof saved.page === 'number' && Number.isSafeInteger(saved.page) && saved.page > 0) state.currentPage = saved.page
       return saved
     } catch {
-      // sessionStorage 数据损坏，忽略
       return {}
     }
   }
 
-  /**
-   * 请求服务端并更新本地状态。
-   */
-  let requestVersion = 0
-  async function refresh(restorePage = false): Promise<void> {
-    const version = ++requestVersion
-    try {
-      loading.value = true
+  let version = 0
+  let pendingQuery: PositionQuery | undefined
+  let failedQuery: PositionQuery | undefined
+  let displayedQuery: PositionQuery | undefined
+  async function load(query: PositionQuery, periodic = false): Promise<void> {
+    const request = ++version
+    pendingQuery = query
+    loading.value = true
+    // 轮询继续更新当前可见的数据，同时保留用户刚才翻页或排序失败的重试入口。
+    const keepRetry = periodic && error.value && failedQuery && failedQuery !== query
+    if (!keepRetry) {
+      failedQuery = undefined
       error.value = null
-      const data = await fetchPositions(buildParams())
-      if (version !== requestVersion) return
+    }
+    try {
+      const data = await fetchPositions({
+        ordering: (query.sortDir === 'desc' ? '-' : '') + SORT_FIELDS[query.sortColumn],
+        page: String(query.currentPage),
+        page_size: String(rowsPerPage(query.groupBy)),
+        include_zero: query.includeZero ? '1' : '0',
+        group: query.groupBy,
+      })
+      if (version !== request) return
+      displayedQuery = query
+      Object.assign(state, query)
       channelGroups.value = data.channel_groups ?? []
       positions.value = data.results
       totals.value = data.totals
       totalCount.value = data.count
+      emptyReason.value = data.empty_reason
+      if (keepRetry && failedQuery && failedQuery.groupBy === query.groupBy
+          && failedQuery.includeZero === query.includeZero && failedQuery.sortColumn === query.sortColumn
+          && failedQuery.sortDir === query.sortDir && failedQuery.currentPage > 1
+          && (failedQuery.currentPage - 1) * rowsPerPage(query.groupBy) >= data.count) {
+        // 该视图的最新计数已经证实，之前未能打开的页码不复存在。
+        failedQuery = undefined
+        error.value = null
+      }
     } catch (e) {
-      if (version !== requestVersion) return
-      if (restorePage && currentPage.value > 1 && e instanceof ApiError && e.status === 404) {
-        currentPage.value = 1
-        await refresh()
+      if (version !== request) return
+      if (query.currentPage > 1 && e instanceof ApiError && e.status === 404) {
+        await load({ ...query, currentPage: 1 }, periodic)
         return
       }
-      error.value = e instanceof Error ? e.message : '加载持仓数据失败'
+      if (!keepRetry) {
+        failedQuery = query
+        error.value = e instanceof ApiError && e.status < 500
+          ? e.message
+          : '持仓数据暂时无法加载，请重试。'
+      }
     } finally {
-      if (version === requestVersion) loading.value = false
+      if (version === request) {
+        loading.value = false
+        pendingQuery = undefined
+      }
     }
   }
 
-  /**
-   * 切换排序列。
-   *
-   * 点击当前活动列时反转方向；点击其他列时降序排列。
-   */
-  function setSort(column: string): void {
-    if (!Object.hasOwn(SORT_LABEL_TO_KEY, column)) return
-    if (sortColumn.value === column) {
-      sortDir.value = sortDir.value === 'desc' ? 'asc' : 'desc'
-    } else {
-      sortColumn.value = column
-      sortDir.value = 'desc'
+  function retry() {
+    return load(failedQuery ?? displayedQuery ?? { ...state })
+  }
+
+  function refresh(periodic = false) {
+    if (periodic && loading.value) return
+    return load(pendingQuery ?? displayedQuery ?? failedQuery ?? { ...state }, periodic)
+  }
+
+  function setSort(label: string) {
+    const column = sortLabel(label)
+    if (column) {
+      return load({
+        ...state,
+        currentPage: 1,
+        sortColumn: column,
+        sortDir: state.sortColumn === column && state.sortDir === 'desc' ? 'asc' : 'desc',
+      })
     }
-    currentPage.value = 1
-    refresh()
   }
 
-  /**
-   * 翻到指定页。
-   */
-  function setPage(page: number): void {
-    if (page < 1) return
-    currentPage.value = page
-    refresh()
+  function setPage(page: number) {
+    if (page > 0) return load({ ...state, currentPage: page })
   }
 
-  /** 切换是否显示已清仓持仓。 */
-  function setIncludeZero(show: boolean): void {
-    includeZero.value = show
-    currentPage.value = 1
-    refresh()
+  function setIncludeZero(show: boolean) {
+    return load({ ...state, currentPage: 1, includeZero: show })
   }
 
-  /** 切换分组方式。 */
-  function setGroupBy(group: 'asset' | 'channel'): void {
-    groupBy.value = group
-    currentPage.value = 1
-    refresh()
+  function setGroupBy(group: PositionQuery['groupBy']) {
+    return load({ ...state, currentPage: 1, groupBy: group })
   }
 
-  // 挂载时恢复状态并拉取
-  onBeforeUnmount(() => { requestVersion++ })
+  onBeforeUnmount(() => { version++ })
   onMounted(async () => {
     const saved = restoreState()
-    const version = requestVersion + 1
-    await refresh(true)
+    const initialRequest = version + 1
+    await load({ ...state })
     await nextTick()
-    if (version !== requestVersion || error.value) return
+    if (version !== initialRequest || error.value) return
     if (typeof saved.scrollTop === 'number' && Number.isFinite(saved.scrollTop)) {
       window.scrollTo(0, saved.scrollTop)
     }
@@ -210,23 +184,7 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>) {
   })
 
   return {
-    positions,
-    channelGroups,
-    pageSize,
-    totals,
-    loading,
-    error,
-    sortColumn,
-    sortDir,
-    currentPage,
-    totalCount,
-    hasMore,
-    includeZero,
-    groupBy,
-    setSort,
-    setPage,
-    setIncludeZero,
-    setGroupBy,
-    refresh,
+    ...toRefs(state), positions, channelGroups, pageSize, totals, loading, error, totalCount, emptyReason,
+    hasMore, setSort, setPage, setIncludeZero, setGroupBy, retry, refresh,
   }
 }

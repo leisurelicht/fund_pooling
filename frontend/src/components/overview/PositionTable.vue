@@ -5,8 +5,11 @@ import { usePositions } from '@/composables/usePositions'
 import { useColumnSettings } from '@/composables/useColumnSettings'
 import type { ColumnDef } from '@/composables/useColumnSettings'
 import EmptyState from '@/components/shared/EmptyState.vue'
+import ErrorBanner from '@/components/shared/ErrorBanner.vue'
 import ColumnSettings from '@/components/overview/ColumnSettings.vue'
-import type { Position } from '@/types/portfolio'
+import type { Position, PositionEmptyReason } from '@/types/portfolio'
+import PositionTotalsRow from './PositionTotalsRow.vue'
+import { cellValue, gainClass, missingReason } from './positionDisplay'
 
 const router = useRouter()
 const tableScroller = useTemplateRef<HTMLElement>('tableScroller')
@@ -21,6 +24,7 @@ const {
   sortDir,
   currentPage,
   totalCount,
+  emptyReason,
   hasMore,
   includeZero,
   groupBy,
@@ -28,6 +32,7 @@ const {
   setPage,
   setIncludeZero,
   setGroupBy,
+  retry,
   refresh,
 } = usePositions(tableScroller)
 defineExpose({ refresh })
@@ -39,144 +44,31 @@ const visibleColumns = computed(() => groupBy.value === 'channel'
 
 /** 列设置面板开关。 */
 const colsOpen = ref(false)
+const showEmptyGuide = ref(true)
+const emptyMessages: Record<PositionEmptyReason, string> = {
+  no_transactions: '还没有交易记录，记第一笔吧。',
+  no_active_channel: '先创建可用渠道，再录入初始持仓。',
+  closed_hidden: '勾选「显示已清仓」可查看零份额持仓。',
+  in_transit: '申购款仍在途，份额确认后会显示在这里。',
+  no_settled_shares: '已有交易记录，当前没有已确认的持仓份额。',
+}
+const emptyGuide = computed(() => emptyReason.value && emptyMessages[emptyReason.value])
+const showSkeleton = computed(() => loading.value && !totals.value)
 
-// ---------------------------------------------------------------------------
-// 格式化工具
-// ---------------------------------------------------------------------------
+const hasNameColumn = computed(() => visibleColumns.value.some(col => col.key === 'asset_name'))
+const hasCodeColumn = computed(() => visibleColumns.value.some(col => col.key === 'asset_code'))
 
-const currencyFormatter = new Intl.NumberFormat('zh-CN', {
-  style: 'currency',
-  currency: 'CNY',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-})
-
-const shareFormatter = new Intl.NumberFormat('zh-CN', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
-})
-
-function fmtMoney(val: string | null | undefined): string {
-  if (val == null || val === '') return '--'
-  const num = Number(val)
-  if (Number.isNaN(num)) return '--'
-  return currencyFormatter.format(num)
+function priceLink(row: Position, col: ColumnDef): boolean {
+  return row.latest_price === null
+    && (col.key === 'latest_price' || (col.key === 'market_value' && row.market_value === null))
 }
 
-function fmtSignedMoney(val: string | null | undefined): string {
-  if (val == null || val === '') return '--'
-  const num = Number(val)
-  if (Number.isNaN(num)) return '--'
-  const prefix = num > 0 ? '+' : ''
-  return `${prefix}${currencyFormatter.format(num)}`
+function cellClass(row: Position, col: ColumnDef) {
+  return [
+    `pt__cell--${col.align}`,
+    col.format === 'signedMoney' || col.format === 'pct' ? gainClass(row[col.key]) : '',
+  ]
 }
-
-function fmtPct(val: string | null | undefined): string {
-  if (val == null || val === '') return '--'
-  const num = Number(val)
-  if (Number.isNaN(num)) return '--'
-  const prefix = num > 0 ? '+' : ''
-  return `${prefix}${num.toFixed(2)}%`
-}
-
-function fmtShares(val: string | null | undefined): string {
-  if (val == null || val === '') return '--'
-  const num = Number(val)
-  if (Number.isNaN(num)) return '--'
-  return shareFormatter.format(num)
-}
-
-function venueLabel(venue: string): string {
-  return venue === 'exchange' ? '场内' : '场外'
-}
-
-// ---------------------------------------------------------------------------
-// 涨跌三编码：颜色 + 正负号 + 箭头
-// ---------------------------------------------------------------------------
-
-function gainClass(val: string | null | undefined): string {
-  if (val == null || val === '') return ''
-  const num = Number(val)
-  if (Number.isNaN(num)) return ''
-  if (num > 0) return 'pt__gain--up'
-  if (num < 0) return 'pt__gain--down'
-  return ''
-}
-
-function gainArrow(val: string | null | undefined): string {
-  if (val == null || val === '') return ''
-  const num = Number(val)
-  if (Number.isNaN(num)) return ''
-  if (num > 0) return ' ↑'
-  if (num < 0) return ' ↓'
-  return ''
-}
-
-// ---------------------------------------------------------------------------
-// 单元格渲染
-// ---------------------------------------------------------------------------
-
-function cellValue(row: Position, col: ColumnDef): string {
-  if (col.key === 'fee_total') {
-    const missing = row.missing_fee_count
-    if (row.fee_total === null) return `未提供（${missing} 笔）`
-    const unit = row.currency === 'CNY' ? '元' : row.currency
-    const known = `${row.fee_total} ${unit}`
-    return missing ? `已知 ${known}（${missing} 笔未提供）` : known
-  }
-  const raw = (row as unknown as Record<string, unknown>)[col.key] as string | null | undefined
-  switch (col.format) {
-    case 'money':
-      return fmtMoney(raw)
-    case 'signedMoney':
-      return fmtSignedMoney(raw) + gainArrow(raw)
-    case 'pct':
-      return fmtPct(raw) + gainArrow(raw)
-    case 'shares':
-      return fmtShares(raw)
-    case 'days':
-      return raw != null ? `${raw} 天` : '--'
-    default:
-      return raw ?? '--'
-  }
-}
-
-function cellClass(row: Position, col: ColumnDef): string {
-  const classes: string[] = [`pt__cell--${col.align}`]
-  if (col.format === 'signedMoney' || col.format === 'pct') {
-    const raw = (row as unknown as Record<string, unknown>)[col.key] as string | null | undefined
-    const gc = gainClass(raw)
-    if (gc) classes.push(gc)
-  }
-  return classes.join(' ')
-}
-
-// ---------------------------------------------------------------------------
-// 排序箭头
-// ---------------------------------------------------------------------------
-
-function sortIcon(label: string): string {
-  if (sortColumn.value !== label) return ''
-  return sortDir.value === 'desc' ? ' ↓' : ' ↑'
-}
-
-// ---------------------------------------------------------------------------
-// 合计行数值
-// ---------------------------------------------------------------------------
-
-const totalsGainClass = computed(() => {
-  if (!totals.value) return ''
-  return gainClass(totals.value.holding_gain)
-})
-
-const totalsGainPctClass = computed(() => {
-  if (!totals.value) return ''
-  return gainClass(totals.value.holding_gain_pct)
-})
-
-// ---------------------------------------------------------------------------
-// 分页
-// ---------------------------------------------------------------------------
 
 const sections = computed(() => channelGroups.value.length
   ? channelGroups.value.map(group => ({
@@ -197,7 +89,7 @@ function goAsset(code: string): void {
 </script>
 
 <template>
-  <div class="pt">
+  <div class="pt" :aria-busy="loading">
     <!-- ================================================================ -->
     <!-- 工具栏                                                           -->
     <!-- ================================================================ -->
@@ -206,6 +98,8 @@ function goAsset(code: string): void {
         <button
           class="pt__toggle"
           :class="{ 'pt__toggle--active': groupBy === 'asset' }"
+          :disabled="loading"
+          :aria-pressed="groupBy === 'asset'"
           type="button"
           @click="setGroupBy('asset')"
         >
@@ -214,6 +108,8 @@ function goAsset(code: string): void {
         <button
           class="pt__toggle"
           :class="{ 'pt__toggle--active': groupBy === 'channel' }"
+          :disabled="loading"
+          :aria-pressed="groupBy === 'channel'"
           type="button"
           @click="setGroupBy('channel')"
         >
@@ -226,11 +122,12 @@ function goAsset(code: string): void {
             type="checkbox"
             class="pt__checkbox"
             :checked="includeZero"
-            @change="setIncludeZero(($event.target as HTMLInputElement).checked)"
+            :disabled="loading"
+            @click.prevent="setIncludeZero(!includeZero)"
           />
           显示已清仓
         </label>
-        <button class="pt__btn" type="button" @click="colsOpen = !colsOpen">
+        <button class="pt__btn" type="button" aria-haspopup="dialog" :aria-expanded="colsOpen" @click="colsOpen = !colsOpen">
           列设置
         </button>
       </div>
@@ -239,28 +136,37 @@ function goAsset(code: string): void {
     <!-- ================================================================ -->
     <!-- 错误提示                                                         -->
     <!-- ================================================================ -->
-    <div v-if="error" class="pt__error" role="alert">{{ error }}</div>
+    <ErrorBanner :message="error" @dismiss="error = null">
+      <button type="button" class="pt__inline-btn" @click="retry">重试</button>
+    </ErrorBanner>
 
     <!-- ================================================================ -->
     <!-- 空状态                                                           -->
     <!-- ================================================================ -->
     <EmptyState
-      v-if="!loading && !error && positions.length === 0"
-      title="暂无持仓数据"
-      description="添加一笔交易后，这里会展示持仓明细。"
-    />
+      v-if="totals && positions.length === 0"
+      title="暂无持仓"
+      :description="showEmptyGuide ? emptyGuide : undefined"
+    >
+      <button v-if="showEmptyGuide && emptyGuide" type="button" class="pt__inline-btn" @click="showEmptyGuide = false">关闭引导</button>
+    </EmptyState>
+    <EmptyState v-if="!loading && !totals && !error" title="持仓尚未加载">
+      <button type="button" class="pt__inline-btn" @click="retry">重新加载</button>
+    </EmptyState>
 
     <!-- ================================================================ -->
     <!-- 表格                                                             -->
     <!-- ================================================================ -->
-    <div v-if="positions.length > 0" ref="tableScroller" class="pt__table-wrap">
-      <table class="pt__table">
+    <EmptyState v-if="positions.length && !visibleColumns.length" title="请选择要显示的列" description="打开列设置后即可选择。" />
+    <div v-if="(showSkeleton || positions.length) && visibleColumns.length" ref="tableScroller" class="pt__table-wrap">
+      <table class="pt__table" aria-label="持仓明细">
         <thead class="pt__thead">
           <tr>
             <th
               v-for="col in visibleColumns"
               :key="col.key"
               class="pt__th"
+              scope="col"
               :class="{
                 'pt__th--sortable': col.sortable,
                 'pt__th--right': col.align === 'right',
@@ -272,84 +178,72 @@ function goAsset(code: string): void {
                     : 'ascending'
                   : undefined
               "
-              @click="col.sortable && setSort(col.label)"
             >
-              {{ col.label }}<span v-if="col.sortable" class="pt__sort-icon">{{ sortIcon(col.label) }}</span>
+              <button v-if="col.sortable" type="button" class="pt__sort" :disabled="loading" @click="setSort(col.label)">
+                {{ col.label }}<span v-if="sortColumn === col.label" aria-hidden="true">{{ sortDir === 'desc' ? ' ↓' : ' ↑' }}</span>
+              </button>
+              <template v-else>{{ col.label }}</template>
             </th>
           </tr>
         </thead>
-        <tbody>
-          <template v-for="section in sections" :key="section.group?.channel_id ?? 'all'">
-            <tr v-if="section.group" class="pt__channel">
-              <th :colspan="visibleColumns.length" scope="rowgroup">
-                {{ section.group.channel_name }}
-              </th>
-            </tr>
-            <tr
-              v-for="row in section.rows"
-              :key="`${row.asset_code}-${row.channel_id ?? 'x'}-${row.venue}`"
-              class="pt__row"
-              :class="{ 'pt__row--closed': Number(row.shares) === 0 }"
-              @click="goAsset(row.asset_code)"
-            >
-              <td
-                v-for="col in visibleColumns"
-                :key="col.key"
-                :class="cellClass(row, col)"
-              >
-                <template v-if="col.format === 'capsule'">
-                  <span class="pt__capsule" :class="`pt__capsule--${row.venue}`">
-                    {{ venueLabel(row.venue) }}
-                  </span>
-                </template>
-                <template v-else>
-                  {{ cellValue(row, col) }}
-                </template>
-              </td>
-            </tr>
-            <tr v-if="section.group" class="pt__channel">
-              <td :colspan="visibleColumns.length">
-                市值小计 {{ fmtMoney(section.group.subtotal.market_value) }}
-                · 持仓收益 {{ fmtSignedMoney(section.group.subtotal.holding_gain) }}
-              </td>
-            </tr>
-          </template>
+        <tbody v-if="showSkeleton" aria-label="正在加载持仓">
+          <tr v-for="n in 3" :key="n" class="pt__skeleton-row" aria-hidden="true">
+            <td v-for="col in visibleColumns" :key="col.key"><span /></td>
+          </tr>
         </tbody>
-        <tfoot class="pt__tfoot">
-          <tr v-if="totals">
+        <tbody v-for="section in showSkeleton ? [] : sections" :key="section.group?.channel_id ?? 'all'">
+          <tr v-if="section.group" class="pt__channel">
+            <th :colspan="visibleColumns.length" scope="rowgroup">
+              {{ section.group.channel_name }}
+            </th>
+          </tr>
+          <tr
+            v-for="row in section.rows"
+            :key="`${row.asset_code}-${row.channel_id ?? 'x'}-${row.venue}`"
+            class="pt__row"
+            :class="{ 'pt__row--closed': Number(row.shares) === 0 }"
+            :tabindex="hasNameColumn ? undefined : 0"
+            :aria-label="hasNameColumn ? undefined : `查看${row.asset_name}详情`"
+            @keydown.enter.self="goAsset(row.asset_code)"
+            @click="goAsset(row.asset_code)"
+          >
             <td
               v-for="col in visibleColumns"
               :key="col.key"
-              class="pt__totals-cell"
-              :class="[
-                col.align === 'right' ? 'pt__cell--right' : 'pt__cell--left',
-                col.key === 'holding_gain' ? totalsGainClass : '',
-                col.key === 'holding_gain_pct' ? totalsGainPctClass : '',
-              ]"
+              :class="cellClass(row, col)"
+              :title="missingReason(row, col.key)"
+              :tabindex="missingReason(row, col.key) && !priceLink(row, col) ? 0 : undefined"
             >
-              <template v-if="col.totals === false">
-                <!-- 合计语义为空：保留单元格维持列对齐，不渲染内容 -->
+              <template v-if="col.key === 'asset_name'">
+                <RouterLink :to="{ name: 'asset-detail', params: { code: row.asset_code } }" class="pt__asset" @click.stop>
+                  {{ row.asset_name }}
+                </RouterLink>
+                <span v-if="!hasCodeColumn" class="pt__detail">{{ row.asset_code }}</span>
               </template>
-              <template v-else-if="col.key === 'asset_name'">
-                持仓 {{ totals.count }} 只
-                <span v-if="totals.missing_price > 0" class="pt__missing-badge">
-                  缺价 {{ totals.missing_price }}
+              <template v-else-if="col.format === 'capsule'">
+                <span class="pt__capsule" :class="`pt__capsule--${row.venue}`">
+                  {{ row.venue === 'exchange' ? '场内' : '场外' }}
                 </span>
-                <span v-if="totals.missing_fx > 0" class="pt__missing-badge">
-                  缺汇率 {{ totals.missing_fx }}
-                </span>
               </template>
-              <template v-else-if="col.key === 'market_value'">
-                {{ fmtMoney(totals.market_value) }}
-              </template>
-              <template v-else-if="col.key === 'holding_gain'">
-                {{ fmtSignedMoney(totals.holding_gain) }}{{ gainArrow(totals.holding_gain) }}
-              </template>
-              <template v-else-if="col.key === 'holding_gain_pct'">
-                {{ fmtPct(totals.holding_gain_pct) }}{{ gainArrow(totals.holding_gain_pct) }}
+              <RouterLink
+                v-else-if="priceLink(row, col)"
+                :to="{ name: 'asset-detail', params: { code: row.asset_code } }"
+                class="pt__price-link"
+                :aria-label="`${row.asset_name}，${missingReason(row, col.key)}`"
+                @click.stop
+              >—</RouterLink>
+              <template v-else>
+                {{ cellValue(row, col) }}
+                <time v-if="col.key === 'latest_price' && row.price_date" class="pt__detail" :datetime="row.price_date">
+                  {{ row.price_date }}
+                </time>
               </template>
             </td>
           </tr>
+          <PositionTotalsRow v-if="section.group" :columns="visibleColumns" :totals="section.group.subtotal" label="渠道小计" />
+        </tbody>
+        <tfoot v-if="positions.length && totals" class="pt__tfoot">
+          <PositionTotalsRow :columns="visibleColumns" :totals="totals" label="合计" />
         </tfoot>
       </table>
     </div>
@@ -361,7 +255,7 @@ function goAsset(code: string): void {
       <button
         class="pt__page-btn"
         type="button"
-        :disabled="currentPage <= 1"
+        :disabled="loading || currentPage <= 1"
         @click="setPage(currentPage - 1)"
       >
         ← 上一页
@@ -372,18 +266,11 @@ function goAsset(code: string): void {
       <button
         class="pt__page-btn"
         type="button"
-        :disabled="!hasMore"
+        :disabled="loading || !hasMore"
         @click="setPage(currentPage + 1)"
       >
         下一页 →
       </button>
-    </div>
-
-    <!-- ================================================================ -->
-    <!-- 加载遮罩（刷新时覆盖表格，但不替换为骨架屏）                      -->
-    <!-- ================================================================ -->
-    <div v-if="loading && positions.length > 0" class="pt__loading-overlay">
-      <span class="pt__spinner" />
     </div>
 
     <!-- ================================================================ -->
@@ -489,18 +376,13 @@ function goAsset(code: string): void {
   cursor: not-allowed;
 }
 
-/* ------------------------------------------------------------------ */
-/* 错误提示                                                           */
-/* ------------------------------------------------------------------ */
-
-.pt__error {
-  padding: 9px 12px;
-  margin-bottom: 12px;
-  border-radius: 8px;
-  border: 1px solid var(--error-soft);
-  background: var(--error-soft);
-  font-size: 13px;
-  color: var(--error);
+.pt__inline-btn {
+  padding: 2px 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 /* ------------------------------------------------------------------ */
@@ -518,6 +400,7 @@ function goAsset(code: string): void {
 .pt__table {
   width: 100%;
   border-collapse: collapse;
+  background: var(--surface);
   font-size: 15px;
 }
 
@@ -532,14 +415,15 @@ function goAsset(code: string): void {
 }
 
 .pt__th {
-  padding: 12px 16px;
-  font-size: 12.5px;
+  padding: 10px 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-muted);
   text-transform: none;
   text-align: left;
   white-space: nowrap;
-  background: var(--surface-muted);
+  /* 与表体共用不透明底色，吸顶后遮住滚动行。 */
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   user-select: none;
 }
@@ -548,19 +432,31 @@ function goAsset(code: string): void {
   text-align: right;
 }
 
-.pt__th--sortable {
-  cursor: pointer;
-  transition: color 0.15s ease;
+.pt__th.pt__th--sortable {
+  padding: 0;
 }
 
 .pt__th--sortable:hover {
   color: var(--text);
 }
 
-.pt__sort-icon {
-  display: inline-block;
-  width: 14px;
-  font-size: 10px;
+.pt__sort {
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.pt__sort:focus-visible,
+.pt__asset:focus-visible,
+.pt__price-link:focus-visible,
+.pt__row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -570,7 +466,7 @@ function goAsset(code: string): void {
 .pt__row {
   cursor: pointer;
   transition: background 0.12s ease;
-  height: 46px;
+  height: 40px;
 }
 
 .pt__row:hover {
@@ -591,13 +487,29 @@ function goAsset(code: string): void {
 }
 
 td {
-  padding: 12px 16px;
+  padding: 3px 12px;
+  line-height: 1.3;
   color: var(--text);
   white-space: nowrap;
 }
 
-/* 资产名称列加粗 */
-td:first-child {
+.pt__detail {
+  display: block;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+
+td[title]:focus-visible::after,
+td[title]:has(:focus-visible)::after {
+  display: block;
+  content: attr(title);
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.pt__asset {
+  text-decoration: none;
   font-weight: 500;
   color: var(--text-strong);
 }
@@ -618,11 +530,16 @@ td:first-child {
 /* 场所胶囊                                                           */
 /* ------------------------------------------------------------------ */
 
+.pt__price-link {
+  color: inherit;
+  text-decoration: none;
+}
+
 .pt__capsule {
   display: inline-block;
-  padding: 2px 9px;
-  border-radius: 4px;
-  font-size: 13px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.6;
 }
@@ -645,9 +562,6 @@ td:first-child {
   position: sticky;
   bottom: 0;
   z-index: 2;
-}
-
-.pt__tfoot tr {
   background: var(--surface-muted);
   border-top: 2px solid var(--border-strong);
 }
@@ -656,37 +570,9 @@ td:first-child {
   opacity: 0.65;
 }
 
-.pt__channel th,
-.pt__channel td {
+.pt__channel th {
   text-align: left;
   padding: 8px 12px;
-}
-
-.pt__totals-cell {
-  padding: 13px 16px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-strong);
-  white-space: nowrap;
-}
-
-.pt__totals-cell.pt__gain--up {
-  color: var(--up);
-}
-
-.pt__totals-cell.pt__gain--down {
-  color: var(--down);
-}
-
-.pt__missing-badge {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 11px;
-  font-weight: 500;
-  background: var(--warning-soft);
-  color: var(--warning);
 }
 
 /* ------------------------------------------------------------------ */
@@ -726,42 +612,17 @@ td:first-child {
   font-variant-numeric: tabular-nums;
 }
 
-/* ------------------------------------------------------------------ */
-/* 加载遮罩                                                           */
-/* ------------------------------------------------------------------ */
-
-.pt__loading-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  z-index: 10;
+.pt__skeleton-row {
+  height: 40px;
 }
 
-.pt__loading-overlay::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--surface);
-  opacity: 0.55;
-  border-radius: 12px;
-}
-
-.pt__spinner {
-  position: relative;
-  z-index: 1;
-  width: 22px;
-  height: 22px;
-  border: 2.5px solid var(--border);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: pt-spin 0.7s linear infinite;
-}
-
-@keyframes pt-spin {
-  to { transform: rotate(360deg); }
+.pt__skeleton-row span {
+  display: block;
+  width: 70%;
+  min-width: 18px;
+  height: 11px;
+  border-radius: 4px;
+  background: var(--border);
 }
 
 /* ------------------------------------------------------------------ */

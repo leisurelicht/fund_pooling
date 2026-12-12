@@ -151,6 +151,17 @@ class PositionPaginatedResponseSerializer(serializers.Serializer[Any]):
     count = serializers.IntegerField(min_value=0)
     next = serializers.CharField(allow_null=True)
     previous = serializers.CharField(allow_null=True)
+    empty_reason = serializers.ChoiceField(
+        choices=[
+            "closed_hidden",
+            "in_transit",
+            "no_settled_shares",
+            "no_transactions",
+            "no_active_channel",
+        ],
+        required=False,
+        help_text="仅空列表返回，用于区分隐藏的零份额、在途、已有流水、首次记账与尚无可用渠道。",
+    )
     channel_groups = ChannelSubtotalSerializer(many=True, required=False)
     results = PositionSerializer(many=True)
     totals = PositionTotalsSerializer()
