@@ -30,7 +30,7 @@ from portfolio.domain.position import (
 )
 from portfolio.domain.returns import ledger_return
 from portfolio.domain.sip_quota import adopt_legacy_slots, confirmed_target_reached
-from portfolio.domain.sips import PlanRow
+from portfolio.domain.sips import PlanRow, sip_plan_rows
 from portfolio.domain.snapshots import current_return, recalculate_range
 from portfolio.domain.valuation import Calendar
 from portfolio.models import (
@@ -627,32 +627,6 @@ class SIPPlanPagination(LedgerPagination):
             "description": "当前账本中匹配筛选条件的计划非空且全部已结束。",
         }
         return result
-
-
-def sip_plan_rows(user: User) -> models.QuerySet[SIPPlan]:
-    """Load only this book's plans, with the same facts for list and write responses."""
-    plans = SIPPlan.objects.filter(user=user, channel__user=user)
-    deductions = Transaction.objects.filter(
-        user=user,
-        type=Transaction.Type.BUY,
-        venue=Transaction.Venue.OTC,
-        source=Transaction.Source.SIP,
-    ).only(
-        "sip_plan_id",
-        "status",
-        "trade_date",
-        "failed_on",
-        "effective_application_date",
-        "confirmed_amount",
-        "amount",
-    )
-    return plans.select_related("asset", "channel").prefetch_related(
-        "asset__rules",
-        "past_schedules",
-        models.Prefetch(
-            "transactions", queryset=deductions.order_by().prefetch_related("status_changes")
-        ),
-    )
 
 
 class SIPPlanListView(generics.ListAPIView[Any]):

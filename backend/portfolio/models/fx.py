@@ -1,6 +1,11 @@
 """汇率：每币种对每日的汇率快照，只存单向报价。"""
 
+from datetime import date
+from decimal import Decimal
+
 from django.db import models
+
+from portfolio.models.asset import Asset
 
 
 class FxRate(models.Model):
@@ -41,3 +46,15 @@ class FxRate(models.Model):
 
     def __str__(self) -> str:
         return f"{self.base}/{self.quote} {self.date} = {str(self.rate)}"
+
+
+def rate_on(currency: str, day: date) -> Decimal | None:
+    """Convert original currency to CNY using the latest quote through the given day."""
+    if currency == Asset.Currency.CNY:
+        return Decimal(1)
+    return (
+        FxRate.objects.filter(base=currency, quote=Asset.Currency.CNY, date__lte=day, rate__gt=0)
+        .order_by("-date")
+        .values_list("rate", flat=True)
+        .first()
+    )

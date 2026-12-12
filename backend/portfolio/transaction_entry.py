@@ -18,15 +18,15 @@ from portfolio.corporate_actions import ACTION_TYPES, HoldingDateSerializer
 from portfolio.domain.applications import effective_date_from_submission, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
-from portfolio.domain.sip_quota import adopt_legacy_slots, assign_slot, quota_full
+from portfolio.domain.sip_quota import book_deduction, quota_full
 from portfolio.models import (
     Asset,
     Channel,
     DailySnapshot,
-    FxRate,
     SIPPlan,
     Transaction,
 )
+from portfolio.models.fx import rate_on
 from portfolio.serializers import (
     MAX_RECALCULATION_DAYS,
     SnapshotRangeSerializer,
@@ -299,8 +299,6 @@ class TransactionCreateView(APIView):
             )
         if plan:
             check_deduction(plan, data["trade_date"])
-            adopt_legacy_slots(plan)
-            data.update(sip_plan=plan, source=Transaction.Source.SIP)
         if (
             data["type"] == Transaction.Type.OPENING_BALANCE
             and rows.filter(type=data["type"], asset=asset, channel=channel, venue=data["venue"])
@@ -308,9 +306,11 @@ class TransactionCreateView(APIView):
             .exists()
         ):
             raise LedgerConflict("该持仓已有初始持仓，请查看已有流水")
-        order = rows.create(user=user, asset=asset, channel=channel, **data)
-        if plan:
-            assign_slot(plan, order)
+        order = (
+            book_deduction(plan, **data)
+            if plan
+            else rows.create(user=user, asset=asset, channel=channel, **data)
+        )
         if data["type"] in (*ACTION_TYPES, Transaction.Type.SELL):
             validate_share_history(load_ledger(user, date.max, asset=asset), order)
         return Response(EntryResultSerializer(order).data, status=201)
@@ -326,18 +326,6 @@ class RateSuggestion(serializers.Serializer[Any]):
     """Optional dated CNY conversion rate."""
 
     fx_rate = serializers.DecimalField(18, 6, allow_null=True)
-
-
-def rate_on(currency: str, day: date) -> Decimal | None:
-    """Convert original currency to CNY using the latest quote through the given day."""
-    if currency == Asset.Currency.CNY:
-        return Decimal(1)
-    return (
-        FxRate.objects.filter(base=currency, quote=Asset.Currency.CNY, date__lte=day)
-        .order_by("-date")
-        .values_list("rate", flat=True)
-        .first()
-    )
 
 
 class EntryRateView(APIView):
