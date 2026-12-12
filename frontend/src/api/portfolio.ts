@@ -4,6 +4,7 @@ import type {
   AssetDetail,
   HoldingOption,
   TransactionInput,
+  TransactionsResponse,
   Channel,
   Paginated,
   PositionsResponse,
@@ -48,10 +49,10 @@ export async function fetchPositions(
 // ---------- 交易 ----------
 
 export async function fetchTransactions(
-  _params: Record<string, string> = {},
-): Promise<Paginated<Transaction>> {
-  // 04-transactions 步 2 实现
-  return request('/portfolio/transactions/')
+  params: Record<string, string> = {},
+): Promise<TransactionsResponse> {
+  const qs = new URLSearchParams(params).toString()
+  return request(`/portfolio/transactions/${qs ? '?' + qs : ''}`)
 }
 
 export function fetchHoldingOptions(date: string): Promise<HoldingOption[]> {

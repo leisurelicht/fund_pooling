@@ -84,6 +84,16 @@ export interface Transaction {
   notes?: string | null
 }
 
+export interface TransactionListRow extends Transaction {
+  confirmed_shares: string | null
+  remaining_shares: string | null
+  cancelled_shares: string | null
+  refund_amount: string | null
+  restorable_void_id: number | null
+}
+
+export type TransactionsResponse = Paginated<TransactionListRow>
+
 // ---------- 持仓 ----------
 
 export interface Position {
