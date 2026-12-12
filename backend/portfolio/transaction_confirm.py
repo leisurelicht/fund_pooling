@@ -22,7 +22,7 @@ from rest_framework.views import APIView
 from portfolio.domain.applications import expected_confirm_date, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
-from portfolio.domain.sip_quota import release_slot
+from portfolio.domain.sip_quota import confirmed_target_reached, release_slot
 from portfolio.models import (
     RedemptionCancellation,
     RedemptionReceipt,
@@ -215,12 +215,7 @@ def fail_order(order: Transaction, data: dict[str, Any]) -> date:
 
 def finish_plan(plan: SIPPlan | None) -> None:
     """Close a count-limited plan once actual completed installments reach its target."""
-    if not plan or plan.end_type != SIPPlan.EndType.BY_COUNT or not plan.end_count:
-        return
-    count = plan.transactions.filter(
-        user_id=plan.user_id, type="buy", source="sip", status=CONFIRMED
-    ).count()
-    if count >= plan.end_count and plan.status != SIPPlan.Status.ENDED:
+    if plan and plan.status != SIPPlan.Status.ENDED and confirmed_target_reached(plan):
         plan.status = SIPPlan.Status.ENDED
         plan.save(update_fields=["status", "updated_at"])
 

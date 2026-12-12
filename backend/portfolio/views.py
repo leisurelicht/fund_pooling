@@ -5,20 +5,22 @@ from datetime import date, timedelta
 from typing import Any, cast
 
 from django.contrib.auth.models import User
+from django.core.paginator import Paginator
 from django.db import models, transaction
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import generics, permissions, status
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.utils.urls import remove_query_param
 from rest_framework.views import APIView
 
 from portfolio.domain.ledger import CENT, load_ledger
-from portfolio.domain.ledger_writes import lock_book
+from portfolio.domain.ledger_writes import LedgerConflict, lock_book
 from portfolio.domain.position import (
     PositionRow,
     PositionTotals,
@@ -27,6 +29,7 @@ from portfolio.domain.position import (
     position_totals,
 )
 from portfolio.domain.returns import ledger_return
+from portfolio.domain.sip_quota import adopt_legacy_slots, confirmed_target_reached
 from portfolio.domain.sips import PlanRow
 from portfolio.domain.snapshots import current_return, recalculate_range
 from portfolio.domain.valuation import Calendar
@@ -49,13 +52,16 @@ from portfolio.serializers import (
     PositionSerializer,
     PositionTotalsSerializer,
     RecalculateResultSerializer,
+    SIPCreateSerializer,
     SIPPlanFilterSerializer,
     SIPPlanSerializer,
+    SIPTermsSerializer,
     SnapshotRangeSerializer,
     SnapshotSerializer,
     SummarySerializer,
     SyncPricesResponseSerializer,
 )
+from portfolio.transaction_confirm import fingerprint
 from portfolio.transaction_entry import TransactionCreateView
 from portfolio.transaction_list import TransactionFilters, TransactionListRowSerializer
 
@@ -583,15 +589,65 @@ class LedgerPagination(PageNumberPagination):
 class SIPPlanPagination(LedgerPagination):
     """在定投分页契约中声明整个筛选结果的状态。"""
 
+    def get_page_number(self, request: Request, paginator: "Paginator[PlanRow]") -> int | str:
+        """Find a saved card only within the owner's already filtered and sorted result."""
+        locate = request.query_params.get("locate")
+        if locate is not None:
+            target = serializers.IntegerField(min_value=1).run_validation(locate)
+            if self.page_query_param in request.query_params:
+                return super().get_page_number(request, paginator)
+            for index, row in enumerate(paginator.object_list):
+                if row.plan.pk == target:
+                    return 1 + index // paginator.per_page
+        return super().get_page_number(request, paginator)
+
+    def get_paginated_response(self, data: Any) -> Response:
+        """Return the located page and ordinary links for subsequent browsing."""
+        response = super().get_paginated_response(data)
+        assert self.request is not None and self.page is not None
+        if "locate" in self.request.query_params:
+            response.data["page"] = self.page.number
+            for key in ("next", "previous"):
+                if link := response.data[key]:
+                    response.data[key] = remove_query_param(link, "locate")
+        return response
+
     def get_paginated_response_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         """在标准分页字段外描述 all_ended。"""
         result = super().get_paginated_response_schema(schema)
+        result["properties"]["page"] = {"type": "integer", "description": "定位卡片时的页码"}
         result["required"].append("all_ended")
         result["properties"]["all_ended"] = {
             "type": "boolean",
             "description": "当前账本中匹配筛选条件的计划非空且全部已结束。",
         }
         return result
+
+
+def sip_plan_rows(user: User) -> models.QuerySet[SIPPlan]:
+    """Load only this book's plans, with the same facts for list and write responses."""
+    plans = SIPPlan.objects.filter(user=user, channel__user=user)
+    deductions = Transaction.objects.filter(
+        user=user,
+        type=Transaction.Type.BUY,
+        venue=Transaction.Venue.OTC,
+        source=Transaction.Source.SIP,
+    ).only(
+        "sip_plan_id",
+        "status",
+        "trade_date",
+        "failed_on",
+        "effective_application_date",
+        "confirmed_amount",
+        "amount",
+    )
+    return plans.select_related("asset", "channel").prefetch_related(
+        "asset__rules",
+        "past_schedules",
+        models.Prefetch(
+            "transactions", queryset=deductions.order_by().prefetch_related("status_changes")
+        ),
+    )
 
 
 class SIPPlanListView(generics.ListAPIView[Any]):
@@ -604,36 +660,23 @@ class SIPPlanListView(generics.ListAPIView[Any]):
     def get_queryset(self) -> models.QuerySet[SIPPlan]:
         """先按当前用户、资产和渠道限制计划，再批量取得相关公告和扣款。"""
         user = _current_user(self.request)
-        plans = SIPPlan.objects.filter(user=user, channel__user=user)
+        plans = sip_plan_rows(user)
         filters = SIPPlanFilterSerializer(data=self.request.query_params)
         filters.is_valid(raise_exception=True)
         if code := filters.validated_data.get("asset_code"):
             plans = plans.filter(asset__code=code)
         if channel := filters.validated_data.get("channel_id"):
             plans = plans.filter(channel_id=channel)
-        deductions = Transaction.objects.filter(
-            user=user,
-            type=Transaction.Type.BUY,
-            venue=Transaction.Venue.OTC,
-            source=Transaction.Source.SIP,
-        ).only(
-            "sip_plan_id",
-            "status",
-            "trade_date",
-            "failed_on",
-            "effective_application_date",
-            "confirmed_amount",
-            "amount",
-        )
-        return plans.select_related("asset", "channel").prefetch_related(
-            "asset__rules",
-            "past_schedules",
-            models.Prefetch(
-                "transactions", queryset=deductions.order_by().prefetch_related("status_changes")
-            ),
-        )
+        if key := filters.validated_data.get("create_request_id"):
+            plans = plans.filter(create_request_id=key)
+        return plans
 
-    @extend_schema(parameters=[SIPPlanFilterSerializer])
+    @extend_schema(
+        parameters=[
+            SIPPlanFilterSerializer,
+            OpenApiParameter("locate", int, description="定位计划所在页"),
+        ]
+    )
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """对全部匹配计划按状态、实际下次扣款日和 ID 稳定排序后分页。"""
         today = timezone.localdate()
@@ -653,6 +696,95 @@ class SIPPlanListView(generics.ListAPIView[Any]):
             row.plan.status == SIPPlan.Status.ENDED for row in rows
         )
         return response
+
+    @extend_schema(
+        request=SIPCreateSerializer,
+        parameters=[OpenApiParameter("Idempotency-Key", str, OpenApiParameter.HEADER)],
+        responses={201: SIPPlanSerializer, 200: SIPPlanSerializer},
+    )
+    @transaction.atomic
+    def post(self, request: Request) -> Response:
+        """Create one plan per submitted intent, including when the response was lost."""
+        user = lock_book(_current_user(request).pk)
+        inputs = SIPCreateSerializer(data=request.data)
+        inputs.is_valid(raise_exception=True)
+        fields = dict(inputs.validated_data)
+        key = None
+        signature = ""
+        if "Idempotency-Key" in request.headers:
+            key = serializers.UUIDField().run_validation(request.headers["Idempotency-Key"])
+            signature = fingerprint(fields)
+            prior = SIPPlan.objects.filter(user=user, create_request_id=key).first()
+            if prior:
+                if prior.create_fingerprint != signature:
+                    raise LedgerConflict("该次新建请求已经保存，请重新核对计划")
+                return sip_plan_response(user, prior.pk)
+        asset = Asset.objects.select_for_update().filter(code=fields.pop("asset_code")).first()
+        if asset is None or asset.status == Asset.Status.LIQUIDATED:
+            raise ValidationError({"asset_code": "请选择尚未清盘的资产"})
+        channel = Channel.objects.filter(
+            pk=fields.pop("channel_id"), user=user, is_archived=False
+        ).first()
+        if channel is None:
+            raise ValidationError({"channel_id": "请选择当前账本中未归档的渠道"})
+        plan = SIPPlan.objects.create(
+            user=user,
+            asset=asset,
+            channel=channel,
+            create_request_id=key,
+            create_fingerprint=signature,
+            **fields,
+        )
+        return sip_plan_response(user, plan.pk, status.HTTP_201_CREATED)
+
+
+def sip_plan_response(user: User, pk: int, code: int = status.HTTP_200_OK) -> Response:
+    """Re-read database-tracked terms and calculate the same card as the refreshed list."""
+    plan = get_object_or_404(sip_plan_rows(user), pk=pk)
+    return Response(
+        SIPPlanSerializer(PlanRow.from_plan(plan, timezone.localdate())).data, status=code
+    )
+
+
+class SIPPlanUpdateView(APIView):
+    """Change future plan terms while preserving its identity and existing deductions."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        request=SIPTermsSerializer,
+        parameters=[OpenApiParameter("X-SIP-Plan-Version", str, OpenApiParameter.HEADER)],
+        responses={200: SIPPlanSerializer},
+    )
+    @transaction.atomic
+    def patch(self, request: Request, pk: int) -> Response:
+        """Validate and apply a partial edit against the locked plan and current ledger."""
+        user = lock_book(_current_user(request).pk)
+        plan = get_object_or_404(
+            SIPPlan.objects.select_for_update(of=("self",)), pk=pk, user=user, channel__user=user
+        )
+        if "X-SIP-Plan-Version" in request.headers:
+            reviewed = serializers.DateTimeField().run_validation(
+                request.headers["X-SIP-Plan-Version"]
+            )
+            if reviewed != plan.updated_at:
+                raise LedgerConflict("计划已更新，请关闭浮层后重新核对")
+        if plan.status == SIPPlan.Status.ENDED:
+            raise ValidationError({"detail": "已结束的计划不能修改"})
+        inputs = SIPTermsSerializer(plan, data=request.data, partial=True)
+        inputs.is_valid(raise_exception=True)
+        changes = {k: v for k, v in inputs.validated_data.items() if getattr(plan, k) != v}
+        if changes:
+            target_changed = bool({"end_type", "end_count"} & changes.keys())
+            if target_changed:
+                adopt_legacy_slots(plan)
+            for field, value in changes.items():
+                setattr(plan, field, value)
+            if target_changed and confirmed_target_reached(plan):
+                plan.status = SIPPlan.Status.ENDED
+                changes["status"] = plan.status
+            plan.save(update_fields=[*changes, "updated_at"])
+        return sip_plan_response(user, pk)
 
 
 class TransactionPagination(LedgerPagination):

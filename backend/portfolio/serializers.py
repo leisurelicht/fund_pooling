@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from rest_framework import serializers
 
 from portfolio.domain.applications import expected_confirm_date
-from portfolio.domain.sips import PlanRow
+from portfolio.domain.sips import DAYS_PER_WEEK, LAST_MONTHLY_DAY, PlanRow
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, SIPPlan, Transaction
 
 TWO_DECIMAL_PERCENT_PATTERN = r"^-?[0-9]+\.[0-9]{2}$"
@@ -324,16 +326,87 @@ class SnapshotSerializer(serializers.ModelSerializer[DailySnapshot]):
 
 
 class SIPPlanFilterSerializer(serializers.Serializer[Any]):
-    """补记录入以资产代码和计划所属渠道定位历史计划。"""
+    """补记录入按资产和渠道筛选。保存后可按 ID 打开卡片所在页。"""
 
     asset_code = serializers.CharField(required=False, max_length=8)
     channel_id = serializers.IntegerField(required=False, min_value=1)
+    create_request_id = serializers.UUIDField(required=False)
+
+
+class SIPTermsSerializer(serializers.Serializer[SIPPlan]):
+    """Validate editable terms against the plan version locked by the caller."""
+
+    amount = serializers.DecimalField(14, 2, min_value=Decimal("0.01"))
+    frequency = serializers.ChoiceField(choices=SIPPlan.Frequency.choices)
+    deduction_day = serializers.IntegerField(required=False, allow_null=True)
+    on_non_trading = serializers.ChoiceField(
+        choices=SIPPlan.OnNonTrading.choices, default=SIPPlan.OnNonTrading.POSTPONE
+    )
+    end_type = serializers.ChoiceField(choices=SIPPlan.EndType.choices)
+    end_count = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=2**31 - 1
+    )
+    end_date = SnapshotRangeDateField(required=False, allow_null=True)
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        """Reject unexpected writes and discard both inapplicable daily inputs before parsing."""
+        if isinstance(data, Mapping):
+            if unknown := data.keys() - self.fields.keys():
+                raise serializers.ValidationError(dict.fromkeys(unknown, "不允许写入此字段"))
+            if not data:
+                raise serializers.ValidationError("请提交计划字段")
+            if data.get("frequency", getattr(self.instance, "frequency", None)) == "daily":
+                data = {key: data[key] for key in data}
+                data.update(deduction_day=None, on_non_trading="postpone")
+        return super().to_internal_value(data)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """Validate partial changes with stored companion fields, clearing obsolete end terms."""
+
+        def value(key: str) -> Any:
+            return attrs.get(key, getattr(self.instance, key, None))
+
+        frequency = value("frequency")
+        if frequency != SIPPlan.Frequency.DAILY:
+            limit = LAST_MONTHLY_DAY if frequency == SIPPlan.Frequency.MONTHLY else DAYS_PER_WEEK
+            day = value("deduction_day")
+            if day is None or not 1 <= day <= limit:
+                raise serializers.ValidationError(
+                    {"deduction_day": f"扣款日须在 1 至 {limit} 之间"}
+                )
+        end_type = value("end_type")
+        for field, mode in (("end_count", "by_count"), ("end_date", "by_date")):
+            if end_type == mode:
+                if value(field) is None:
+                    raise serializers.ValidationError({field: "请填写所选结束条件"})
+            elif attrs.get(field) is not None:
+                raise serializers.ValidationError({field: "与所选结束条件不匹配"})
+            else:
+                attrs[field] = None
+        if end_type == "by_date" and value("end_date") < value("start_date"):
+            raise serializers.ValidationError({"end_date": "截止日不能早于起始日"})
+        return attrs
+
+
+class SIPCreateSerializer(SIPTermsSerializer):
+    """Creation also binds the asset, owner channel and original cycle anchor."""
+
+    asset_code = serializers.CharField(max_length=8)
+    channel_id = serializers.IntegerField(min_value=1)
+    start_date = SnapshotRangeDateField()
+
+    def validate_start_date(self, value: date) -> date:
+        """Accept historical starts from the ledger's supported lower bound."""
+        if value < date(2000, 1, 1):
+            raise serializers.ValidationError("起始日不能早于 2000-01-01")
+        return value
 
 
 class SIPPlanSerializer(serializers.Serializer[PlanRow]):
     """定投列表，资产币种下的金额统一返回字符串。"""
 
     id = serializers.IntegerField(source="plan.pk")
+    version = serializers.DateTimeField(source="plan.updated_at")
     asset_code = serializers.CharField(source="plan.asset.code")
     asset_name = serializers.CharField(source="plan.asset.name")
     currency = serializers.CharField(source="plan.asset.currency")

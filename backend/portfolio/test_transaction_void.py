@@ -739,8 +739,8 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
     def migrated_paid_chain(self) -> tuple[Transaction, Transaction, Transaction, int]:
         """Create B→A→C and the A/C two-payment statement using only 0008 tables."""
         old = [("portfolio", "0008_receipt_request_fingerprint")]
-        latest = [("portfolio", "0009_reconciliation_result")]
         executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
         executor.migrate(old)
         apps = executor.loader.project_state(old).apps
         old_order = apps.get_model("portfolio", "Transaction")

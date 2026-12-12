@@ -17,6 +17,8 @@ import type {
   PositionsResponse,
   RecalculateResult,
   SIPPlan,
+  SIPPlanInput,
+  SIPPlanTerms,
   SIPPlansResponse,
   SnapshotRange,
   Summary,
@@ -156,6 +158,8 @@ export async function deleteChannel(_id: number): Promise<void> {
 // ---------- 定投 ----------
 
 export interface SipPlanQuery {
+  create_request_id?: string
+  locate?: number
   asset_code?: string
   channel_id?: number
   page?: number
@@ -171,24 +175,25 @@ export function fetchSipPlans(query: SipPlanQuery = {}): Promise<SIPPlansRespons
   return request(`/portfolio/sip-plans/${qs ? '?' + qs : ''}`)
 }
 
-export async function createSipPlan(
-  _payload: Record<string, unknown>,
-): Promise<SIPPlan> {
-  return request('/portfolio/sip-plans/', { method: 'POST', body: JSON.stringify(_payload) })
+export function createSipPlan(payload: SIPPlanInput, key: string): Promise<SIPPlan> {
+  return request('/portfolio/sip-plans/', {
+    method: 'POST', body: JSON.stringify(payload), headers: { 'Idempotency-Key': key },
+  })
 }
 
-export async function updateSipPlan(
-  _id: number,
-  _payload: Record<string, unknown>,
-): Promise<SIPPlan> {
-  return request(`/portfolio/sip-plans/${_id}/`, { method: 'PATCH', body: JSON.stringify(_payload) })
+export function updateSipPlan(id: number, terms: Partial<SIPPlanTerms>, version: string): Promise<SIPPlan> {
+  return request(`/portfolio/sip-plans/${id}/`, {
+    method: 'PATCH', body: JSON.stringify(terms), headers: { 'X-SIP-Plan-Version': version },
+  })
 }
 
 // ---------- 资产 ----------
 
-export async function searchAssets(q: string): Promise<Paginated<Asset>> {
-  const qs = q ? `?q=${encodeURIComponent(q)}` : ''
-  return request(`/portfolio/assets/${qs}`)
+export async function searchAssets(q: string, page = 1): Promise<Paginated<Asset>> {
+  const params = new URLSearchParams()
+  if (q) params.set('q', q)
+  if (page > 1) params.set('page', String(page))
+  return request(`/portfolio/assets/${params.size ? '?' + params : ''}`)
 }
 
 export async function createAsset(payload: Record<string, unknown>): Promise<Asset> {

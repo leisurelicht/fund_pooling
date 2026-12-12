@@ -255,12 +255,14 @@ export interface Summary {
 export type SipFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly'
 
 export interface SIPPlansResponse extends Paginated<SIPPlan> {
+  page?: number
   /** 当前用户匹配筛选的全部计划非空且均为已结束。 */
   all_ended: boolean
 }
 
 export interface SIPPlan {
   id: number
+  version: string
   asset_code: string
   asset_name: string
   currency: Currency
@@ -283,6 +285,11 @@ export interface SIPPlan {
   last_skip_reason: string | null
   last_skip_scheduled_date: string | null
 }
+
+export type SIPPlanTerms = Pick<SIPPlan,
+  'amount' | 'frequency' | 'deduction_day' | 'on_non_trading' | 'end_type' | 'end_count' | 'end_date'
+>
+export type SIPPlanInput = SIPPlanTerms & Pick<SIPPlan, 'asset_code' | 'channel_id' | 'start_date'>
 
 // ---------- 渠道 ----------
 

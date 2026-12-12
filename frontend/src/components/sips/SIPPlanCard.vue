@@ -4,10 +4,11 @@ import type { SIPPlan } from '@/types/portfolio'
 import { frequencyLabel, planMoney, statusLabel } from './planDisplay'
 
 defineProps<{ plan: SIPPlan }>()
+defineEmits<{ edit: [plan: SIPPlan] }>()
 </script>
 
 <template>
-  <article class="sip-plan" :class="{ 'sip-plan--ended': plan.status === 'ended' }">
+  <article :id="`sip-plan-${plan.id}`" tabindex="-1" class="sip-plan" :class="{ 'sip-plan--ended': plan.status === 'ended' }">
     <header>
       <h3 :title="plan.asset_name">{{ plan.asset_name }}</h3>
       <span class="channel" :title="plan.channel_name">{{ plan.channel_name }}</span>
@@ -18,7 +19,7 @@ defineProps<{ plan: SIPPlan }>()
       <span class="status" :class="`status--${plan.status}`">{{ statusLabel[plan.status] }}</span>
       <div v-if="plan.status !== 'ended'" class="actions">
         <button type="button" class="ghost-button" disabled>{{ plan.status === 'active' ? '暂停' : '恢复' }}</button>
-        <button type="button" class="ghost-button" disabled>修改</button>
+        <button type="button" class="ghost-button" @click="$emit('edit', plan)">修改</button>
         <button type="button" class="ghost-button" disabled>结束</button>
       </div>
     </footer>
