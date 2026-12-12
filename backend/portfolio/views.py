@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from typing import Any, cast
 
 from django.contrib.auth.models import User
-from django.db import models
+from django.db import models, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from portfolio.domain.ledger import CENT, load_ledger
+from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.position import (
     PositionRow,
     PositionTotals,
@@ -91,11 +92,12 @@ class AssetListCreateView(generics.ListCreateAPIView[Asset]):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self) -> models.QuerySet[Asset, Asset]:
-        """按搜索词过滤。"""
+        """精确代码排在所有模糊结果之前，其余结果按代码稳定分页。"""
         qs = Asset.objects.all()
-        q = self.request.query_params.get("q")
+        q = self.request.query_params.get("q", "").strip()
         if q:
-            qs = qs.filter(models.Q(code__icontains=q) | models.Q(name__icontains=q))
+            matches = qs.filter(models.Q(code__icontains=q) | models.Q(name__icontains=q))
+            return matches.order_by(models.Case(models.When(code=q, then=0), default=1), "code")
         return qs.order_by("code")
 
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
@@ -106,7 +108,14 @@ class AssetListCreateView(generics.ListCreateAPIView[Asset]):
                 {"detail": f"资产代码 {code} 已存在"},
                 status=status.HTTP_409_CONFLICT,
             )
-        return super().create(request, *args, **kwargs)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        fields = dict(serializer.validated_data)
+        code = fields.pop("code")
+        asset, created = Asset.objects.get_or_create(code=code, defaults=fields)
+        if not created:
+            return Response({"detail": f"资产代码 {code} 已存在"}, status=status.HTTP_409_CONFLICT)
+        return Response(self.get_serializer(asset).data, status=status.HTTP_201_CREATED)
 
 
 class ChannelListCreateView(generics.ListCreateAPIView[Channel]):
@@ -126,6 +135,7 @@ class ChannelListCreateView(generics.ListCreateAPIView[Channel]):
             qs = qs.filter(is_archived=False)
         return qs.order_by("-is_default", "name")
 
+    @transaction.atomic
     def perform_create(  # type: ignore[override]
         self, serializer: ChannelSerializer
     ) -> None:
@@ -134,7 +144,7 @@ class ChannelListCreateView(generics.ListCreateAPIView[Channel]):
         ``is_default`` 可写但不由客户端决定（否则会撞唯一约束），因此强制先写
         false，再交给 ``_promote_default`` 补齐。
         """
-        user = _current_user(self.request)
+        user = lock_book(_current_user(self.request).pk)
         channel = serializer.save(user=user, is_default=False)
         promoted = _promote_default(user)
         if promoted is not None and promoted.pk == channel.pk:
@@ -157,6 +167,18 @@ class ChannelDetailView(generics.RetrieveUpdateDestroyAPIView[Channel]):
     def get_queryset(self) -> models.QuerySet[Channel, Channel]:
         """只返回当前用户的渠道。"""
         return Channel.objects.filter(user=_current_user(self.request))
+
+    @transaction.atomic
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Serialize archival and default changes with entries before reading the channel."""
+        lock_book(_current_user(request).pk)
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Check references and delete under the same owner lock as transaction creation."""
+        lock_book(_current_user(request).pk)
+        return super().destroy(request, *args, **kwargs)
 
     def perform_update(  # type: ignore[override]
         self, serializer: ChannelSerializer

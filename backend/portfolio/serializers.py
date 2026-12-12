@@ -7,6 +7,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from portfolio.domain.applications import expected_confirm_date
 from portfolio.domain.sips import PlanRow
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, SIPPlan, Transaction
 
@@ -75,6 +76,8 @@ class AssetSerializer(serializers.ModelSerializer[Asset]):
             "status",
         ]
         read_only_fields = ["status"]
+        # The create endpoint resolves competing inserts against the unique database key.
+        extra_kwargs: dict[str, Any] = {"code": {"validators": []}}
 
 
 class ChannelSerializer(serializers.ModelSerializer[Channel]):
@@ -229,6 +232,14 @@ class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
     currency = serializers.CharField(source="asset.currency")
     channel_name = serializers.CharField(source="channel.name")
 
+    expected_confirm_date = serializers.SerializerMethodField()
+
+    def get_expected_confirm_date(self, obj: Transaction) -> date | None:
+        """Estimate pending subscription confirmation from its effective application date."""
+        if obj.type == "buy" and obj.venue == "otc" and obj.status == "pending":
+            return expected_confirm_date(obj.asset, obj.effective_application_date)
+        return None
+
     class Meta:
         """Transaction facts used by the entry confirmation and asset detail."""
 
@@ -254,6 +265,8 @@ class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
             "notes",
             "confirm_date",
             "sip_plan_id",
+            "effective_application_date",
+            "expected_confirm_date",
             "confirmed_amount",
             "net_proceeds",
             "transfer_group",

@@ -1,7 +1,7 @@
 """Replay channel-level cost pools before valuing individual or combined positions."""
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -286,6 +286,15 @@ def _transfer_destinations(events: list[Settlement]) -> dict[int, Settlement]:
     return destinations
 
 
+def paired_settlements(ledger: Ledger) -> Iterator[tuple[Settlement, Settlement | None]]:
+    """Yield paired transfers together at the same position for cost and share replay."""
+    destinations = _transfer_destinations(ledger.settlements)
+    incoming_ids = {leg.order.pk for leg in destinations.values()}
+    for event in ledger.settlements:
+        if event.order.pk not in incoming_ids:
+            yield event, destinations.get(event.order.pk)
+
+
 def _replay_balances(ledger: Ledger) -> list[Balance]:
     """Apply both legs of each transfer at the outgoing leg's place in the replay."""
     buckets: dict[tuple[int, int, str], Balance] = {}
@@ -300,12 +309,7 @@ def _replay_balances(ledger: Ledger) -> list[Balance]:
             buckets[key].first_day = min(buckets[key].first_day, tx.trade_date)
         return buckets[key]
 
-    destinations = _transfer_destinations(ledger.settlements)
-    incoming_ids = {leg.order.pk for leg in destinations.values()}
-    for event in ledger.settlements:
-        if event.order.pk in incoming_ids:
-            continue
-        incoming = destinations.get(event.order.pk)
+    for event, incoming in paired_settlements(ledger):
         balance_for(event).apply(event, balance_for(incoming) if incoming is not None else None)
     for key, balance in buckets.items():
         balance.reserved = ledger.reserved_shares.get(key, ZERO)

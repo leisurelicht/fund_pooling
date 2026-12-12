@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import RecordEntry from '@/components/overview/RecordEntry.vue'
 import AppTopbar from '@/components/app/AppTopbar.vue'
 import { logout } from '@/auth/session'
 
@@ -26,6 +27,7 @@ async function handleLogout() {
 <template>
   <div v-if="showChrome" class="app-layout">
     <AppTopbar :logging-out="loggingOut" @logout="handleLogout" />
+    <RecordEntry />
     <main class="app-main">
       <router-view />
     </main>

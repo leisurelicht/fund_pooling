@@ -127,7 +127,9 @@
 
 2026-12-12，在隔离 PostgreSQL 17.12 上用 Chrome 访问生产构建，通过实际 HTTP 请求核对设置页与数据库结果。第二轮独立复审通过。
 
-登录用户向 `POST /api/portfolio/snapshots/recalculate/` 提交 `from_date` 和 `to_date`。接口返回写入日期 `recalculated`、含日期和原因的 `skipped` 及含首尾的总天数 `total`。设置页默认从上海日期的 30 天前选至今天。04 步 3 负责在补录成功后计算受影响区间并显示链接，目标为 `/settings?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD`。用户可以调整日期，二次确认后才发送重算请求。
+登录用户向 `POST /api/portfolio/snapshots/recalculate/` 提交 `from_date` 和 `to_date`。接口返回写入日期 `recalculated`、含日期和原因的 `skipped` 及含首尾的总天数 `total`。设置页默认从上海日期的 30 天前选至今天。04 步 1 在新建历史交易后给出建议区间，04 步 3 将接入实际确认和失败结果。链接目标为 `/settings?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD`。用户可以调整日期，二次确认后才发送重算请求。
+
+04 步 1 联调中，按成交汇率 6.5 补记 300 USD 后，从回执进入设置页并确认重算，该日在途更新为 1,950 CNY。对相距超过 365 天的两张受影响快照，回执按时间顺序分别给出可执行区间。打开各自窗口再取消，原快照及记录数均保持不变。[创建交易验收记录](04-transactions.md#步-1-验收记录)
 
 每次区间重算额外占用一个短期 PostgreSQL 连接，先按顺序取得行情共享锁和当前用户行锁。主连接随后开启可重复读事务，区间内每一天都能看到同一版本的流水、回单、价格和汇率。每个日期使用一个保存点，事务提交后释放锁和额外连接。
 

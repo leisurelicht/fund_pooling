@@ -2,7 +2,8 @@
 
 from django.urls import path
 
-from portfolio.corporate_actions import CorporateActionCreateView, HoldingOptionsView
+from portfolio.corporate_actions import HoldingOptionsView
+from portfolio.transaction_entry import EntryRateView, TransactionCreateView
 from portfolio.views import (
     AssetDetailView,
     AssetListCreateView,
@@ -27,7 +28,8 @@ urlpatterns = [
     path("assets/", AssetListCreateView.as_view(), name="asset-list"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
     path("assets/<str:code>/", AssetDetailView.as_view(), name="asset-detail"),
-    path("transactions/", CorporateActionCreateView.as_view(), name="transaction-create"),
+    path("transactions/", TransactionCreateView.as_view(), name="transaction-create"),
+    path("transactions/entry-rate/", EntryRateView.as_view(), name="entry-rate"),
     path("transactions/holding-options/", HoldingOptionsView.as_view(), name="holding-options"),
     path("channels/", ChannelListCreateView.as_view(), name="channel-list"),
     path("channels/<int:pk>/", ChannelDetailView.as_view(), name="channel-detail"),

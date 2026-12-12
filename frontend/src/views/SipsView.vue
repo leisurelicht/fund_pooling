@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { watch } from 'vue'
+import { ledgerRevision } from '@/composables/useRecordEntry'
 import { useSIPPlans } from '@/composables/useSIPPlans'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { frequencyLabel, statusLabel } from '@/components/sips/planDisplay'
 
 const { result, page, loading, error, load, retry } = useSIPPlans()
+watch(ledgerRevision, () => { void load(page.value) })
 </script>
 
 <template>

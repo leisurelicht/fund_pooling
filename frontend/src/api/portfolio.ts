@@ -3,6 +3,7 @@ import type {
   Asset,
   AssetDetail,
   HoldingOption,
+  TransactionInput,
   Channel,
   Paginated,
   PositionsResponse,
@@ -58,10 +59,13 @@ export function fetchHoldingOptions(date: string): Promise<HoldingOption[]> {
   return request(`/portfolio/transactions/holding-options/?${params}`)
 }
 
-export async function createTransaction(
-  _payload: Record<string, unknown>,
-): Promise<Transaction> {
-  return request('/portfolio/transactions/', { method: 'POST', body: JSON.stringify(_payload) })
+export function fetchEntryRate(currency: string, day: string): Promise<{ fx_rate: string | null }> {
+  const params = new URLSearchParams({ currency, trade_date: day })
+  return request(`/portfolio/transactions/entry-rate/?${params}`)
+}
+
+export function createTransaction(payload: TransactionInput): Promise<Transaction> {
+  return request('/portfolio/transactions/', { method: 'POST', body: JSON.stringify(payload) })
 }
 
 export async function confirmTransaction(

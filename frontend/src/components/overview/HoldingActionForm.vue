@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
 import { createTransaction, fetchHoldingOptions } from '@/api/portfolio'
-import type { HoldingAction, HoldingOption } from '@/types/portfolio'
-import { actionPayload, createRequestId, suggestedRate } from './holdingAction'
+import type { HoldingAction, HoldingOption, Transaction } from '@/types/portfolio'
+import { actionPayload, suggestedRate } from './holdingAction'
 
-const props = defineProps<{ kind: HoldingAction }>()
-const emit = defineEmits<{ saved: []; cancel: []; busy: [value: boolean] }>()
+const props = defineProps<{ kind: HoldingAction; requestId: string }>()
+const emit = defineEmits<{ saved: [row: Transaction]; cancel: []; busy: [value: boolean] }>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const fields = reactive({ date: today, amount: '', shares: '', nav: '', rate: '', notes: '' })
 const rows = ref<HoldingOption[]>([])
@@ -13,7 +13,6 @@ const selected = ref<HoldingOption | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const requestId = createRequestId()
 
 watch(() => fields.date, async (day, _, onCleanup) => {
   let current = true
@@ -45,8 +44,8 @@ async function submit() {
   emit('busy', true)
   error.value = ''
   try {
-    await createTransaction(actionPayload(props.kind, selected.value, fields, requestId))
-    emit('saved')
+    const row = await createTransaction(actionPayload(props.kind, selected.value, fields, props.requestId))
+    emit('saved', row)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败'
   } finally {
@@ -60,14 +59,15 @@ async function submit() {
   <form @submit.prevent="submit">
     <fieldset :disabled="saving">
       <label>交易日期<input v-model="fields.date" type="date" :max="today" required /></label>
-      <label>持仓
-        <select v-model="selected" :disabled="loading || !rows.length" required>
+      <div class="holding-field">
+        <label for="re-holding">持仓</label>
+        <select id="re-holding" v-model="selected" :disabled="loading || !rows.length" required>
           <option :value="null" disabled>{{ loading ? '正在读取持仓…' : rows.length ? '选择持仓' : '当日没有持仓' }}</option>
           <option v-for="row in rows" :key="JSON.stringify([row.asset_code, row.channel_id, row.venue])" :value="row">
             {{ row.asset_name }}（{{ row.asset_code }}）· {{ row.channel_name }} · {{ row.venue === 'exchange' ? '场内' : '场外' }} · {{ row.currency }}
           </option>
         </select>
-      </label>
+      </div>
       <template v-if="selected">
         <label v-if="kind !== 'share_adjustment'">分红金额（{{ selected.currency }}）
           <input v-model="fields.amount" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" required />
@@ -95,7 +95,7 @@ async function submit() {
 
 <style scoped>
 fieldset { display: grid; gap: 16px; padding: 0 0 12px; margin: 0; border: 0; min-width: 0; }
-label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; }
+.holding-field, label { display: grid; gap: 6px; color: var(--text-muted); font-size: 13px; }
 input, select, textarea, button { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-strong); font: inherit; }
 .actions { display: flex; gap: 10px; }
 button { flex: 1; cursor: pointer; }

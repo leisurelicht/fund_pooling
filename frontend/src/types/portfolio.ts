@@ -34,7 +34,30 @@ export type TransactionType =
   | 'buy' | 'sell' | 'cash_dividend' | 'reinvest_dividend'
   | 'share_adjustment' | 'opening_balance' | 'transfer_out' | 'transfer_in'
 
+export interface TransactionInput {
+  type: Exclude<TransactionType, 'transfer_in' | 'transfer_out'>
+  asset_code: string
+  channel_id: number
+  venue: Venue
+  trade_date: string
+  amount?: string
+  shares?: string
+  nav?: string
+  fee?: string | null
+  fx_rate?: string
+  notes?: string | null
+  realized_gain?: string
+  sip_plan_id?: number
+  client_request_id?: string
+  effective_application_date?: string
+  submitted_at?: string
+}
+
 export interface Transaction {
+  currency: Currency
+  effective_application_date?: string | null
+  expected_confirm_date?: string | null
+  recalculate_ranges?: SnapshotRange[]
   id: number
   asset_code: string
   asset_name: string
@@ -194,6 +217,7 @@ export interface PositionTotals {
 export type HoldingAction = 'cash_dividend' | 'reinvest_dividend' | 'share_adjustment'
 
 export interface HoldingOption {
+  available_shares: string
   asset_code: string
   asset_name: string
   channel_id: number
