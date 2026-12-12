@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchSipPlans, updateSipPlan } from '@/api/portfolio'
 import { session } from '@/auth/session'
+import { isCalendarNoticeDismissed, setCalendarNoticeDismissed } from '@/components/sips/calendarNotice'
 import { pendingCreate, rememberCreate, type SIPCreateAttempt } from '@/components/sips/createRecovery'
 import { ledgerRevision } from '@/composables/useRecordEntry'
 import { useSIPPlans } from '@/composables/useSIPPlans'
@@ -19,6 +20,7 @@ const dueNoticeDismissed = ref(false)
 const editing = ref<SIPPlan | null>(null)
 const formOpen = ref(false)
 const userId = session.user!.id
+const calendarNoticeDismissed = ref(isCalendarNoticeDismissed(userId))
 const pending = ref(pendingCreate(userId))
 const recovered = ref<SIPPlan | null>(null)
 const recovering = ref(false)
@@ -37,6 +39,11 @@ const statusIssues = reactive(new Map<number, StatusIssue>())
 let mounted = true
 let navigation = 0
 let focusTarget: number | null = null
+
+function dismissCalendarNotice() {
+  calendarNoticeDismissed.value = true
+  setCalendarNoticeDismissed(userId)
+}
 
 function advanceNavigation() {
   stayOnPage()
@@ -191,6 +198,10 @@ watch(() => result.value?.due_plan_count, () => { dueNoticeDismissed.value = fal
       <h2>定投计划</h2>
       <button v-if="result && (result.count || !showEmptyGuide)" type="button" class="ghost-button" @click="openForm()">新建计划</button>
     </header>
+    <div v-if="result?.calendar_expired && !calendarNoticeDismissed" class="calendar-notice">
+      <span role="status">交易日历需升级，当前按工作日判断</span>
+      <button type="button" class="ghost-button" aria-label="关闭交易日历提示" @click="dismissCalendarNotice">关闭</button>
+    </div>
     <p v-if="statusMessage" class="notice" role="status">{{ statusMessage }}</p>
     <div v-for="[id, issue] in statusIssues" :key="id" class="notice" role="status">
       {{ issue.message }} {{ issue.verification }}
@@ -241,6 +252,12 @@ h2 { margin: 0; color: var(--text-strong); font-size: 24px; }
 .sip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 .notice { margin: 0 0 12px; }
 .notice, nav span { color: var(--text-muted); font-size: 13px; }
+.calendar-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px; margin-bottom: 12px; border-radius: 8px;
+  background: var(--accent-soft); color: var(--text-strong);
+}
+.calendar-notice button { flex-shrink: 0; }
 .due-notice {
   display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 12px; margin-bottom: 12px;
   border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-soft);

@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import remove_query_param
 from rest_framework.views import APIView
 
+from portfolio.domain import is_trading_day
 from portfolio.domain.ledger import CENT, load_ledger
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book
 from portfolio.domain.position import (
@@ -32,7 +33,7 @@ from portfolio.domain.returns import ledger_return
 from portfolio.domain.sip_quota import adopt_legacy_slots, confirmed_target_reached
 from portfolio.domain.sips import PlanRow, sip_plan_rows
 from portfolio.domain.snapshots import current_return, recalculate_range
-from portfolio.domain.valuation import Calendar
+from portfolio.domain.valuation import SHANGHAI, Calendar
 from portfolio.models import (
     Asset,
     AssetPrice,
@@ -616,7 +617,11 @@ class SIPPlanPagination(LedgerPagination):
         """描述分页前的全量计划状态和到期未确认计划数。"""
         result = super().get_paginated_response_schema(schema)
         result["properties"]["page"] = {"type": "integer", "description": "定位卡片时的页码"}
-        result["required"].extend(("all_ended", "due_plan_count"))
+        result["required"].extend(("all_ended", "due_plan_count", "calendar_expired"))
+        result["properties"]["calendar_expired"] = {
+            "type": "boolean",
+            "description": "上海当前业务日的中国交易日历是否降级为工作日判断。",
+        }
         result["properties"]["due_plan_count"] = {
             "type": "integer",
             "minimum": 0,
@@ -658,7 +663,7 @@ class SIPPlanListView(generics.ListAPIView[Any]):
     )
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """对全部匹配计划按状态、实际下次扣款日和 ID 稳定排序后分页。"""
-        today = timezone.localdate()
+        today = timezone.localdate(timezone=SHANGHAI)
         rows = [PlanRow.from_plan(plan, today) for plan in self.get_queryset()]
         status_order = {status: i for i, status in enumerate(SIPPlan.Status.values)}
         rows.sort(
@@ -675,6 +680,7 @@ class SIPPlanListView(generics.ListAPIView[Any]):
             row.plan.status == SIPPlan.Status.ENDED for row in rows
         )
         response.data["due_plan_count"] = sum(row.history.due_unconfirmed > 0 for row in rows)
+        response.data["calendar_expired"] = is_trading_day("CN", today, with_status=True).expired
         return response
 
     @extend_schema(
@@ -722,7 +728,8 @@ def sip_plan_response(user: User, pk: int, code: int = status.HTTP_200_OK) -> Re
     """Re-read database-tracked terms and calculate the same card as the refreshed list."""
     plan = get_object_or_404(sip_plan_rows(user), pk=pk)
     return Response(
-        SIPPlanSerializer(PlanRow.from_plan(plan, timezone.localdate())).data, status=code
+        SIPPlanSerializer(PlanRow.from_plan(plan, timezone.localdate(timezone=SHANGHAI))).data,
+        status=code,
     )
 
 
@@ -730,7 +737,7 @@ def set_sip_status(plan: SIPPlan, target: str) -> None:
     """Apply a status-only PATCH to the locked, nonterminal plan."""
     fields = ["status", "updated_at"]
     if target == SIPPlan.Status.ACTIVE:
-        today = timezone.localdate()
+        today = timezone.localdate(timezone=SHANGHAI)
         if plan.end_type == SIPPlan.EndType.BY_DATE and plan.end_date and plan.end_date < today:
             raise ValidationError({"detail": "已过计划截止日，无法恢复"})
         if confirmed_target_reached(plan):

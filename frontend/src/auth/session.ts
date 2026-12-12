@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { setCalendarNoticeDismissed } from '@/components/sips/calendarNotice'
 
 import {
   fetchMe,
@@ -34,9 +35,14 @@ export async function loadSession(force = false): Promise<void> {
   }
 }
 
-export async function login(identifier: string, password: string): Promise<void> {
-  session.user = (await loginApi(identifier, password)).user
+function startSession(user: User) {
+  setCalendarNoticeDismissed(null)
+  session.user = user
   session.loaded = true
+}
+
+export async function login(identifier: string, password: string): Promise<void> {
+  startSession((await loginApi(identifier, password)).user)
 }
 
 export async function logout(): Promise<void> {
@@ -52,11 +58,9 @@ export async function loginWithApple(
   idToken: string,
   fullName?: AppleFullName | null,
 ): Promise<void> {
-  session.user = (await loginAppleApi(idToken, fullName)).user
-  session.loaded = true
+  startSession((await loginAppleApi(idToken, fullName)).user)
 }
 
 export async function loginWithGoogle(credential: string): Promise<void> {
-  session.user = (await loginGoogleApi(credential)).user
-  session.loaded = true
+  startSession((await loginGoogleApi(credential)).user)
 }

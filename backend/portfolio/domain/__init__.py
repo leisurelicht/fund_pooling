@@ -1,14 +1,14 @@
 """交易日历：按市场判断某一天是否为交易日。
 
 CN 结合 chinesecalendar 和沪深交易所公告，US 按 NYSE 交易日历计算。
-数据包未覆盖的年份抛 CalendarExpiredError，由调用方决定提示升级还是降级——
-宁可明确失败，也不要把未知的节假日当成交易日静默算错。
+严格查询保留 CalendarExpiredError 契约。状态查询同时返回是否开市和是否按工作日降级。
 """
 
 from __future__ import annotations
 
 import datetime as dt
 from functools import lru_cache
+from typing import Literal, NamedTuple, overload
 
 from chinese_calendar import is_holiday  # type: ignore[import-untyped]
 
@@ -17,18 +17,35 @@ SUNDAY = 6
 DECEMBER = 12
 
 
-def is_trading_day(market: str, date: dt.date) -> bool:
-    """返回该市场在该日期是否为交易日。"""
-    if date.weekday() >= SATURDAY:
-        return False  # 周六/周日全球休市
+class TradingDay(NamedTuple):
+    """当日是否开市，以及中国日历是否已退回工作日规则。"""
 
-    if market == "CN":
-        return _is_cn_trading_day(date)
+    is_open: bool
+    expired: bool = False
+
+
+@overload
+def is_trading_day(market: str, date: dt.date, *, with_status: Literal[True]) -> TradingDay: ...
+
+
+@overload
+def is_trading_day(market: str, date: dt.date, *, with_status: Literal[False] = False) -> bool: ...
+
+
+def is_trading_day(market: str, date: dt.date, *, with_status: bool = False) -> bool | TradingDay:
+    """严格模式返回布尔值；状态模式在数据包越界时返回工作日判断和降级标记。"""
+    weekday = date.weekday() < SATURDAY
     if market == "US":
-        return date not in NYSE_SPECIAL_CLOSURES and _is_us_trading_day(date)
-
-    # 未知市场退回 CN 规则
-    return _is_cn_trading_day(date)
+        result = TradingDay(
+            weekday and date not in NYSE_SPECIAL_CLOSURES and _is_us_trading_day(date)
+        )
+    else:
+        result = _cn_trading_day(date)
+    if with_status:
+        return result
+    if result.expired and weekday:
+        raise CalendarExpiredError(f"chinesecalendar 不覆盖 {date.year} 年，请升级依赖")
+    return result.is_open
 
 
 # ---------------------------------------------------------------------------
@@ -56,13 +73,14 @@ class CalendarExpiredError(RuntimeError):
 
 
 @lru_cache(maxsize=366)
-def _is_cn_trading_day(date: dt.date) -> bool:
-    """调用方已排除周末，再检查法定节假日和交易所额外休市日。"""
-
+def _cn_trading_day(date: dt.date) -> TradingDay:
+    """即使是周末也向数据包查询年份，以便在越界首日正确报告覆盖状态。"""
+    weekday = date.weekday() < SATURDAY
     try:
-        return not is_holiday(date) and date not in CN_EXCHANGE_CLOSURES
+        holiday = is_holiday(date)
     except NotImplementedError:
-        raise CalendarExpiredError(f"chinesecalendar 不覆盖 {date.year} 年，请升级依赖") from None
+        return TradingDay(weekday, expired=True)
+    return TradingDay(weekday and not holiday and date not in CN_EXCHANGE_CLOSURES)
 
 
 # ---------------------------------------------------------------------------

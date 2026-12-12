@@ -256,6 +256,8 @@ export type SipFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly'
 
 export interface SIPPlansResponse extends Paginated<SIPPlan> {
   page?: number
+  /** 上海业务日的中国交易日历已降级为工作日判断。 */
+  calendar_expired: boolean
   /** 当前用户匹配筛选的全部计划非空且均为已结束。 */
   all_ended: boolean
   due_plan_count: number

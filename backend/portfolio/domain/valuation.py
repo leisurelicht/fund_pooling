@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
-from portfolio.domain import SATURDAY, CalendarExpiredError, is_trading_day, nyse_core_close
+from portfolio.domain import is_trading_day, nyse_core_close
 from portfolio.models import Asset, AssetPrice, AssetRule
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -77,11 +77,9 @@ class Calendar:
         """Resolve an individual market or a joint opening date."""
         if market == AssetRule.Calendar.CN_US:
             return self.is_open("CN", day) and self.is_open("US", day)
-        try:
-            return is_trading_day(market, day)
-        except CalendarExpiredError:
-            self.expired = True
-            return day.weekday() < SATURDAY
+        status = is_trading_day(market, day, with_status=True)
+        self.expired |= status.expired
+        return status.is_open
 
 
 def disclosure_dates(
