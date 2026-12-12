@@ -1,9 +1,9 @@
 """场外申购预计确认日，按平台有效申请日当天生效的产品公告计算。"""
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 
-from portfolio.domain.valuation import ONE_DAY, Calendar
+from portfolio.domain.valuation import ONE_DAY, SHANGHAI, Calendar
 from portfolio.models import Asset, AssetRule
 
 
@@ -24,3 +24,21 @@ def expected_confirm_date(
         if calendar.is_open(rule.open_calendar, day):
             remaining -= 1
     return day
+
+
+def effective_date_from_submission(asset: Asset, submitted: datetime) -> date | None:
+    """Resolve a Beijing submission against the notice in force when it was made."""
+    local = submitted.astimezone(SHANGHAI)
+    day = local.date()
+    rule = asset.rules_on(day)
+    calendar = Calendar()
+    if calendar.is_open(rule.open_calendar, day):
+        if rule.cutoff_time is None:
+            return None
+        if local.time() < rule.cutoff_time:
+            return day
+    while day < date.max:
+        day += ONE_DAY
+        if calendar.is_open(asset.rules_on(day).open_calendar, day):
+            return day
+    return None

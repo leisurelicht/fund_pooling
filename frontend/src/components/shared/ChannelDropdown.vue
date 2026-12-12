@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Channel } from '@/types/portfolio'
 import { fetchChannels } from '@/api/portfolio'
 
@@ -13,13 +13,23 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  'update:modelValue': [id: number]
+  'update:modelValue': [id: number | null]
+  select: [channel: Channel | null]
 }>()
 
+let active = true
+onBeforeUnmount(() => { active = false })
 const channels = ref<Channel[]>([])
 const loading = ref(false)
 
 const error = ref('')
+
+function select(id: number | null) {
+  const channel = channels.value.find(option => option.id === id) ?? null
+  emit('update:modelValue', channel?.id ?? null)
+  emit('select', channel)
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -34,7 +44,9 @@ async function load() {
       if (!data.next) break
       page++
     }
+    if (!active) return
     channels.value = choices.filter(ch => props.includeArchived || !ch.is_archived)
+    if (props.modelValue != null) select(props.modelValue)
   } catch {
     error.value = '渠道加载失败。'
   } finally {
@@ -50,7 +62,7 @@ onMounted(load)
     class="ch-dropdown"
     :value="modelValue ?? ''"
     :disabled="loading"
-    @change="emit('update:modelValue', Number(($event.target as HTMLSelectElement).value))"
+    @change="select(Number(($event.target as HTMLSelectElement).value))"
   >
     <option value="" disabled>选择渠道</option>
     <option v-for="ch in channels" :key="ch.id" :value="ch.id">

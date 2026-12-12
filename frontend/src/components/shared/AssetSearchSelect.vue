@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Asset } from '@/types/portfolio'
+import AssetCreateFields from './AssetCreateFields.vue'
 import { searchAssets } from '@/api/portfolio'
 
 defineProps<{ inputId?: string }>()
@@ -11,8 +12,21 @@ const results = ref<Asset[]>([])
 const open = ref(false)
 const selected = ref<Asset | null>(null)
 const error = ref('')
+const creating = ref(false)
+const searchVersion = ref(0)
+const conflict = ref('')
+const searched = ref(false)
+const canCreate = computed(() => !results.value.some(asset => asset.code === query.value.trim()))
 
-watch(query, (term, _, onCleanup) => {
+function showExisting(code: string) {
+  creating.value = false
+  conflict.value = `代码 ${code} 已存在，请核对搜索结果后选择。`
+  query.value = code
+  searchVersion.value++
+}
+
+watch([query, searchVersion], ([term], _, onCleanup) => {
+  searched.value = false
   results.value = []
   open.value = false
   error.value = ''
@@ -22,6 +36,7 @@ watch(query, (term, _, onCleanup) => {
     try {
       const data = await searchAssets(term.trim())
       if (!active) return
+      searched.value = true
       results.value = data.results
       open.value = true
     } catch {
@@ -32,6 +47,8 @@ watch(query, (term, _, onCleanup) => {
 })
 
 function edit(text: string) {
+  creating.value = false
+  conflict.value = ''
   if (selected.value) {
     selected.value = null
     emit('clear')
@@ -40,6 +57,8 @@ function edit(text: string) {
 }
 
 function pick(asset: Asset) {
+  creating.value = false
+  conflict.value = ''
   selected.value = asset
   query.value = `${asset.code} ${asset.name}`
   open.value = false
@@ -63,17 +82,23 @@ function closeOutside(event: FocusEvent) {
       class="as__input"
       type="text"
       placeholder="输入代码或名称搜索资产"
-      @focus="query ? (open = results.length > 0) : null"
+      :disabled="creating"
+      @focus="open = searched && !selected"
     />
     <button v-if="selected" class="as__clear" type="button" @click="edit('')" aria-label="清除资产">×</button>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-else-if="open && !results.length" role="status">未找到匹配的资产</p>
-    <ul v-if="open && results.length" class="as__list">
+    <p v-if="conflict" role="status">{{ conflict }}</p>
+    <p v-if="!creating && open && !results.length" role="status">未找到匹配的资产</p>
+    <AssetCreateFields v-if="creating" :term="query.trim()" @created="pick" @existing="showExisting" @cancel="creating = false; open = true" />
+    <ul v-if="open && !creating" class="as__list">
       <li v-for="asset in results" :key="asset.code">
         <button type="button" class="as__item" @mousedown.prevent @click="pick(asset)">
           <span class="as__code">{{ asset.code }}</span>
           <span class="as__name">{{ asset.name }}</span>
         </button>
+      </li>
+      <li v-if="canCreate">
+        <button type="button" class="as__item" @mousedown.prevent @click="creating = true">新建资产</button>
       </li>
     </ul>
   </div>

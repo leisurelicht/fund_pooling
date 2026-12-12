@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { ledgerRevision } from '@/composables/useRecordEntry'
 import { fetchAsset } from '@/api/portfolio'
 import type { AssetDetail } from '@/types/portfolio'
 
 const route = useRoute()
 const asset = ref<AssetDetail | null>(null)
 const error = ref('')
-watch(() => String(route.params.code), async (code, _, onCleanup) => {
+watch([() => String(route.params.code), ledgerRevision], async ([code], _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   asset.value = null

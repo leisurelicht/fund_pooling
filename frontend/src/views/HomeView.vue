@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, useTemplateRef } from 'vue'
+import { onMounted, onBeforeUnmount, useTemplateRef, watch } from 'vue'
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
 import PositionTable from '@/components/overview/PositionTable.vue'
-import RecordEntry from '@/components/overview/RecordEntry.vue'
+import { ledgerRevision } from '@/composables/useRecordEntry'
 const summary = useTemplateRef('summaryStrip')
 const positions = useTemplateRef('positionTable')
 
@@ -12,6 +12,7 @@ function refresh(periodic = false) {
 }
 
 // 指标和持仓共用同一轮刷新，保留持仓的分组、页码与排序。
+watch(ledgerRevision, () => refresh())
 let timer: ReturnType<typeof setInterval>
 onMounted(() => { timer = setInterval(() => refresh(true), 60_000) })
 onBeforeUnmount(() => clearInterval(timer))
@@ -21,7 +22,6 @@ onBeforeUnmount(() => clearInterval(timer))
   <div class="home">
     <SummaryStrip ref="summaryStrip" />
     <PositionTable ref="positionTable" />
-    <RecordEntry @saved="refresh" />
   </div>
 </template>
 
