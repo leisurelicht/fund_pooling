@@ -27,7 +27,7 @@ from portfolio.domain.position import (
 from portfolio.domain.returns import ledger_return
 from portfolio.domain.snapshots import current_return
 from portfolio.domain.valuation import Calendar
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
 from portfolio.quote_sync import sync_quotes
 from portfolio.serializers import (
     AssetDetailSerializer,
@@ -234,13 +234,13 @@ class SummaryView(APIView):
         )
         daily_gain, daily_gain_pct, daily_gain_reason = current_return(user, ledger, totals)
         total_gain = totals.holding_gain + totals.realized_gain
-        total_gain_pct = percentage(total_gain - totals.opening_gain, totals.invested_cost)
+        total_gain_pct = percentage(totals.gain_since_open, totals.invested_cost)
         in_transit = ledger.in_transit.quantize(CENT)
         annualized = ledger_return(ledger, held_rows)
         held_assets = {row.asset_id for row in held_rows}
         first_buy = min(
             (
-                event.day
+                event.order.trade_date
                 for event in ledger.settlements
                 if event.order.asset_id in held_assets
                 and event.order.type in {"opening_balance", "buy"}
@@ -248,10 +248,10 @@ class SummaryView(APIView):
             default=today,
         )
         holding_days = (today - first_buy).days
-        price_as_of = AssetPrice.objects.filter(date__lte=today).aggregate(d=models.Max("date"))[
-            "d"
-        ]
-        fx_as_of = FxRate.objects.filter(date__lte=today).aggregate(d=models.Max("date"))["d"]
+        price_as_of = max((r.price_date for r in held_rows if r.price_date), default=None)
+        fx_as_of = max(
+            (r.valuation_fx_date for r in held_rows if r.valuation_fx_date), default=None
+        )
 
         calendar = Calendar()
         calendar.is_open("CN", today)
@@ -268,10 +268,10 @@ class SummaryView(APIView):
                 "in_transit": str(in_transit),
                 "holding_days": holding_days,
                 "annualized_return": str(annualized) if annualized is not None else None,
-                "price_as_of": str(price_as_of) if price_as_of else None,
-                "fx_as_of": str(fx_as_of) if fx_as_of else None,
-                "price_missing": totals.missing_price,
-                "fx_missing": totals.missing_fx,
+                "price_as_of": price_as_of,
+                "fx_as_of": fx_as_of,
+                "price_missing": len({r.asset_id for r in held_rows if r.latest_price is None}),
+                "fx_missing": len({r.asset_id for r in held_rows if r.valuation_fx_rate is None}),
             }
         )
 

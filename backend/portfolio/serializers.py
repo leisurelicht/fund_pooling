@@ -8,6 +8,8 @@ from rest_framework import serializers
 
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
 
+TWO_DECIMAL_PERCENT_PATTERN = r"^-?[0-9]+\.[0-9]{2}$"
+
 
 class AssetSerializer(serializers.ModelSerializer[Asset]):
     """资产字典的序列化器。"""
@@ -69,11 +71,11 @@ class SummarySerializer(serializers.Serializer[Any]):
     daily_gain_pct = serializers.DecimalField(max_digits=20, decimal_places=4, allow_null=True)
     daily_gain_reason = serializers.CharField(max_length=64, allow_blank=True, allow_null=True)
     total_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
-    total_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    total_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
     cost_basis = serializers.DecimalField(max_digits=20, decimal_places=2)
     in_transit = serializers.DecimalField(max_digits=14, decimal_places=2)
     holding_days = serializers.IntegerField(min_value=0)
-    annualized_return = serializers.DecimalField(max_digits=8, decimal_places=4, allow_null=True)
+    annualized_return = serializers.RegexField(r"^-?[0-9]+\.[0-9]{4}$", allow_null=True)
     price_as_of = serializers.DateField(allow_null=True)
     fx_as_of = serializers.DateField(allow_null=True)
     calendar_expired = serializers.BooleanField()
@@ -107,8 +109,8 @@ class PositionSerializer(serializers.Serializer[Any]):
         max_digits=20, decimal_places=2, allow_null=True
     )
     holding_gain = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
-    holding_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
-    cumulative_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    holding_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
+    cumulative_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
     realized_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     holding_days = serializers.IntegerField(min_value=0)
     weight = serializers.DecimalField(max_digits=5, decimal_places=2, allow_null=True)
@@ -123,7 +125,7 @@ class PositionTotalsSerializer(serializers.Serializer[Any]):
     market_value = serializers.DecimalField(max_digits=20, decimal_places=2)
     remaining_cost = serializers.DecimalField(max_digits=20, decimal_places=2)
     holding_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
-    holding_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
+    holding_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
     realized_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     missing_price = serializers.IntegerField(min_value=0)
     missing_fx = serializers.IntegerField(min_value=0)

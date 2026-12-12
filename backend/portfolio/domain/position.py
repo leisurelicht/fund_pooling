@@ -41,6 +41,7 @@ class PositionRow:
     shares: Decimal
     available_shares: Decimal
     valuation_fx_rate: Decimal | None
+    valuation_fx_date: str | None
     cost_per_share: Decimal | None
     remaining_cost: Decimal
     remaining_cost_original: Decimal
@@ -59,7 +60,7 @@ class PositionRow:
     fee_total: Decimal | None
     missing_fee_count: int
     invested_cost: Decimal
-    opening_gain: Decimal
+    gain_since_open: Decimal
 
 
 @dataclass
@@ -75,7 +76,7 @@ class PositionTotals:
     missing_price: int
     missing_fx: int
     invested_cost: Decimal
-    opening_gain: Decimal
+    gain_since_open: Decimal
     opening_market_value: Decimal | None = ZERO
     valuation_gaps: QuoteGaps = field(default_factory=QuoteGaps)
     valuation_marks: list[ValuationMark] = field(default_factory=list)
@@ -173,14 +174,18 @@ class Balance:
         self.known_fees += other.known_fees
         self.missing_fees += other.missing_fees
 
-    def value(self, day: date, price: AssetPrice | None, fx: Decimal | None) -> PositionRow:
+    def value(
+        self, day: date, price: AssetPrice | None, fx: Decimal | None, fx_date: str | None
+    ) -> PositionRow:
         """Value this pool with its venue price and currency's latest known exchange rate."""
         original_value = self.shares * price.price if price else None
         value = original_value * fx if original_value is not None and fx is not None else None
         if self.shares == 0:
             value = original_value = ZERO
-        gain = (value - self.cost).quantize(CENT) if value is not None else None
-        since_open = gain + self.realized - self.opening if gain is not None else None
+        unrealized = value - self.cost if value is not None else None
+        gain = unrealized.quantize(CENT) if unrealized is not None else None
+        # Use the unrounded return numerator and retain known realized gains if a price is missing.
+        since_open = self.realized - self.opening + (unrealized or ZERO)
         return PositionRow(
             asset_id=self.asset.pk,
             asset_code=self.asset.code,
@@ -193,6 +198,7 @@ class Balance:
             shares=self.shares,
             available_shares=self.shares - self.reserved,
             valuation_fx_rate=fx,
+            valuation_fx_date=fx_date,
             remaining_cost=self.cost.quantize(CENT),
             remaining_cost_original=self.original_cost.quantize(CENT),
             cost_per_share=(self.original_cost / self.shares).quantize(Decimal("0.0001"))
@@ -211,7 +217,9 @@ class Balance:
             realized_gain=self.realized.quantize(CENT),
             holding_gain=gain,
             holding_gain_pct=percentage(gain, self.cost),
-            cumulative_gain_pct=percentage(since_open, self.invested),
+            cumulative_gain_pct=percentage(since_open, self.invested)
+            if value is not None
+            else None,
             holding_days=(day - self.first_day).days,
             weight=ZERO,
             fee_total=None
@@ -219,7 +227,7 @@ class Balance:
             else self.fees.quantize(CENT),
             missing_fee_count=self.missing_fees,
             invested_cost=self.invested,
-            opening_gain=self.opening,
+            gain_since_open=since_open,
         )
 
 
@@ -239,7 +247,7 @@ def position_totals(rows: list[PositionRow]) -> PositionTotals:
         missing_price=sum(r.latest_price is None for r in held),
         missing_fx=sum(r.valuation_fx_rate is None for r in held),
         invested_cost=sum((r.invested_cost for r in rows), ZERO),
-        opening_gain=sum((r.opening_gain for r in rows), ZERO),
+        gain_since_open=sum((r.gain_since_open for r in rows), ZERO),
     )
 
 
@@ -424,7 +432,9 @@ def calculate_positions(  # noqa: PLR0913
         if balance.shares > 0:
             held.append(ValuationMark(**marks[key], cost=str(balance.cost)))
             held[-1]["shares"] = str(balance.shares)
-        rows.append(balance.value(day, prices.get(key), rates.get(asset.currency)))
+        rows.append(
+            balance.value(day, prices.get(key), rates.get(asset.currency), marks[key]["rate_date"])
+        )
     totals = position_totals(rows)
     if incomplete:
         totals.valuation_marks = [m for m in held if m["price_days"] or m["needs_fx"]]
