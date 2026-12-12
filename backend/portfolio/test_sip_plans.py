@@ -12,6 +12,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from portfolio.domain.applications import expected_confirm_date
 from portfolio.domain.ledger import load_ledger
@@ -62,7 +63,8 @@ class SIPPlanListTests(TestCase):
     def rows(self, today: str, **query: Any) -> list[dict[str, Any]]:
         """在指定账本日期查询，当日的预计确认仍在正常等待期内。"""
         with patch(
-            "portfolio.views.timezone", SimpleNamespace(localdate=lambda: date.fromisoformat(today))
+            "portfolio.views.timezone",
+            SimpleNamespace(localdate=lambda **_: date.fromisoformat(today)),
         ):
             response = self.client.get(self.url, query)
         self.assertEqual(response.status_code, 200)
@@ -183,10 +185,30 @@ class SIPPlanListTests(TestCase):
         dated.refresh_from_db()
         self.assertEqual((dated.status, dated.amount), ("active", 500))
 
+    def test_calendar_notice_follows_shanghai_today_even_if_forecast_crosses_year(self) -> None:
+        """即使服务器使用 UTC，上海跨入 2028 的周六当天也要提示，包括空筛选。"""
+        self.plan(start_date=date(2028, 1, 1))
+        with timezone.override("UTC"):
+            for hour, minute, expired in ((15, 59, False), (16, 0, True)):
+                instant = datetime(2027, 12, 31, hour, minute, tzinfo=UTC)
+                with (
+                    self.subTest(instant=instant),
+                    patch("django.utils.timezone.now", return_value=instant),
+                ):
+                    self.client.force_login(self.user)
+                    data = self.client.get(self.url).json()
+                    self.assertIs(data["calendar_expired"], expired)
+                    self.assertEqual(data["results"][0]["next_deduction_date"], "2028-01-03")
+                    empty = self.client.get(self.url, {"asset_code": "EMPTY"}).json()
+                    self.assertEqual(empty["results"], [])
+                    self.assertIs(empty["calendar_expired"], expired)
+
     def test_filter_before_pagination_and_ownership(self) -> None:
         """归档渠道的暂停、结束计划均可翻页筛选，且不泄漏其他账本。"""
+        with patch("portfolio.views.timezone.localdate", return_value=date(2027, 12, 31)):
+            empty = self.client.get(self.url).json()
         self.assertEqual(
-            self.client.get(self.url).json(),
+            empty,
             {
                 "count": 0,
                 "next": None,
@@ -194,6 +216,7 @@ class SIPPlanListTests(TestCase):
                 "results": [],
                 "all_ended": False,
                 "due_plan_count": 0,
+                "calendar_expired": False,
             },
         )
         for _ in range(20):
@@ -802,7 +825,7 @@ class SIPScheduleUpgradeTests(TransactionTestCase):
         self.assertEqual(list(Transaction.objects.values()), before)
         self.client.force_login(user)
         with patch(
-            "portfolio.views.timezone", SimpleNamespace(localdate=lambda: date(2024, 11, 29))
+            "portfolio.views.timezone", SimpleNamespace(localdate=lambda **_: date(2024, 11, 29))
         ):
             row = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"][0]
         self.assertEqual((row["last_skip_reason"], row["last_skip_scheduled_date"]), (None, None))

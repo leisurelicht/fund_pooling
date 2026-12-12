@@ -53,7 +53,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
 
     def row(self, day: date) -> dict[str, Any]:
         """Read today's real card through the normal paginated route."""
-        with patch("portfolio.views.timezone", SimpleNamespace(localdate=lambda: day)):
+        with patch("portfolio.views.timezone", SimpleNamespace(localdate=lambda **_: day)):
             rows = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"]
             return next(r for r in rows if r["id"] == self.plan.pk)
 
@@ -234,7 +234,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.plan.transactions.get().trade_date, opening)
         self.assertEqual(foreign_plan.transactions.get().trade_date, date(2024, 2, 20))
         with patch(
-            "portfolio.views.timezone", SimpleNamespace(localdate=lambda: date(2024, 2, 20))
+            "portfolio.views.timezone", SimpleNamespace(localdate=lambda **_: date(2024, 2, 20))
         ):
             rows = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"]
         self.assertTrue(

@@ -55,6 +55,25 @@ class TradingDayTests(SimpleTestCase):
         with self.assertRaises(CalendarExpiredError):
             is_trading_day("CN", dt.date(2099, 1, 5))
 
+    def test_coverage_and_weekday_fallback(self) -> None:
+        """2027 年合法假日与周末补班仍休市；2028 年周末和工作日均报告降级。"""
+        for iso, expected in (
+            ("2027-02-05", (False, False)),
+            ("2027-02-14", (False, False)),
+            ("2027-02-15", (True, False)),
+            ("2027-12-31", (True, False)),
+            ("2028-01-01", (False, True)),
+            ("2028-01-02", (False, True)),
+            ("2028-01-03", (True, True)),
+        ):
+            with self.subTest(iso=iso):
+                self.assertEqual(
+                    is_trading_day("CN", dt.date.fromisoformat(iso), with_status=True), expected
+                )
+        holiday = dt.date(2028, 1, 17)  # NYSE 的 MLK Day 不受国内日历降级影响。
+        self.assertEqual(is_trading_day("CN", holiday, with_status=True), (True, True))
+        self.assertEqual(is_trading_day("US", holiday, with_status=True), (False, False))
+
 
 class ChannelApiTests(TestCase):
     """渠道接口：默认渠道互斥、归档顺延与删除引用检查。"""
