@@ -17,6 +17,7 @@ import type {
   PositionsResponse,
   RecalculateResult,
   SIPPlan,
+  SIPPlansResponse,
   SnapshotRange,
   Summary,
   SyncResult,
@@ -25,7 +26,7 @@ import type {
 
 // ===================================================================
 // 所有接口函数骨架。返回值类型已定，具体实现由后续步骤补。
-// 列表接口统一返回 Paginated<T>；持仓额外带 totals。
+// 列表接口统一返回 Paginated<T>。持仓的 totals 和定投的 all_ended 均覆盖全部匹配行。
 //
 // 路径都带 `/portfolio/` 前缀：request() 拼在 `/api` 后面，
 // 后端 portfolio app 挂在 `/api/portfolio/` 下。
@@ -161,7 +162,7 @@ export interface SipPlanQuery {
   page_size?: number
 }
 
-export function fetchSipPlans(query: SipPlanQuery = {}): Promise<Paginated<SIPPlan>> {
+export function fetchSipPlans(query: SipPlanQuery = {}): Promise<SIPPlansResponse> {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined) params.set(key, String(value))

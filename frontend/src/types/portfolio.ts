@@ -254,6 +254,11 @@ export interface Summary {
 
 export type SipFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly'
 
+export interface SIPPlansResponse extends Paginated<SIPPlan> {
+  /** 当前用户匹配筛选的全部计划非空且均为已结束。 */
+  all_ended: boolean
+}
+
 export interface SIPPlan {
   id: number
   asset_code: string
