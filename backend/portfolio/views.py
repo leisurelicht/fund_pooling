@@ -580,12 +580,26 @@ class LedgerPagination(PageNumberPagination):
     max_page_size = 100
 
 
+class SIPPlanPagination(LedgerPagination):
+    """在定投分页契约中声明整个筛选结果的状态。"""
+
+    def get_paginated_response_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
+        """在标准分页字段外描述 all_ended。"""
+        result = super().get_paginated_response_schema(schema)
+        result["required"].append("all_ended")
+        result["properties"]["all_ended"] = {
+            "type": "boolean",
+            "description": "当前账本中匹配筛选条件的计划非空且全部已结束。",
+        }
+        return result
+
+
 class SIPPlanListView(generics.ListAPIView[Any]):
     """定投计划列表，包括可补记历史扣款的已暂停和已结束计划。"""
 
     permission_classes = [permissions.IsAuthenticated]
     serializer_class = SIPPlanSerializer
-    pagination_class = LedgerPagination
+    pagination_class = SIPPlanPagination
 
     def get_queryset(self) -> models.QuerySet[SIPPlan]:
         """先按当前用户、资产和渠道限制计划，再批量取得相关公告和扣款。"""
@@ -634,7 +648,11 @@ class SIPPlanListView(generics.ListAPIView[Any]):
             )
         )
         page = self.paginate_queryset(rows)
-        return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        response = self.get_paginated_response(self.get_serializer(page, many=True).data)
+        response.data["all_ended"] = bool(rows) and all(
+            row.plan.status == SIPPlan.Status.ENDED for row in rows
+        )
+        return response
 
 
 class TransactionPagination(LedgerPagination):

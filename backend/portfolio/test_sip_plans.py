@@ -75,6 +75,7 @@ class SIPPlanListTests(TestCase):
                 "next": None,
                 "previous": None,
                 "results": [],
+                "all_ended": False,
             },
         )
         for _ in range(20):
@@ -102,6 +103,23 @@ class SIPPlanListTests(TestCase):
         self.assertEqual(self.client.get(self.url, {"channel_id": "abc"}).status_code, 400)
         self.client.logout()
         self.assertEqual(self.client.get(self.url).status_code, 403)
+
+    def test_all_ended_across_pages_after_last_live_plan_ends(self) -> None:
+        """分页状态基于本次请求的全部匹配计划，分页、其他渠道和其他账本不干扰。"""
+        live = self.plan()
+        archive = Channel.objects.create(user=self.user, name="历史渠道")
+        ended = self.plan(channel=archive, status="ended")
+        other = User.objects.create_user("other-active", email="other-active@example.test")
+        self.plan(user=other, channel=Channel.objects.create(user=other, name="他人"))
+        second_page = {"page": 2, "page_size": 1}
+        for state in ["active", "paused", "ended"]:
+            live.status = state
+            live.save(update_fields=["status"])
+            page = self.client.get(self.url, second_page).json()
+            self.assertEqual(page["results"][0]["id"], ended.pk)
+            self.assertEqual(page["all_ended"], state == "ended")
+            filtered = self.client.get(self.url, {"channel_id": archive.pk}).json()
+            self.assertTrue(filtered["all_ended"])
 
     def test_sort_by_actual_execution_then_id_with_nulls_last(self) -> None:
         """同状态必须按实际扣款日排序，空排期居后，翻页仍稳定。"""

@@ -1,13 +1,13 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchSipPlans, type SipPlanQuery } from '@/api/portfolio'
-import type { Paginated, SIPPlan } from '@/types/portfolio'
+import type { SIPPlansResponse } from '@/types/portfolio'
 
 type Filters = Pick<SipPlanQuery, 'asset_code' | 'channel_id'>
 
 /** 筛选变更从第一页重新加载，避免旧资产或渠道的异步结果覆盖当前选择。 */
 export function useSIPPlans(filters: () => Filters | null = () => ({})) {
-  const result = ref<Paginated<SIPPlan> | null>(null)
+  const result = ref<SIPPlansResponse | null>(null)
   const page = ref(1)
   const loading = ref(false)
   const error = ref('')
