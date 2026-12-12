@@ -6,7 +6,9 @@ import type {
   Channel,
   Paginated,
   PositionsResponse,
+  RecalculateResult,
   SIPPlan,
+  SnapshotRange,
   Summary,
   SyncResult,
   Transaction,
@@ -24,6 +26,13 @@ import type {
 
 export async function fetchSummary(): Promise<Summary> {
   return request('/portfolio/summary/')
+}
+
+export function recalculateSnapshots(data: SnapshotRange): Promise<RecalculateResult> {
+  return request('/portfolio/snapshots/recalculate/', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  })
 }
 
 // ---------- 持仓 ----------

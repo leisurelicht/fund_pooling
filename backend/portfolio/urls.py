@@ -10,6 +10,7 @@ from portfolio.views import (
     ChannelListCreateView,
     PositionListView,
     SnapshotListView,
+    SnapshotRecalculateView,
     SummaryView,
     SyncPricesView,
 )
@@ -19,6 +20,7 @@ app_name = "portfolio"
 urlpatterns = [
     path("summary/", SummaryView.as_view(), name="summary"),
     path("snapshots/", SnapshotListView.as_view(), name="snapshot-list"),
+    path("snapshots/recalculate/", SnapshotRecalculateView.as_view(), name="snapshot-recalculate"),
     path("positions/", PositionListView.as_view(), name="position-list"),
     path("assets/", AssetListCreateView.as_view(), name="asset-list"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
