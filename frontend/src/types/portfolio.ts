@@ -53,6 +53,18 @@ export interface TransactionInput {
   submitted_at?: string
 }
 
+export interface TransferInput {
+  asset_code: string
+  from_channel_id: number
+  from_venue: Venue
+  to_channel_id: number
+  to_venue: Venue
+  shares: string
+  trade_date: string
+  fee?: string
+  client_request_id?: string
+}
+
 export interface Transaction {
   currency: Currency
   effective_application_date?: string | null
@@ -85,6 +97,7 @@ export interface Transaction {
 }
 
 export interface TransactionListRow extends Transaction {
+  transfer_cost?: string | null
   version: string
   confirmed_shares: string | null
   remaining_shares: string | null

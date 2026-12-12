@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { originalMoney } from '@/components/shared/numberDisplay'
 import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import SIPPlanSelect from '@/components/sips/SIPPlanSelect.vue'
@@ -16,6 +18,19 @@ const actionType = computed(() => {
   const value = type.value
   return value === 'cash_dividend' || value === 'reinvest_dividend' || value === 'share_adjustment' ? value : null
 })
+
+const route = useRoute()
+const router = useRouter()
+function selectType(event: Event) {
+  const kind = (event.target as HTMLSelectElement).value
+  if (kind === 'transfer') {
+    reset()
+    const query = route.name === 'transactions' ? route.query : {}
+    void router.push({ name: 'transactions', query: { ...query, form: 'transfer' } })
+  } else {
+    type.value = kind as typeof type.value
+  }
+}
 
 let ownerAtOpen: User | null = null
 function openEntry() {
@@ -39,6 +54,7 @@ function saved(row: Transaction) {
     </button>
     <div v-if="receipt" class="re__receipt" role="status">
       已保存流水 #{{ receipt.id }} · {{ statusLabel[receipt.status] }}
+      <p v-if="receipt.type === 'transfer_out' && receipt.status === 'confirmed' && receipt.amount != null">已保存成对转移，录入结转成本 {{ originalMoney(receipt.amount, receipt.currency) }}。</p>
       <template v-if="receipt.recalculate_ranges?.length">
         <p>交易日 {{ receipt.trade_date }}。受影响的已有快照从 {{ receipt.recalculate_ranges[0]?.from_date }} 至 {{ receipt.recalculate_ranges.at(-1)?.to_date }}。</p>
         <p v-if="receipt.recalculate_ranges.length > 1">请按日期顺序分批核对，每次最多 365 天。</p>
@@ -60,15 +76,14 @@ function saved(row: Transaction) {
         <div class="re__body">
           <div class="re__field">
             <label for="re-type">交易类型</label>
-            <select id="re-type" v-model="type" class="re__select" :disabled="busy">
+            <select id="re-type" :value="type" @change="selectType" class="re__select" :disabled="busy">
               <option value="" disabled>选择交易类型</option>
               <option value="buy">买入</option><option value="sell">卖出</option>
               <option value="cash_dividend">现金分红</option><option value="reinvest_dividend">红利再投</option>
               <option value="share_adjustment">份额调整</option><option value="opening_balance">初始持仓（建仓）</option>
-              <option disabled>转移请用转移功能</option>
+              <option value="transfer">转移</option>
             </select>
           </div>
-          <RouterLink v-if="!type" :to="{ name: 'transactions', query: { form: 'transfer' } }" @click="reset">转移请用转移功能</RouterLink>
           <HoldingActionForm v-if="actionType" :key="actionType" :kind="actionType" :request-id="requestId"
             @cancel="reset" @saved="saved" @busy="busy = $event" />
           <form v-else-if="type" :key="type" @submit.prevent="submit">

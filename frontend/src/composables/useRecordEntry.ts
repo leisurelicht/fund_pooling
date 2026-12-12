@@ -20,7 +20,7 @@ export function publishLedgerReceipt(owner: User | null, row: Transaction) {
   ledgerRevision.value++
 }
 
-const shanghaiDate = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+export const shanghaiDate = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 
 function emptyForm() {
   return {
