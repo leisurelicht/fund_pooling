@@ -13,8 +13,9 @@ export function useSIPPlans(filters: () => Filters | null = () => ({})) {
   const error = ref('')
   let version = 0
   let requestedPage = 1
+  let requestedPlan: number | undefined
 
-  async function load(target: number): Promise<void> {
+  async function load(target: number, locate?: number): Promise<void> {
     const query = filters()
     const request = ++version
     if (!query) {
@@ -22,13 +23,14 @@ export function useSIPPlans(filters: () => Filters | null = () => ({})) {
       return
     }
     requestedPage = target
+    requestedPlan = locate
     error.value = ''
     loading.value = true
     try {
-      const response = await fetchSipPlans({ ...query, page: target })
+      const response = await fetchSipPlans({ ...query, ...(locate ? { locate } : { page: target }) })
       if (request !== version) return
       result.value = response
-      page.value = target
+      page.value = response.page ?? target
     } catch (e) {
       if (request !== version) return
       if (e instanceof ApiError && e.status === 404 && target > 1) {
@@ -41,6 +43,16 @@ export function useSIPPlans(filters: () => Filters | null = () => ({})) {
     }
   }
 
+  function stayOnPage() {
+    // A newly opened/closed dialog keeps the visible page. Discard any older
+    // pending navigation, but let the initial load finish if nothing is visible yet.
+    if (!result.value) return
+    version++
+    requestedPage = page.value
+    requestedPlan = undefined
+    loading.value = false
+  }
+
   watch(filters, () => {
     result.value = null
     page.value = 1
@@ -49,5 +61,5 @@ export function useSIPPlans(filters: () => Filters | null = () => ({})) {
   }, { immediate: true })
   onBeforeUnmount(() => { version++ })
 
-  return { result, page, loading, error, load, retry: () => load(requestedPage) }
+  return { result, page, loading, error, load, stayOnPage, retry: () => load(requestedPage, requestedPlan) }
 }

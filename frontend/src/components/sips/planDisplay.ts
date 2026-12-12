@@ -4,7 +4,7 @@ import { money, originalMoney } from '../shared/numberDisplay.ts'
 export const statusLabel = { active: '进行中', paused: '已暂停', ended: '已结束' }
 const weekdays = ['', '一', '二', '三', '四', '五', '六', '日']
 
-export function frequencyLabel(plan: SIPPlan) {
+export function frequencyLabel(plan: Pick<SIPPlan, 'frequency' | 'deduction_day'>) {
   const weekday = weekdays[plan.deduction_day ?? 0] ?? ''
   switch (plan.frequency) {
     case 'daily': return '每日'

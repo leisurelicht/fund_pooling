@@ -18,6 +18,8 @@ class SIPPlan(models.Model):
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="sip_plans")
     channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="sip_plans")
 
+    create_request_id = models.UUIDField(null=True, editable=False)
+    create_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     amount = models.DecimalField(max_digits=14, decimal_places=2)
 
     class Frequency(models.TextChoices):
@@ -84,6 +86,11 @@ class SIPPlan(models.Model):
         verbose_name_plural = verbose_name
         ordering = ["-created_at"]
         constraints = [
+            models.UniqueConstraint(
+                fields=["user", "create_request_id"],
+                condition=models.Q(create_request_id__isnull=False),
+                name="unique_sip_create_request_per_user",
+            ),
             models.CheckConstraint(
                 condition=~models.Q(frequency="daily")
                 | models.Q(deduction_day__isnull=True, on_non_trading="postpone"),

@@ -26,6 +26,15 @@ def deductions(plan: SIPPlan) -> QuerySet[Transaction]:
     return plan.transactions.filter(user_id=plan.user_id, source="sip", type="buy", venue="otc")
 
 
+def confirmed_target_reached(plan: SIPPlan) -> bool:
+    """Only actual confirmed deductions finish a count-limited plan."""
+    return (
+        plan.end_type == SIPPlan.EndType.BY_COUNT
+        and plan.end_count is not None
+        and deductions(plan).filter(status=Transaction.Status.CONFIRMED).count() >= plan.end_count
+    )
+
+
 def occupied_installments(plan: SIPPlan) -> int:
     """Count real payments occupying a slot, irrespective of current plan lifecycle."""
     return deductions(plan).filter(status__in=["pending", "confirmed"]).count()
