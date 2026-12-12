@@ -16,5 +16,9 @@ if [ -n "${DJANGO_SUPERUSER_USERNAME:-}" ] && [ -n "${DJANGO_SUPERUSER_PASSWORD:
     python manage.py createsuperuser --noinput || echo "[entrypoint] 超级用户已存在，跳过"
 fi
 
+if [ "${1:-}" = gunicorn ]; then
+    supercronic /app/docker/crontab &
+fi
+
 echo "[entrypoint] 启动应用：$*"
 exec "$@"

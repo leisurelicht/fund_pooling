@@ -44,6 +44,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # =============================================================================
 # Stage 3：运行时镜像（Gunicorn + WhiteNoise + 前端静态资源）
 # =============================================================================
+FROM golang:1.25-bookworm AS cron-builder
+RUN CGO_ENABLED=0 go install github.com/aptible/supercronic@v0.2.33
+
 FROM python:3.13-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -67,6 +70,10 @@ COPY --from=frontend-builder --chown=app:app /app/frontend/dist/ /app/frontend-d
 RUN STATICFILES_DIRS=/app/frontend-dist python manage.py collectstatic --noinput \
     && rm -rf /app/frontend-dist \
     && chown -R app:app /app/staticfiles
+
+COPY --from=cron-builder /go/bin/supercronic /usr/local/bin/supercronic
+COPY --chown=app:app docker/crontab /app/docker/crontab
+RUN supercronic -test /app/docker/crontab
 
 COPY --chown=app:app docker/entrypoint.sh /app/entrypoint.sh
 COPY --chown=app:app docker/wait_for_db.py /app/docker/wait_for_db.py

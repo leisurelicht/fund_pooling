@@ -38,6 +38,7 @@ class SettlementExamples(TestCase):
 
     def setUp(self) -> None:
         """每个场景使用独立账本。"""
+        self.enterContext(patch("portfolio.views.timezone.localdate", return_value=self.third))
         self.user = User.objects.create_user("ledger", email="ledger@example.test")
         self.client.force_login(self.user)
         self.asset = Asset.objects.create(code="000111", name="测试基金")
@@ -45,7 +46,7 @@ class SettlementExamples(TestCase):
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.first, price=10)
 
     def order(
-        self, kind: str, amount: int | None, shares: int | None, **fields: Any
+        self, kind: str, amount: int | Decimal | None, shares: int | None, **fields: Any
     ) -> Transaction:
         """创建带实际扣款日的申请或已入账的交易。"""
         defaults = dict(
@@ -92,6 +93,7 @@ class SettlementExamples(TestCase):
         """中间漏结一天，按建仓日价格扣除新增市值，并保留其后实际涨幅。"""
         self.order("buy", 1000, 100)
         self.settle(self.first)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=10)
         self.asset = Asset.objects.create(code="GAP")
         self.order("opening_balance", 150, 10, trade_date=self.second)
         self.order("buy", 200, 10, trade_date=self.second)
@@ -116,6 +118,7 @@ class SettlementExamples(TestCase):
         """末日在途、部分确认和退款分别只计一次，详情只取本基金的资产与现金流。"""
         day = self.first + timedelta(days=365)
         self.order("buy", 1000, 100)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=10)
         pending = self.order("buy", 500, None, status="pending", trade_date=day)
         detail = reverse("portfolio:asset-detail", args=[self.asset.code])
         with patch("portfolio.views.timezone.localdate", return_value=day):
@@ -326,6 +329,7 @@ class SettlementExamples(TestCase):
 
     def test_opening_and_reinvestment(self) -> None:
         """建账前收益只进入金额；再投只增加份额。"""
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=10)
         self.order("opening_balance", 1000, 100, realized_gain=200)
         self.order("cash_dividend", 50, 0)
         self.assertEqual(
@@ -359,6 +363,48 @@ class SettlementExamples(TestCase):
         )
         self.assertEqual(self.settle(self.second).daily_gain, -2)
         self.assertEqual(self.settle(self.third).net_inflow, 0)
+
+    def test_paid_amount_includes_subscription_fee(self) -> None:
+        """一千元实扣含五元费用，次日确认市值九百九十五元。"""
+        self.order("buy", 1000, 100, fee=5, confirm_date=self.second)
+        self.settle(self.first - timedelta(days=1))
+        paid = self.settle(self.first)
+        self.assertEqual((paid.net_inflow, paid.in_transit, paid.daily_gain), (1000, 1000, 0))
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.second, price="9.95")
+        snap = self.settle(self.second)
+        self.assertEqual(
+            (snap.net_inflow, snap.in_transit, snap.remaining_cost, snap.daily_gain),
+            (0, 0, 1000, -5),
+        )
+
+    def test_same_day_partial_and_failed_payments(self) -> None:
+        """同日扣款与部分确认或整笔失败时，退回应在当日合并。"""
+        self.order("buy", 500, 30, confirmed_amount=300, confirm_date=self.first)
+        self.order("buy", 500, None, status="failed", failed_on=self.first, confirmed_amount=0)
+        self.settle(self.first - timedelta(days=1))
+        snap = self.settle(self.first)
+        self.assertEqual(
+            (snap.net_inflow, snap.in_transit, snap.remaining_cost, snap.daily_gain),
+            (300, 0, 300, 0),
+        )
+
+    def test_receipt_net_is_used_on_confirmation_with_or_without_fee(self) -> None:
+        """确认日采用回单净款795元，费用未知或差一分均不改变收益与投资者现金流。"""
+        self.order("buy", 750, 80)
+        sell = self.order(
+            "sell", Decimal("800.01"), 80, net_proceeds=795, fee=5, confirm_date=self.second
+        )
+        for fee in (Decimal("5"), None):
+            sell.fee = fee
+            sell.save(update_fields=["fee"])
+            before = self.settle(self.first)
+            self.assertEqual((before.total_market_value, before.in_transit), (800, 0))
+            snap = self.settle(self.second)
+            self.assertEqual((snap.net_inflow, snap.in_transit, snap.realized_gain), (-795, 0, 45))
+            ledger = load_ledger(self.user, self.third)
+            self.assertEqual(ledger.investor_flows[self.second], 795)
+            self.assertEqual(ledger.net_inflow, 0)
+            self.assertEqual(self.settle(self.third).in_transit, 0)
 
     def test_failed_subscription_and_voided_order(self) -> None:
         """申购失败按失败日全额应退，作废的扣款在任何日期均无影响。"""
@@ -412,6 +458,7 @@ class SettlementExamples(TestCase):
             (50, 20, None, 1),
         )
         self.assertEqual(self.settle(self.second).net_inflow, -498)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=11)
         last = RedemptionReceipt.objects.create(
             transaction=order,
             client_request_id=uuid4(),
@@ -527,6 +574,7 @@ class SettlementExamples(TestCase):
     def test_backdated_purchase_revalues_both_transfer_legs(self) -> None:
         """补记转移前的买入后，两侧按同一成本结转，后续赎回按修正成本计收益。"""
         other = Channel.objects.create(user=self.user, name="银行", type="bank")
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=10)
         pair = dict(transfer_group=uuid4(), trade_date=self.third)
         self.order("buy", 1000, 100)
         self.order("transfer_out", 500, -50, **pair)
@@ -588,7 +636,8 @@ class SettlementExamples(TestCase):
         self.order("buy", 2000, 100, channel=other)
         self.order("sell", 600, 50, channel=other, net_proceeds=600, confirm_date=self.second)
         self.order("buy", 100, 10, venue="exchange")
-        AssetPrice.objects.create(asset=self.asset, kind="close", date=self.first, price=12)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=10)
+        AssetPrice.objects.create(asset=self.asset, kind="close", date=self.third, price=12)
         asset = self.positions()
         self.assertEqual(asset["count"], 2)
         otc = next(row for row in asset["results"] if row["venue"] == "otc")

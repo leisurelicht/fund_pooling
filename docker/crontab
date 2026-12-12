@@ -1,0 +1,2 @@
+CRON_TZ=Asia/Shanghai
+50 23 * * * cd /app && /app/.venv/bin/python manage.py settle_snapshot

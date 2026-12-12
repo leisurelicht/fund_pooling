@@ -6,7 +6,7 @@ from typing import Any
 
 from rest_framework import serializers
 
-from portfolio.models import Asset, AssetPrice, Channel, Transaction
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
 
 
 class AssetSerializer(serializers.ModelSerializer[Asset]):
@@ -66,7 +66,7 @@ class SummarySerializer(serializers.Serializer[Any]):
 
     total_market_value = serializers.DecimalField(max_digits=20, decimal_places=2)
     daily_gain = serializers.DecimalField(max_digits=14, decimal_places=2, allow_null=True)
-    daily_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=4, allow_null=True)
+    daily_gain_pct = serializers.DecimalField(max_digits=20, decimal_places=4, allow_null=True)
     daily_gain_reason = serializers.CharField(max_length=64, allow_blank=True, allow_null=True)
     total_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     total_gain_pct = serializers.DecimalField(max_digits=8, decimal_places=2, allow_null=True)
@@ -76,6 +76,7 @@ class SummarySerializer(serializers.Serializer[Any]):
     annualized_return = serializers.DecimalField(max_digits=8, decimal_places=4, allow_null=True)
     price_as_of = serializers.DateField(allow_null=True)
     fx_as_of = serializers.DateField(allow_null=True)
+    calendar_expired = serializers.BooleanField()
     price_missing = serializers.IntegerField(min_value=0)
     fx_missing = serializers.IntegerField(min_value=0)
 
@@ -222,3 +223,26 @@ class AssetDetailSerializer(serializers.Serializer[dict[str, Any]]):
     def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
         """Keep the same public asset fields as the catalog."""
         return {**AssetSerializer().get_fields(), **super().get_fields()}
+
+
+class SnapshotSerializer(serializers.ModelSerializer[DailySnapshot]):
+    """Persisted CNY values and the reason for any missing daily return."""
+
+    class Meta:
+        """Public fields of a single daily result."""
+
+        model = DailySnapshot
+        fields = (
+            "date",
+            "total_market_value",
+            "remaining_cost",
+            "holding_gain",
+            "realized_gain",
+            "in_transit",
+            "net_inflow",
+            "daily_gain",
+            "daily_gain_pct",
+            "daily_gain_reason",
+            "missing_price",
+            "missing_fx",
+        )
