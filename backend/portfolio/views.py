@@ -691,7 +691,9 @@ class TransactionListView(TransactionCreateView, generics.ListAPIView[Transactio
                 "receipts",
                 models.Prefetch(
                     "status_changes",
-                    queryset=SIPStatusChange.objects.order_by("-occurred_at", "-pk")[:1],
+                    queryset=SIPStatusChange.objects.select_related("reconciliation").order_by(
+                        "-occurred_at", "-pk"
+                    )[:1],
                     to_attr="latest_changes",
                 ),
             )

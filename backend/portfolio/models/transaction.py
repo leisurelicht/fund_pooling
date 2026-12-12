@@ -243,6 +243,7 @@ class Transaction(models.Model):
         if (
             self.source != self.Source.SIP
             or self.type != self.Type.BUY
+            or self.venue != self.Venue.OTC
             or self.status != self.Status.VOIDED
             or self.sip_plan_id is None
         ):
@@ -252,6 +253,7 @@ class Transaction(models.Model):
             change
             and change.previous_status == self.Status.PENDING
             and change.new_status == self.Status.VOIDED
+            and not hasattr(change, "reconciliation")
         ):
             return change.pk
         return None
@@ -341,12 +343,40 @@ class RedemptionCancellation(models.Model):
         return f"{self.transaction_id} {self.cancelled_on} {self.released_shares}"
 
 
+class SIPSlotOccupancy(models.Model):
+    """A paid slot, a pre-upgrade vacancy, or a slot transferred by an explicit correction."""
+
+    plan = models.ForeignKey("portfolio.SIPPlan", on_delete=models.CASCADE, related_name="slots")
+    transaction = models.OneToOneField(
+        Transaction, null=True, on_delete=models.CASCADE, related_name="installment_slot"
+    )
+    slot = models.UUIDField(primary_key=True, editable=False)
+    successor = models.UUIDField(null=True, editable=False, db_index=True)
+
+    class Meta:
+        """A transferred slot points to another slot and cannot itself hold a debit."""
+
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(successor__isnull=True)
+                | (Q(transaction__isnull=True) & ~Q(successor=models.F("slot"))),
+                name="sip_slot_successor_is_distinct_and_unoccupied",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.transaction_id} {self.slot}"
+
+
 class SIPStatusChange(models.Model):
     """A verifiable state transition of an individual SIP deduction."""
 
     transaction = models.ForeignKey(
         Transaction, on_delete=models.CASCADE, related_name="status_changes"
     )
+    quota_slot = models.UUIDField(null=True, editable=False, db_index=True)
+    legacy_slot_options = models.JSONField(null=True, editable=False)
+    released_capacity = models.BooleanField(default=True, editable=False)
     previous_status = models.CharField(max_length=12, choices=Transaction.Status.choices)
     new_status = models.CharField(max_length=12, choices=Transaction.Status.choices)
     occurred_at = models.DateTimeField(auto_now_add=True)
@@ -375,9 +405,18 @@ class SIPReconciliation(models.Model):
     change = models.OneToOneField(
         SIPStatusChange, on_delete=models.CASCADE, related_name="reconciliation"
     )
+    reviewed_replacement = models.ForeignKey(
+        Transaction, null=True, on_delete=models.SET_NULL, related_name="statement_reviews"
+    )
+    original_slot = models.UUIDField(null=True, editable=False, db_index=True)
+    replacement_slot = models.UUIDField(null=True, editable=False, db_index=True)
     decision = models.CharField(max_length=12, choices=Decision.choices)
     client_request_id = models.UUIDField()
     occurred_at = models.DateTimeField(auto_now_add=True)
+
+    # Preserve the reviewed versions and posted row for an exact retry after later activity.
+    request_fingerprint = models.CharField(max_length=64, blank=True, default="")
+    result = models.JSONField(default=dict, editable=False)
 
     def __str__(self) -> str:
         return f"{self.change_id} {self.decision}"

@@ -18,7 +18,15 @@ from portfolio.corporate_actions import ACTION_TYPES, HoldingDateSerializer
 from portfolio.domain.applications import effective_date_from_submission, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
-from portfolio.models import Asset, Channel, DailySnapshot, FxRate, SIPPlan, Transaction
+from portfolio.domain.sip_quota import adopt_legacy_slots, assign_slot, quota_full
+from portfolio.models import (
+    Asset,
+    Channel,
+    DailySnapshot,
+    FxRate,
+    SIPPlan,
+    Transaction,
+)
 from portfolio.serializers import (
     MAX_RECALCULATION_DAYS,
     SnapshotRangeSerializer,
@@ -197,12 +205,8 @@ def check_deduction(plan: SIPPlan, day: date) -> None:
         raise ValidationError({"trade_date": "实扣日早于计划开始日"})
     if plan.end_type == SIPPlan.EndType.BY_DATE and plan.end_date and day > plan.end_date:
         raise ValidationError({"trade_date": "实扣日晚于计划截止日"})
-    if plan.end_type == SIPPlan.EndType.BY_COUNT and plan.end_count is not None:
-        occupied = plan.transactions.filter(
-            user_id=plan.user_id, type="buy", source="sip", status__in=["pending", "confirmed"]
-        ).count()
-        if occupied >= plan.end_count:
-            raise LedgerConflict("该计划的已确认及待确认期数已占满名额，请核对已有流水")
+    if quota_full(plan):
+        raise LedgerConflict("该计划的已确认及待确认期数已占满名额，请核对已有流水")
 
 
 def lock_plan(user: User, asset: Asset, data: dict[str, Any]) -> SIPPlan | None:
@@ -285,6 +289,7 @@ class TransactionCreateView(APIView):
             )
         if plan:
             check_deduction(plan, data["trade_date"])
+            adopt_legacy_slots(plan)
             data.update(sip_plan=plan, source=Transaction.Source.SIP)
         if (
             data["type"] == Transaction.Type.OPENING_BALANCE
@@ -294,6 +299,8 @@ class TransactionCreateView(APIView):
         ):
             raise LedgerConflict("该持仓已有初始持仓，请查看已有流水")
         order = rows.create(user=user, asset=asset, channel=channel, **data)
+        if plan:
+            assign_slot(plan, order)
         if data["type"] in (*ACTION_TYPES, Transaction.Type.SELL):
             validate_share_history(load_ledger(user, date.max, asset=asset), order)
         return Response(EntryResultSerializer(order).data, status=201)

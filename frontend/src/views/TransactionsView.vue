@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { fetchTransactionReceipt } from '@/api/portfolio'
 import ConfirmDialog from '@/components/transactions/ConfirmDialog.vue'
+import VoidRestoreDialog from '@/components/transactions/VoidRestoreDialog.vue'
 import ReceiptDialog from '@/components/transactions/ReceiptDialog.vue'
 import { session } from '@/auth/session'
 import type { User } from '@/api/auth'
@@ -16,11 +17,13 @@ import { useTransactions } from '@/composables/useTransactions'
 const route = useRoute()
 const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
 const selected = ref<TransactionReceipt | null>(null)
-const readOnly = ref(false)
+const selectedAction = ref('')
+watch(() => session.user, () => { selected.value = null })
+const changeActions = ['撤销', '作废', '恢复为待确认']
 const opening = ref(false)
 const actionError = ref('')
 function enabled(action: string) {
-  return ['确认', '登记剩余结果', '查看回单'].includes(action)
+  return [...changeActions, '确认', '登记剩余结果', '查看回单', '操作历史'].includes(action)
 }
 let selectedOwner: User | null = null
 async function openAction(id: number, action: string) {
@@ -34,7 +37,12 @@ async function openAction(id: number, action: string) {
     const row = await fetchTransactionReceipt(id)
     if (!owner || owner !== session.user) return
     selectedOwner = owner
-    readOnly.value = action === '查看回单' || row.status !== 'pending'
+    if (changeActions.includes(action) && !rowActions(row).includes(action)) {
+      actionError.value = '流水状态已更新，请重新核对'
+      await load()
+      return
+    }
+    selectedAction.value = action
     selected.value = row
   } catch (e) { if (owner === session.user) actionError.value = e instanceof Error ? e.message : '交易读取失败' }
   finally { opening.value = false }
@@ -61,7 +69,8 @@ function sortState(field: string) {
   <div class="page transactions">
     <h2>交易记录</h2>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
-    <ReceiptDialog v-if="selected && readOnly" :row="selected" @close="selected = null" />
+    <VoidRestoreDialog v-if="selected && changeActions.includes(selectedAction)" :row="selected" :restore="selectedAction === '恢复为待确认'" @close="selected = null" @saved="confirmed" />
+    <ReceiptDialog v-else-if="selected && (['操作历史', '查看回单'].includes(selectedAction) || selected.status !== 'pending')" :history-only="selectedAction === '操作历史'" :row="selected" @close="selected = null" />
     <ConfirmDialog v-else-if="selected" :key="selected.version" :row="selected" @close="selected = null"
       @saved="confirmed" @reload="openAction(selected.id, '确认')" />
     <section v-if="route.query.form === 'transfer'" aria-label="持仓转移">

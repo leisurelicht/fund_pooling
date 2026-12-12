@@ -1,6 +1,7 @@
 """Serialize ledger mutations and check dated holdings and outstanding reservations."""
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -33,19 +34,27 @@ class ShareChange:
     needs_holding: bool = False
 
 
-def validate_share_history(
-    ledger: Ledger, order: Transaction, *, since: date | None = None
-) -> None:
-    """Check the selected holding from the new event through subsequent ledger events."""
-    changes: dict[tuple[date, datetime, int, int], ShareChange] = defaultdict(ShareChange)
-    holding = (order.asset_id, order.channel_id, order.venue)
+type Holding = tuple[int, int, str]
+type EventKey = tuple[date, datetime, int, int]
+type Event = tuple[EventKey, Holding]
+
+
+def holding_key(order: Transaction) -> Holding:
+    """Scope the check to the affected asset, channel and venue."""
+    return order.asset_id, order.channel_id, order.venue
+
+
+def share_events(ledger: Ledger, holdings: set[Holding]) -> Iterator[tuple[Event, ShareChange]]:
+    """Merge settlements and reservations, preserving the accounting order across holdings."""
+    changes: dict[Event, ShareChange] = defaultdict(ShareChange)
     for event, destination in paired_settlements(ledger):
         for leg in (event, destination):
             if leg is None:
                 continue
             tx = leg.order
-            if (tx.asset_id, tx.channel_id, tx.venue) == holding:
-                change = changes[event.day, event.booked_at, event.order.pk, 1]
+            holding = holding_key(tx)
+            if holding in holdings:
+                change = changes[(event.day, event.booked_at, event.order.pk, 1), holding]
                 change.settled += leg.share_change
                 change.needs_holding = tx.type in (
                     Transaction.Type.SHARE_ADJUSTMENT,
@@ -53,20 +62,30 @@ def validate_share_history(
                     Transaction.Type.REINVEST_DIVIDEND,
                 )
     for day, booked, tx, reserved in ledger.reservations:
-        if (tx.asset_id, tx.channel_id, tx.venue) == holding:
+        holding = holding_key(tx)
+        if holding in holdings:
             # Legacy same-day outcomes use the application timestamp. Check the application
             # before bundling a subsequent fill with its release, even when timestamps coincide.
             phase = 0 if reserved > 0 else 1
-            changes[day, booked, tx.pk, phase].reserved += reserved
+            changes[(day, booked, tx.pk, phase), holding].reserved += reserved
 
-    held = available = ZERO
-    first = (since or order.share_history_start, order.created_at, order.pk)
-    for key, change in sorted(changes.items()):
-        prior_available = available
-        previous = held
-        held += change.settled
-        available += change.settled - change.reserved
-        if key[:3] < first:
+    yield from sorted(changes.items())
+
+
+def check_share_events(
+    ledger: Ledger,
+    starts: dict[Holding, date],
+    *,
+    entry: tuple[date, datetime, int] | None = None,
+) -> None:
+    """Report the first historical shortage across all the proposed transaction's holdings."""
+    balances: dict[Holding, tuple[Decimal, Decimal]] = {}
+    for (key, holding), change in share_events(ledger, set(starts)):
+        previous, prior_available = balances.get(holding, (ZERO, ZERO))
+        held = previous + change.settled
+        available = prior_available + change.settled - change.reserved
+        balances[holding] = held, available
+        if key[0] < starts[holding] or (entry and key[:3] < entry):
             continue
         minimum = min(previous, held)
         missing_holding = change.needs_holding and minimum <= 0
@@ -77,7 +96,7 @@ def validate_share_history(
         else:
             reason = f"份额不足，可用 {prior_available} 份"
         if shortage > 0:
-            if key[:3] == first:
+            if key[:3] == entry:
                 raise ValidationError({"detail": reason, "available_shares": str(prior_available)})
             day, _, pk, _ = key
             raise LedgerConflict(
@@ -88,3 +107,11 @@ def validate_share_history(
                     "shortfall": str(shortage),
                 }
             )
+
+
+def validate_share_history(
+    ledger: Ledger, order: Transaction, *, since: date | None = None
+) -> None:
+    """Validate a proposed entry at its own position and each subsequent event."""
+    day = since or order.share_history_start
+    check_share_events(ledger, {holding_key(order): day}, entry=(day, order.created_at, order.pk))
