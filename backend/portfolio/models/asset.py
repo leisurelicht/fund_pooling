@@ -3,6 +3,7 @@
 同一只基金在整个系统里只有一条 Asset 记录，不按用户隔离。
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, time
 
@@ -85,9 +86,13 @@ class Asset(models.Model):
     def __str__(self) -> str:
         return f"{self.code} {self.name}"
 
-    def rules_on(self, day: date) -> ProductRules:
-        """历史日期仅使用当时已生效的公告；无配置时沿用基金类别与标的市场。"""
-        rule = AssetRule.objects.filter(asset=self, effective_from__lte=day).first()
+    def rules_on(self, day: date, versions: Sequence["AssetRule"] | None = None) -> ProductRules:
+        """历史日期仅使用当时已生效的公告。批量读取时可传入按生效日倒序的版本。"""
+        rule = (
+            AssetRule.objects.filter(asset=self, effective_from__lte=day).first()
+            if versions is None
+            else next((v for v in versions if v.effective_from <= day), None)
+        )
         default_days = 2 if self.type == self.Type.QDII else 1
         return ProductRules(
             cutoff_time=rule.cutoff_time if rule else None,

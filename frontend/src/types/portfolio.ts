@@ -140,6 +140,7 @@ export interface SIPPlan {
   id: number
   asset_code: string
   asset_name: string
+  currency: Currency
   channel_id: number
   channel_name: string
   amount: string
@@ -148,13 +149,16 @@ export interface SIPPlan {
   on_non_trading: 'postpone' | 'skip'
   start_date: string
   end_type: 'unlimited' | 'by_count' | 'by_date'
-  end_count?: number | null
-  end_date?: string | null
+  end_count: number | null
+  end_date: string | null
   status: 'active' | 'paused' | 'ended'
   next_deduction_date: string | null
   total_invested: string
   due_unconfirmed: number
-  last_skip_reason?: string | null
+  confirmed_count?: number
+  pending_count?: number
+  last_skip_reason: string | null
+  last_skip_scheduled_date: string | null
 }
 
 // ---------- 渠道 ----------

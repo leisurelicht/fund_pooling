@@ -118,9 +118,20 @@ export async function deleteChannel(_id: number): Promise<void> {
 
 // ---------- 定投 ----------
 
-export async function fetchSipPlans(): Promise<Paginated<SIPPlan>> {
-  // 05-sips 步 1 实现
-  return request('/portfolio/sip-plans/')
+export interface SipPlanQuery {
+  asset_code?: string
+  channel_id?: number
+  page?: number
+  page_size?: number
+}
+
+export function fetchSipPlans(query: SipPlanQuery = {}): Promise<Paginated<SIPPlan>> {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(key, String(value))
+  }
+  const qs = params.toString()
+  return request(`/portfolio/sip-plans/${qs ? '?' + qs : ''}`)
 }
 
 export async function createSipPlan(

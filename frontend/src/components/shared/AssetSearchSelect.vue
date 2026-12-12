@@ -3,26 +3,41 @@ import { ref, watch } from 'vue'
 import type { Asset } from '@/types/portfolio'
 import { searchAssets } from '@/api/portfolio'
 
-const emit = defineEmits<{ select: [asset: Asset] }>()
+defineProps<{ inputId?: string }>()
+const emit = defineEmits<{ select: [asset: Asset]; clear: [] }>()
 
 const query = ref('')
 const results = ref<Asset[]>([])
 const open = ref(false)
 const selected = ref<Asset | null>(null)
-let timer: ReturnType<typeof setTimeout> | undefined
+const error = ref('')
 
-watch(query, () => {
-  clearTimeout(timer)
-  timer = setTimeout(async () => {
-    if (!query.value.trim()) {
-      results.value = []
-      return
+watch(query, (term, _, onCleanup) => {
+  results.value = []
+  open.value = false
+  error.value = ''
+  if (!term.trim() || selected.value) return
+  let active = true
+  const timer = setTimeout(async () => {
+    try {
+      const data = await searchAssets(term.trim())
+      if (!active) return
+      results.value = data.results
+      open.value = true
+    } catch {
+      if (active) error.value = '资产搜索失败，请重新搜索。'
     }
-    const data = await searchAssets(query.value)
-    results.value = data.results
-    open.value = results.value.length > 0
   }, 200)
+  onCleanup(() => { active = false; clearTimeout(timer) })
 })
+
+function edit(text: string) {
+  if (selected.value) {
+    selected.value = null
+    emit('clear')
+  }
+  query.value = text
+}
 
 function pick(asset: Asset) {
   selected.value = asset
@@ -32,34 +47,33 @@ function pick(asset: Asset) {
   emit('select', asset)
 }
 
-function clear() {
-  selected.value = null
-  query.value = ''
-}
-
-/** 失焦后稍等再收起，留出点击候选项的时间 */
-function closeSoon() {
-  window.setTimeout(() => {
-    open.value = false
-  }, 150)
+/** 键盘焦点留在结果列表时继续显示。 */
+function closeOutside(event: FocusEvent) {
+  const root = event.currentTarget as HTMLElement
+  if (!root.contains(event.relatedTarget as Node | null)) open.value = false
 }
 </script>
 
 <template>
-  <div class="as">
+  <div class="as" @focusout="closeOutside">
     <input
-      v-model="query"
+      :id="inputId"
+      :value="query"
+      @input="edit(($event.target as HTMLInputElement).value)"
       class="as__input"
       type="text"
       placeholder="输入代码或名称搜索资产"
       @focus="query ? (open = results.length > 0) : null"
-      @blur="closeSoon"
     />
-    <button v-if="selected" class="as__clear" type="button" @click="clear" aria-label="清除">×</button>
+    <button v-if="selected" class="as__clear" type="button" @click="edit('')" aria-label="清除资产">×</button>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-else-if="open && !results.length" role="status">未找到匹配的资产</p>
     <ul v-if="open && results.length" class="as__list">
-      <li v-for="asset in results" :key="asset.code" class="as__item" @mousedown.prevent="pick(asset)">
-        <span class="as__code">{{ asset.code }}</span>
-        <span class="as__name">{{ asset.name }}</span>
+      <li v-for="asset in results" :key="asset.code">
+        <button type="button" class="as__item" @mousedown.prevent @click="pick(asset)">
+          <span class="as__code">{{ asset.code }}</span>
+          <span class="as__name">{{ asset.name }}</span>
+        </button>
       </li>
     </ul>
   </div>
@@ -84,7 +98,7 @@ function closeSoon() {
   border-radius: 8px; max-height: 200px; overflow-y: auto;
   margin: 2px 0 0; padding: 4px; list-style: none;
 }
-.as__item { display: flex; gap: 12px; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.as__item { width: 100%; border: 0; background: transparent; display: flex; gap: 12px; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
 .as__item:hover { background: var(--surface-muted); }
 .as__code { color: var(--text-muted); font-family: var(--font-mono); min-width: 56px; }
 .as__name { color: var(--text-strong); }

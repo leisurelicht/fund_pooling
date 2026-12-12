@@ -49,6 +49,9 @@ class SIPPlan(models.Model):
     )
 
     last_resumed_on = models.DateField(null=True, blank=True)
+    schedule_known_since = models.DateTimeField(
+        null=True, editable=False, help_text="可用当前排期解释历史的最早已知版本时间"
+    )
     start_date = models.DateField()
 
     class EndType(models.TextChoices):
@@ -106,3 +109,29 @@ class SIPPlan(models.Model):
             if fields is not None:
                 kwargs["update_fields"] = set(fields) | {"deduction_day", "on_non_trading"}
         super().save(**kwargs)
+
+
+class SIPScheduleWindow(models.Model):
+    """曾可执行的排期版本。数据库在条件实际改变时保存，用于解释历史期次。"""
+
+    plan = models.ForeignKey(SIPPlan, on_delete=models.CASCADE, related_name="past_schedules")
+    schedule_known_since = models.DateTimeField(null=True)
+    ended_at = models.DateTimeField()
+    continues_cycle = models.BooleanField(help_text="仅调整结束条件，原周期及申购资格连续")
+    market = models.CharField(max_length=2)
+    start_date = models.DateField()
+    last_resumed_on = models.DateField(null=True)
+    frequency = models.CharField(max_length=16)
+    deduction_day = models.PositiveSmallIntegerField(null=True)
+    on_non_trading = models.CharField(max_length=12)
+    end_type = models.CharField(max_length=12)
+    end_count = models.PositiveIntegerField(null=True)
+    end_date = models.DateField(null=True)
+
+    class Meta:
+        """倒序搜索最近一个有休市未执行期次的版本。"""
+
+        ordering = ["-ended_at", "-pk"]
+
+    def __str__(self) -> str:
+        return f"{self.plan_id} {self.ended_at}"
