@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { fetchTransactionReceipt } from '@/api/portfolio'
+import { ApiError } from '@/api/client'
+import { fetchTransaction } from '@/api/portfolio'
+import EditDialog from '@/components/transactions/EditDialog.vue'
 import ConfirmDialog from '@/components/transactions/ConfirmDialog.vue'
 import VoidRestoreDialog from '@/components/transactions/VoidRestoreDialog.vue'
 import ReceiptDialog from '@/components/transactions/ReceiptDialog.vue'
@@ -8,7 +10,7 @@ import TransactionActions from '@/components/transactions/TransactionActions.vue
 import { session } from '@/auth/session'
 import type { User } from '@/api/auth'
 import { ledgerReceipt, publishLedgerReceipt } from '@/composables/useRecordEntry'
-import type { Transaction, TransactionReceipt } from '@/types/portfolio'
+import type { LedgerReceipt, TransactionReceipt } from '@/types/portfolio'
 import { useRoute, useRouter } from 'vue-router'
 import TransferForm from '@/components/transactions/TransferForm.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
@@ -32,9 +34,15 @@ const selected = ref<TransactionReceipt | null>(null)
 const selectedAction = ref('')
 watch(() => session.user, () => { selected.value = null })
 const changeActions = ['撤销', '作废', '恢复为待确认']
+const editActions = ['修改', '改实扣金额', '删除']
 const opening = ref(false)
 const actionError = ref('')
 let selectedOwner: User | null = null
+async function missingTransaction() {
+  selected.value = null
+  actionError.value = '该流水已删除或已无法访问。'
+  await Promise.all([load(), loadPending()])
+}
 async function openAction(id: number, action: string) {
   if (opening.value) return
   const owner = session.user
@@ -43,20 +51,28 @@ async function openAction(id: number, action: string) {
   opening.value = true
   actionError.value = ''
   try {
-    const row = await fetchTransactionReceipt(id)
+    const row = await fetchTransaction(id)
     if (!owner || owner !== session.user) return
     selectedOwner = owner
-    if (changeActions.includes(action) && !rowActions(row).includes(action)) {
+    if ((changeActions.includes(action) || editActions.includes(action)) && !rowActions(row).includes(action)) {
       actionError.value = '流水状态已更新，请重新核对'
       await Promise.all([load(), loadPending()])
       return
     }
     selectedAction.value = action
     selected.value = row
-  } catch (e) { if (owner === session.user) actionError.value = e instanceof Error ? e.message : '交易读取失败' }
+  } catch (e) {
+    if (owner !== session.user) return
+    if (e instanceof ApiError && e.status === 404) await missingTransaction()
+    else actionError.value = e instanceof Error ? e.message : '交易读取失败'
+  }
   finally { opening.value = false }
 }
-function confirmed(row: Transaction) {
+async function reloadSelected() {
+  const row = selected.value
+  if (row) await Promise.all([openAction(row.id, selectedAction.value), load(), loadPending()])
+}
+function confirmed(row: LedgerReceipt) {
   selected.value = null
   publishLedgerReceipt(selectedOwner, row)
 }
@@ -78,10 +94,12 @@ function sortState(field: string) {
   <div class="page transactions">
     <h2>交易记录</h2>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
-    <VoidRestoreDialog v-if="selected && changeActions.includes(selectedAction)" :row="selected" :restore="selectedAction === '恢复为待确认'" @close="selected = null" @saved="confirmed" />
+    <VoidRestoreDialog v-if="selected && changeActions.includes(selectedAction)" :row="selected" :restore="selectedAction === '恢复为待确认'" @close="selected = null" @saved="confirmed" @missing="missingTransaction" />
+    <EditDialog v-else-if="selected && editActions.includes(selectedAction)" :row="selected" :deleting="selectedAction === '删除'"
+      @close="selected = null" @saved="confirmed" @missing="missingTransaction" @reload="reloadSelected" />
     <ReceiptDialog v-else-if="selected && (['操作历史', '查看回单'].includes(selectedAction) || selected.status !== 'pending')" :history-only="selectedAction === '操作历史'" :row="selected" @close="selected = null" />
     <ConfirmDialog v-else-if="selected" :key="selected.version" :row="selected" @close="selected = null"
-      @saved="confirmed" @reload="openAction(selected.id, '确认')" />
+      @saved="confirmed" @missing="missingTransaction" @reload="openAction(selected.id, '确认')" />
     <TransferForm v-if="route.query.form === 'transfer'" @close="closeTransfer" />
     <section v-if="pending?.count || pendingError" class="pending-panel" aria-label="待确认交易" :aria-busy="pendingLoading">
       <h3>待确认<span v-if="pending">（{{ pending.count }}）</span></h3>
@@ -94,7 +112,7 @@ function sortState(field: string) {
             <thead><tr><th>日期</th><th>资产</th><th>类型</th><th>场所</th><th class="number">金额</th><th class="number">份额</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="row in pending.results" :key="row.id">
-                <td>{{ row.trade_date }}<small v-if="row.expected_confirm_date">预计确认 {{ row.expected_confirm_date }}</small></td>
+                <td><RouterLink :to="{ name: 'transaction-detail', params: { id: row.id }, query: route.query }">{{ row.trade_date }}</RouterLink><small v-if="row.expected_confirm_date">预计确认 {{ row.expected_confirm_date }}</small></td>
                 <td>{{ row.asset_name }}<small>{{ row.asset_code }} · {{ row.channel_name }}</small></td>
                 <td><span class="badge" :class="row.source">{{ row.source === 'sip' ? '定投' : '手动' }}{{ typeNames[row.type] }}</span></td>
                 <td><span class="badge" :class="row.venue">{{ row.venue === 'exchange' ? '场内' : '场外' }}</span></td>
@@ -163,7 +181,7 @@ function sortState(field: string) {
             </tr></thead>
             <tbody>
               <tr v-for="row in result.results" :key="row.id">
-                <td>{{ row.trade_date }}<small v-if="row.failed_on">失败日 {{ row.failed_on }}</small><small v-else-if="row.confirm_date">确认日 {{ row.confirm_date }}</small></td>
+                <td><RouterLink :to="{ name: 'transaction-detail', params: { id: row.id }, query: route.query }">{{ row.trade_date }}</RouterLink><small v-if="row.failed_on">失败日 {{ row.failed_on }}</small><small v-else-if="row.confirm_date">确认日 {{ row.confirm_date }}</small></td>
                 <td>{{ row.asset_name }}<small>{{ row.asset_code }} · {{ row.currency }}</small></td>
                 <td>{{ typeNames[row.type] }} <span class="badge" :class="row.source">{{ row.source === 'sip' ? '定投' : '手动' }}</span></td>
                 <td><span class="badge" :class="row.venue">{{ row.venue === 'exchange' ? '场内' : '场外' }}</span></td>

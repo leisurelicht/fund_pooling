@@ -3,7 +3,9 @@ import type {
   Asset,
   AssetDetail,
   HoldingOption,
+  DeletionReceipt,
   TransactionInput,
+  TransactionUpdate,
   TransferInput,
   RestoreInput,
   ConfirmationInput,
@@ -84,8 +86,24 @@ export function confirmTransaction(id: number, payload: ConfirmationInput = {}):
   return request(`/portfolio/transactions/${id}/confirm/`, { method: 'POST', body: JSON.stringify(payload) })
 }
 
-export function fetchTransactionReceipt(id: number): Promise<TransactionReceipt> {
+export function fetchTransaction(id: number): Promise<TransactionReceipt> {
   return request(`/portfolio/transactions/${id}/`)
+}
+
+export function updateTransaction(id: number, data: TransactionUpdate, version?: string): Promise<TransactionReceipt> {
+  return request(`/portfolio/transactions/${id}/`, {
+    method: 'PATCH', body: JSON.stringify(data),
+    headers: version ? { 'X-Transaction-Version': version } : undefined,
+  })
+}
+
+export function deleteTransaction(id: number, version?: string): Promise<void>
+export function deleteTransaction(id: number, version: string, withReceipt: true): Promise<DeletionReceipt>
+export function deleteTransaction(id: number, version?: string, withReceipt = false): Promise<void | DeletionReceipt> {
+  const headers = new Headers()
+  if (version) headers.set('X-Transaction-Version', version)
+  if (withReceipt) headers.set('Prefer', 'return=representation')
+  return request(`/portfolio/transactions/${id}/`, { method: 'DELETE', headers })
 }
 
 export function estimateConfirmation(id: number, day: string): Promise<{ expected_confirm_date: string | null }> {

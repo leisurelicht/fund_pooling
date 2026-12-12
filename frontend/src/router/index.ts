@@ -25,6 +25,11 @@ const router = createRouter({
       component: () => import('@/views/TransactionsView.vue'),
     },
     {
+      path: '/transactions/:id(\\d+)',
+      name: 'transaction-detail',
+      component: () => import('@/views/TransactionDetailView.vue'),
+    },
+    {
       path: '/sips',
       name: 'sips',
       component: () => import('@/views/SipsView.vue'),

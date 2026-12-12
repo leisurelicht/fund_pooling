@@ -4,17 +4,17 @@ import type { User } from '@/api/auth'
 import { createTransaction, fetchEntryRate, fetchHoldingOptions } from '@/api/portfolio'
 import { tradePreview } from '@/components/overview/tradePreview'
 import { createRequestId } from '@/components/overview/holdingAction'
-import type { Asset, Channel, HoldingAction, HoldingOption, Transaction, Venue } from '@/types/portfolio'
+import type { Asset, Channel, HoldingAction, HoldingOption, LedgerReceipt, Transaction, Venue } from '@/types/portfolio'
 
 type EntryKind = 'buy' | 'sell' | 'opening_balance' | HoldingAction | ''
 export const ledgerRevision = ref(0)
-export const ledgerReceipt = ref<Transaction | null>(null)
+export const ledgerReceipt = ref<LedgerReceipt | null>(null)
 watch(() => session.user, () => {
   ledgerReceipt.value = null
   ledgerRevision.value = 0
 }, { flush: 'sync' })
 
-export function publishLedgerReceipt(owner: User | null, row: Transaction) {
+export function publishLedgerReceipt(owner: User | null, row: LedgerReceipt) {
   if (!owner || owner !== session.user) return
   ledgerReceipt.value = row
   ledgerRevision.value++

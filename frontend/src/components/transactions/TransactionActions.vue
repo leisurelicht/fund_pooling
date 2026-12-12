@@ -6,13 +6,12 @@ import { rowActions } from './transactionDisplay'
 const props = defineProps<{ row: TransactionListRow; busy: boolean }>()
 const emit = defineEmits<{ action: [id: number, action: string] }>()
 const actions = computed(() => rowActions(props.row))
-const available = ['撤销', '作废', '恢复为待确认', '确认', '登记剩余结果', '查看回单', '操作历史']
 </script>
 
 <template>
   <div class="actions">
-    <button v-for="action in actions" :key="action" type="button" :disabled="busy || !available.includes(action)"
-      :title="available.includes(action) ? undefined : action + '功能尚未开放'" @click="emit('action', row.id, action)">{{ action }}</button>
+    <button v-for="action in actions" :key="action" type="button" :disabled="busy"
+      @click="emit('action', row.id, action)">{{ action }}</button>
     <span v-if="!actions.length">—</span>
   </div>
 </template>

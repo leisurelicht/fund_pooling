@@ -127,60 +127,70 @@ class EntryIdentity(serializers.Serializer[Any]):
     client_request_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class EntrySerializer(HoldingDateSerializer, EntryIdentity):
-    """Writable platform facts; ownership, conflicts and balances are checked under lock."""
+class TradeFields(HoldingDateSerializer):
+    """Platform facts shared by entry and correction of an unfilled application."""
 
     trade_date = serializers.DateField()
-    asset_code = serializers.SlugRelatedField(slug_field="code", queryset=Asset.objects.all())
-    channel_id = serializers.IntegerField(min_value=1)
     venue = serializers.ChoiceField(choices=Transaction.Venue.choices)
     amount = serializers.DecimalField(18, 2, required=False, allow_null=True, min_value=ZERO)
     shares = serializers.DecimalField(18, 4, required=False, allow_null=True)
     nav = serializers.DecimalField(12, 4, required=False, allow_null=True, min_value=PRICE)
     fee = serializers.DecimalField(12, 2, required=False, allow_null=True, min_value=ZERO)
     fx_rate = serializers.DecimalField(18, 6, required=False, allow_null=True)
-    realized_gain = serializers.DecimalField(18, 2, required=False, allow_null=True)
-    sip_plan_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     effective_application_date = serializers.DateField(required=False, allow_null=True)
-    submitted_at = serializers.DateTimeField(required=False, allow_null=True)
     notes = serializers.CharField(default="", allow_blank=True, allow_null=True)
 
     def validate_notes(self, value: str | None) -> str:
         """Store an omitted, blank or null optional note as the model’s empty text."""
         return value or ""
 
+
+class EntrySerializer(TradeFields, EntryIdentity):
+    """Validate and derive the complete entry before attempting to write."""
+
+    asset_code = serializers.SlugRelatedField(slug_field="code", queryset=Asset.objects.all())
+    channel_id = serializers.IntegerField(min_value=1)
+    realized_gain = serializers.DecimalField(18, 2, required=False, allow_null=True)
+    sip_plan_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    submitted_at = serializers.DateTimeField(required=False, allow_null=True)
+
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         """Validate the chosen kind and derive fields before attempting to write."""
         unknown = self.initial_data.keys() - self.fields.keys()
         if unknown:
             raise ValidationError({key: "创建交易不接受此字段" for key in unknown})
-        asset, kind = attrs["asset_code"], attrs["type"]
-        otc = attrs["venue"] == Transaction.Venue.OTC
-        if not otc and not asset.is_listed and kind not in ACTION_TYPES:
-            raise ValidationError({"venue": "该资产没有场内交易场所"})
-        validate_fx(asset, attrs)
-        if kind not in (Transaction.Type.BUY, Transaction.Type.SELL) and attrs.get("fee"):
-            raise ValidationError({"fee": "此类持仓操作不收取交易手续费"})
-        if "realized_gain" in attrs and kind != Transaction.Type.OPENING_BALANCE:
-            raise ValidationError({"realized_gain": "仅初始持仓可填历史已实现收益"})
-        if attrs.get("sip_plan_id") and not (otc and kind == Transaction.Type.BUY):
-            raise ValidationError({"sip_plan_id": "仅场外买入可关联定投计划"})
-        if attrs.get("fee") is None and not (otc and kind == Transaction.Type.SELL):
-            attrs["fee"] = ZERO
-        pending = starts_pending(attrs["venue"], kind)
-        attrs["status"] = Transaction.Status.PENDING if pending else Transaction.Status.CONFIRMED
-        submitted = attrs.pop("submitted_at", None)
-        if not pending and (attrs.get("effective_application_date") or submitted):
-            raise ValidationError("仅场外申请可填有效申请日或提交时间")
-        if submitted and submitted > timezone.now():
-            raise ValidationError({"submitted_at": "实际提交时间不能晚于当前时间"})
-        if submitted and not attrs.get("effective_application_date"):
-            attrs["effective_application_date"] = effective_date_from_submission(asset, submitted)
-        if kind in ACTION_TYPES:
-            validate_action(attrs)
-        else:
-            validate_fill(attrs, otc)
-        return attrs
+        return validate_entry(attrs)
+
+
+def validate_entry(attrs: dict[str, Any]) -> dict[str, Any]:
+    """Apply the same venue, fee, currency and settlement rules on entry and correction."""
+    asset, kind = attrs["asset_code"], attrs["type"]
+    otc = attrs["venue"] == Transaction.Venue.OTC
+    if not otc and not asset.is_listed and kind not in ACTION_TYPES:
+        raise ValidationError({"venue": "该资产没有场内交易场所"})
+    validate_fx(asset, attrs)
+    if kind not in (Transaction.Type.BUY, Transaction.Type.SELL) and attrs.get("fee"):
+        raise ValidationError({"fee": "此类持仓操作不收取交易手续费"})
+    if "realized_gain" in attrs and kind != Transaction.Type.OPENING_BALANCE:
+        raise ValidationError({"realized_gain": "仅初始持仓可填历史已实现收益"})
+    if attrs.get("sip_plan_id") and not (otc and kind == Transaction.Type.BUY):
+        raise ValidationError({"sip_plan_id": "仅场外买入可关联定投计划"})
+    if attrs.get("fee") is None and not (otc and kind == Transaction.Type.SELL):
+        attrs["fee"] = ZERO
+    pending = starts_pending(attrs["venue"], kind)
+    attrs["status"] = Transaction.Status.PENDING if pending else Transaction.Status.CONFIRMED
+    submitted = attrs.pop("submitted_at", None)
+    if not pending and (attrs.get("effective_application_date") or submitted):
+        raise ValidationError("仅场外申请可填有效申请日或提交时间")
+    if submitted and submitted > timezone.now():
+        raise ValidationError({"submitted_at": "实际提交时间不能晚于当前时间"})
+    if submitted and not attrs.get("effective_application_date"):
+        attrs["effective_application_date"] = effective_date_from_submission(asset, submitted)
+    if kind in ACTION_TYPES:
+        validate_action(attrs)
+    else:
+        validate_fill(attrs, otc)
+    return attrs
 
 
 def check_deduction(plan: SIPPlan, day: date) -> None:

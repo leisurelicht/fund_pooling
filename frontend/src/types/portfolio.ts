@@ -53,6 +53,26 @@ export interface TransactionInput {
   submitted_at?: string
 }
 
+export interface DeletionReceipt {
+  id: number
+  trade_date: string
+  recalculate_ranges: SnapshotRange[]
+}
+
+export type LedgerReceipt = Transaction | (DeletionReceipt & { deleted: true })
+
+export interface TransactionUpdate {
+  amount?: string | null
+  shares?: string | null
+  nav?: string | null
+  fee?: string | null
+  fx_rate?: string
+  trade_date?: string
+  venue?: Venue
+  notes?: string
+  effective_application_date?: string | null
+}
+
 export interface TransferInput {
   asset_code: string
   from_channel_id: number
@@ -142,6 +162,7 @@ export interface RestoreConflict {
 }
 
 export interface TransactionReceipt extends TransactionListRow {
+  asset_is_listed: boolean
   status_changes: { id: number; occurred_at: string; previous_status: Transaction['status']; new_status: Transaction['status'] }[]
   reconciliations: { occurred_at: string; decision: string; original_id: number; replacement_id: number }[]
   transfer_partner: TransactionListRow | null
@@ -154,7 +175,7 @@ export interface TransactionReceipt extends TransactionListRow {
 }
 
 // A receipt recorded before version capture can be replayed after a later outcome.
-export type ConfirmationResult = Omit<TransactionReceipt, 'version' | 'status_changes' | 'reconciliations' | 'transfer_partner'> & { version: string | null }
+export type ConfirmationResult = Omit<TransactionReceipt, 'version' | 'asset_is_listed' | 'status_changes' | 'reconciliations' | 'transfer_partner'> & { version: string | null }
 
 export type TransactionsResponse = Paginated<TransactionListRow>
 

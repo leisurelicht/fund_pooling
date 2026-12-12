@@ -8,7 +8,7 @@ import { originalMoney, shareCount } from '@/components/shared/numberDisplay'
 import type { ConfirmationInput, Transaction, TransactionReceipt } from '@/types/portfolio'
 
 const props = defineProps<{ row: TransactionReceipt }>()
-const emit = defineEmits<{ close: []; saved: [row: Transaction]; reload: [] }>()
+const emit = defineEmits<{ close: []; saved: [row: Transaction]; reload: []; missing: [] }>()
 const row = props.row
 const buy = row.type === 'buy'
 const continued = row.receipts.length > 0
@@ -100,7 +100,7 @@ const busy = ref(false)
 const error = ref('')
 const stale = ref(false)
 function payload(): ConfirmationInput {
-  if (outcome.value === 'failed') return { outcome: 'failed', failed_on: form.failed }
+  if (outcome.value === 'failed') return { outcome: 'failed', failed_on: form.failed, version: row.version }
   if (outcome.value === 'cancel_remainder') return { outcome: 'cancel_remainder', cancelled_on: form.cancelled,
     version: row.version, client_request_id: key }
   const base: ConfirmationInput = { version: row.version, confirm_date: form.day, shares: units.value, nav: fill.value.nav,
@@ -114,6 +114,7 @@ async function submit() {
   busy.value = true; error.value = ''
   try { emit('saved', await confirmTransaction(row.id, payload())) }
   catch (e) {
+    if (e instanceof ApiError && e.status === 404) { emit('missing'); return }
     error.value = e instanceof Error ? e.message : '登记失败'
     stale.value = e instanceof ApiError && e.status === 409
   } finally { busy.value = false }

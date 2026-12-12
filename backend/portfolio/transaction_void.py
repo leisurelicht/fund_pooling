@@ -8,7 +8,7 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema, extend_schema_field
+from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema
 from rest_framework import permissions, serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.renderers import JSONRenderer
@@ -48,7 +48,6 @@ from portfolio.transaction_confirm import (
     ConfirmationRow,
     book_and_plan,
     fingerprint,
-    guard_filled_application,
 )
 from portfolio.transaction_list import TransactionListRowSerializer
 
@@ -62,98 +61,6 @@ DECISIONS = {
     "replacement_only": SIPReconciliation.Decision.REPLACEMENT,
     "both": SIPReconciliation.Decision.BOTH,
 }
-
-
-class StatusChangeRow(serializers.ModelSerializer[SIPStatusChange]):
-    """One actual change to the displayed transaction."""
-
-    class Meta:
-        """Expose before and after independently of today's transaction status."""
-
-        model = SIPStatusChange
-        fields = ["id", "occurred_at", "previous_status", "new_status"]
-
-
-class ReconciliationRow(serializers.ModelSerializer[SIPReconciliation]):
-    """Platform statement decision accessible from either ledger row."""
-
-    original_id = serializers.IntegerField(source="change.transaction_id")
-    replacement_id = serializers.SerializerMethodField()
-
-    def get_replacement_id(self, obj: SIPReconciliation) -> int | None:
-        """Keep pre-slot decisions readable alongside the actual counterpart of later chains."""
-        return obj.reviewed_replacement_id or obj.change.replacement_id
-
-    decision = serializers.CharField(source="get_decision_display")
-
-    class Meta:
-        """Use the dated decision even when neither row changed."""
-
-        model = SIPReconciliation
-        fields = ["occurred_at", "original_id", "replacement_id", "decision"]
-
-
-class TransactionDetail(ConfirmationRow):
-    """Receipt detail with adjustment history and the opposite side of a transfer."""
-
-    status_changes = StatusChangeRow(many=True, read_only=True)
-    reconciliations = serializers.SerializerMethodField()
-    transfer_partner = serializers.SerializerMethodField()
-
-    class Meta(ConfirmationRow.Meta):
-        """Add the audit facts to the read-only detail."""
-
-        fields = [
-            *ConfirmationRow.Meta.fields,
-            "status_changes",
-            "reconciliations",
-            "transfer_partner",
-        ]
-
-    @extend_schema_field(ReconciliationRow(many=True))
-    def get_reconciliations(self, obj: Transaction) -> Any:
-        """Find decisions associated with either of this owner's deductions."""
-        decisions = (
-            SIPReconciliation.objects.filter(
-                Q(change__transaction=obj)
-                | Q(reviewed_replacement=obj)
-                | Q(reviewed_replacement__isnull=True, change__replacement=obj),
-                Q(reviewed_replacement__user_id=obj.user_id)
-                | Q(reviewed_replacement__isnull=True, change__replacement__user_id=obj.user_id),
-                change__transaction__user_id=obj.user_id,
-            )
-            .select_related("change")
-            .order_by("occurred_at", "pk")
-        )
-        return ReconciliationRow(decisions, many=True).data
-
-    @extend_schema_field(TransactionListRowSerializer(allow_null=True))
-    def get_transfer_partner(self, obj: Transaction) -> Any:
-        """Resolve the leg independently of the active filters or current page."""
-        if obj.transfer_group:
-            partner = (
-                Transaction.objects.filter(user_id=obj.user_id, transfer_group=obj.transfer_group)
-                .exclude(pk=obj.pk)
-                .first()
-            )
-            if partner:
-                return TransactionListRowSerializer(partner, context=self.context).data
-        return None
-
-
-class TransactionReceiptView(APIView):
-    """Read current facts and history for one owned row."""
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    @extend_schema(responses=TransactionDetail)
-    def get(self, request: Request, pk: int) -> Response:
-        """Show receipt and correction history."""
-        order = get_object_or_404(Transaction, pk=pk, user=request.user)
-        return Response(TransactionDetail(order).data)
-
-    patch = extend_schema(exclude=True)(guard_filled_application)
-    delete = extend_schema(exclude=True)(guard_filled_application)
 
 
 class VoidInput(serializers.Serializer[Any]):

@@ -8,7 +8,7 @@ import type { ReconciliationChoice, RestoreConflict, RestoreInput, Transaction, 
 import { statusName } from './transactionDisplay'
 
 const { row, restore } = defineProps<{ row: TransactionReceipt; restore: boolean }>()
-const emit = defineEmits<{ close: []; saved: [row: Transaction] }>()
+const emit = defineEmits<{ close: []; saved: [row: Transaction]; missing: [] }>()
 const busy = ref(false)
 const error = ref('')
 const review = ref<RestoreConflict | null>(null)
@@ -47,6 +47,7 @@ async function submit() {
     }
     emit('saved', await restoreTransaction(row.id, payload))
   } catch (e) {
+    if (e instanceof ApiError && e.status === 404) { emit('missing'); return }
     error.value = e instanceof Error ? e.message : '保存失败，请重试'
     if (e instanceof ApiError && e.status === 409 && isReview(e.data)) {
       review.value = e.data
