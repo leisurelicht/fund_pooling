@@ -1,5 +1,6 @@
 """持仓管理 API 接口。"""
 
+import re
 from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from typing import Any, cast
@@ -262,6 +263,80 @@ class AssetDetailView(APIView):
 @extend_schema_view(get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]))
 class AssetDetailByCodeView(AssetDetailView):
     """Look up the exact code as query data when a browser would normalize its path."""
+
+
+class ISODateField(serializers.DateField):
+    """Accept only the documented YYYY-MM-DD query representation."""
+
+    def to_internal_value(self, value: Any) -> date:
+        """Reject loose date spellings before applying calendar validation."""
+        if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) is None:
+            raise serializers.ValidationError("日期必须使用 YYYY-MM-DD 格式")
+        return super().to_internal_value(value)
+
+
+class AssetPriceRangeQuerySerializer(serializers.Serializer[Any]):
+    """Validate the price series selectors and inclusive calendar date range."""
+
+    kind = serializers.ChoiceField(
+        choices=(AssetPrice.Kind.NAV, AssetPrice.Kind.CLOSE), default="nav"
+    )
+    from_date = ISODateField(required=True)
+    to_date = ISODateField(required=True)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """A range must be ordered so every returned array is chronologically meaningful."""
+        if attrs["from_date"] > attrs["to_date"]:
+            raise serializers.ValidationError({"to_date": "结束日期不能早于开始日期"})
+        return attrs
+
+
+class AssetPriceRangePointSerializer(serializers.ModelSerializer[AssetPrice]):
+    """Public time-series point; kind is already fixed by the query selector."""
+
+    class Meta:
+        """Serialize the three public fields of each observation."""
+
+        model = AssetPrice
+        fields = ["date", "price", "source"]
+
+
+class AssetPriceRangeView(APIView):
+    """Return one asset's actual NAV or close observations in ascending date order."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("kind", str, required=False, enum=["nav", "close"]),
+            OpenApiParameter("from", str, required=True, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+            OpenApiParameter("to", str, required=True, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+        ],
+        responses=AssetPriceRangePointSerializer(many=True),
+    )
+    def get(self, request: Request, code: str | None = None) -> Response:
+        """Return all saved observations within the inclusive requested range."""
+        if code is None:
+            code = request.query_params.get("code")
+        asset = get_object_or_404(Asset, code=code)
+        query_data = {
+            "from_date": request.query_params.get("from"),
+            "to_date": request.query_params.get("to"),
+        }
+        if "kind" in request.query_params:
+            query_data["kind"] = request.query_params.get("kind")
+        query = AssetPriceRangeQuerySerializer(data=query_data)
+        query.is_valid(raise_exception=True)
+        values = query.validated_data
+        observations = asset.prices.filter(
+            kind=values["kind"], date__range=(values["from_date"], values["to_date"])
+        ).order_by("date")
+        return Response(AssetPriceRangePointSerializer(observations, many=True).data)
+
+
+@extend_schema_view(get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]))
+class AssetPriceRangeByCodeView(AssetPriceRangeView):
+    """Query-string lookup for catalog codes that cannot safely occupy a URL path."""
 
 
 class SyncPricesView(AssetDetailView):

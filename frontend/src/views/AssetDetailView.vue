@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetHeader from '@/components/asset-detail/AssetHeader.vue'
 import HoldingsSummary from '@/components/asset-detail/HoldingsSummary.vue'
+import PriceChart from '@/components/asset-detail/PriceChart.vue'
 import { useAssetDetail } from '@/composables/useAssetDetail'
 
 const route = useRoute()
@@ -10,9 +11,7 @@ const router = useRouter()
 const { asset, prices, holdings, recentTransactions, loading, error, retry } = useAssetDetail(
   () => String(route.params.code || route.query.code || ''),
 )
-const observationCount = computed(() => prices.value
-  ? prices.value.nav.length + prices.value.close.length + prices.value.iopv.length : 0)
-
+const priceGroups = computed(() => prices.value ?? { nav: [], close: [], iopv: [] })
 function goBack() {
   const back = router.options.history.state.back
   if (typeof back === 'string' && ['home', 'transactions'].includes(String(router.resolve(back).name))) {
@@ -40,7 +39,7 @@ function goBack() {
       </section>
       <section aria-labelledby="asset-prices">
         <h2 id="asset-prices">价格走势</h2>
-        <p>{{ observationCount ? `近 30 天共 ${observationCount} 条价格记录` : '近 30 天暂无价格记录' }}</p>
+        <PriceChart :code="asset.code" :is-listed="asset.is_listed" :latest-prices="priceGroups" />
       </section>
       <section aria-labelledby="asset-transactions">
         <h2 id="asset-transactions">最近交易</h2>

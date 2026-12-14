@@ -25,6 +25,8 @@ import type {
   Summary,
   SyncResult,
   Transaction,
+  AssetPriceKind,
+  PricePoint,
 } from '@/types/portfolio'
 
 // ===================================================================
@@ -208,6 +210,17 @@ export async function syncPrices(): Promise<SyncResult> {
 export async function fetchAssetDetail(code: string): Promise<AssetDetail> {
   if (requiresCodeQuery(code)) return request(`/portfolio/asset-detail/?${new URLSearchParams({ code })}`)
   return request(`/portfolio/assets/${encodeURIComponent(code)}/`)
+}
+
+export function fetchAssetPrices(
+  code: string,
+  params: { kind: AssetPriceKind; from: string; to: string },
+): Promise<PricePoint[]> {
+  const query = new URLSearchParams({ ...params, ...(requiresCodeQuery(code) ? { code } : {}) })
+  const path = requiresCodeQuery(code)
+    ? `/portfolio/asset-prices/?${query}`
+    : `/portfolio/assets/${encodeURIComponent(code)}/prices/?${query}`
+  return request(path)
 }
 
 export { fetchAssetDetail as fetchAsset }

@@ -8,7 +8,7 @@
 >
 > 前置知识：03-overview 的持仓接口已可用，04-transactions 的交易列表可筛选。
 
-> 状态：已完成 3/7，资产详情接口、头部报价与持仓摘要均已通过验收 | 对应设计：§七（资产详情页）、架构 §3.2/3.3/5.4/5.5
+> 状态：已完成 4/7，资产详情接口、头部报价、持仓摘要与价格走势均已通过验收 | 对应设计：§七（资产详情页）、架构 §3.2/3.3/5.4/5.5
 >
 > 每一组「后端→前端」是一个可独立验证的交付单。资产详情合并为一个接口一次返回，避免前端处理「资产已拿到、价格还在路上」的中间态。
 
@@ -137,6 +137,21 @@
 4. 套入 `AssetDetailView.vue`
 
 **验证**：切换时间范围，图表重新拉取并重绘；`kind=close` 与 `kind=nav` 数据不同；场外资产不显示 kind 切换。
+
+### 步 4 验收记录
+
+2026-12-14，在隔离 PostgreSQL `test_fund_pooling` 和 Django 提供的生产前端构建中完成真实 HTTP 与 headless Chrome/CDP 验收。
+
+| 场景 | 实测结果 |
+|---|---|
+| 区间 API | 已登录请求 `A64RNG1` 的 nav 与 close、1 个月及 3 个月区间，分别返回按日期升序排列的 4 条实际记录；价格类型不同，数据各自匹配。更早的空区间返回 `[]`。未登录返回 403，缺参数、非 `YYYY-MM-DD`、不支持的 kind 和倒置日期返回 400，未知代码返回 404。特殊代码使用 `asset-prices/?code=…` 查询路由可用。 |
+| 页面入口与交互 | 在 Chrome 中从登录页进入总览，点击持仓行进入 `/assets/A64RNG1`。上市资产显示净值/收盘价和 4 个范围按钮；切换到收盘价、近 3 月、近 1 年及全部时均重新请求并绘制折线，折线数据随价格类型变化。 |
+| 场外与空态 | `/assets/A64OTC1` 只显示 4 个时间范围按钮并绘制 3 条净值记录；无价格资产 `/assets/A64EMPT1` 显示「暂无价格数据」。 |
+| 自动化检查 | 资产详情后端模块 11 项测试、前端 36 项测试、Vue 类型检查、Ruff、生产构建通过。OpenAPI schema 校验 0 个错误，保留 8 条枚举命名警告。Python mypy 仅报告既有 `portfolio/asset_detail.py` 的 Decimal `to_representation` 参数签名不兼容；本节新增代码无 mypy 错误。 |
+
+可复核文件保存在本机临时目录：后端测试输出 `/private/tmp/asset64-backend-tests.log`，真实 HTTP 输出 `/private/tmp/asset64-http-acceptance.log`，Chrome/CDP 页面及 API 请求记录 `/private/tmp/asset64-cdp-acceptance.json`，生产图表截图 `/private/tmp/asset64-chart.png`。测试账本保留在 `test_fund_pooling`，未触碰正式账本。
+
+独立复审于 2026-12-14 通过。复核方因沙箱拒绝 localhost PostgreSQL 连接，未重跑后端测试；检查了 11 项后端测试日志、真实 HTTP/CDP 记录、截图和新增查询代码，并重跑通过前端 36 项测试。
 
 ---
 

@@ -93,6 +93,96 @@ class AssetDetailTests(TestCase):
         self.client.logout()
         self.assertEqual(self.client.get(self.url).status_code, 403)
 
+    def test_price_range_returns_selected_observations_ascending_and_inclusively(self) -> None:
+        """Range reads expose only the selected saved series and include both end dates."""
+        for kind, age, price, source in (
+            ("nav", 4, "1.1000", "auto"),
+            ("nav", 2, "1.2000", "manual"),
+            ("nav", 0, "1.3000", "auto"),
+            ("nav", 5, "1.0000", "auto"),
+            ("nav", -1, "1.4000", "auto"),
+            ("close", 2, "2.2000", "manual"),
+            ("iopv", 2, "3.2000", "manual"),
+        ):
+            AssetPrice.objects.create(
+                asset=self.asset,
+                kind=kind,
+                date=self.day - timedelta(days=age),
+                price=price,
+                source=source,
+            )
+
+        response = self.client.get(
+            reverse("portfolio:asset-prices", args=[self.asset.code]),
+            {"from": str(self.day - timedelta(days=4)), "to": str(self.day)},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            [
+                {"date": "2026-11-21", "price": "1.1000", "source": "auto"},
+                {"date": "2026-11-23", "price": "1.2000", "source": "manual"},
+                {"date": "2026-11-25", "price": "1.3000", "source": "auto"},
+            ],
+        )
+        close = self.client.get(
+            reverse("portfolio:asset-prices", args=[self.asset.code]),
+            {
+                "kind": "close",
+                "from": str(self.day - timedelta(days=4)),
+                "to": str(self.day),
+            },
+        )
+        self.assertEqual(
+            close.json(),
+            [{"date": "2026-11-23", "price": "2.2000", "source": "manual"}],
+        )
+
+    def test_price_range_validates_required_dates_kind_and_order(self) -> None:
+        """Bad selectors and malformed ranges fail as client errors; missing codes remain 404."""
+        url = reverse("portfolio:asset-prices", args=[self.asset.code])
+        for params in (
+            {"to": str(self.day)},
+            {"from": str(self.day), "to": "2026-11-2"},
+            {"from": str(self.day), "to": str(self.day), "kind": "iopv"},
+            {"from": str(self.day), "to": str(self.day - timedelta(days=1))},
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(url, params).status_code, 400)
+        self.assertEqual(
+            self.client.get(
+                reverse("portfolio:asset-prices", args=["UNKNOWN"]),
+                {"from": str(self.day), "to": str(self.day)},
+            ).status_code,
+            404,
+        )
+
+    def test_price_range_supports_query_lookup_and_requires_authentication(self) -> None:
+        """Unsafe path codes use exact query lookup while retaining the authenticated contract."""
+        unusual = Asset.objects.create(code="A/B", name="斜线代码", type="mix")
+        price = AssetPrice.objects.create(
+            asset=unusual, date=self.day, kind="nav", price=1.2345
+        )
+        response = self.client.get(
+            reverse("portfolio:asset-prices-by-code"),
+            {"code": unusual.code, "from": str(self.day), "to": str(self.day)},
+        )
+        self.assertEqual(
+            response.json(),
+            [{"date": str(self.day), "price": "1.2345", "source": "auto"}],
+        )
+        self.assertEqual(price.kind, "nav")
+        self.client.logout()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.client.get(
+                reverse("portfolio:asset-prices-by-code"),
+                {"code": unusual.code, "from": str(self.day), "to": str(self.day)},
+            ).status_code,
+            403,
+        )
+
     def test_currency_and_grouped_valuation_and_owner(self) -> None:
         """Separate owner, channel, venue and asset for holdings, recent rows and XIRR."""
         broker = Channel.objects.create(user=self.user, name="券商")

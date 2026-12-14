@@ -28,6 +28,14 @@ export interface AssetPrice {
   source: 'auto' | 'manual'
 }
 
+export interface PricePoint {
+  date: string
+  price: string
+  source: 'auto' | 'manual'
+}
+
+export type AssetPriceKind = Extract<PriceKind, 'nav' | 'close'>
+
 // ---------- 交易 ----------
 
 export type TransactionType =
