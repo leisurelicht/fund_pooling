@@ -385,6 +385,10 @@ class Schedule:
             start = timezone.localdate(since) if since is not None else date.min
             if terms.end_type == SIPPlan.EndType.BY_COUNT:
                 for stamp, occupied in self.history.balances_between(max(day, start), until):
+                    if stamp >= until:
+                        # 该期次落在其后版本的时间窗内，名额由该版本约束；
+                        # 否则旧名额会重复计入已归入新版本的存量实扣。
+                        continue
                     room = (terms.end_count or 0) - occupied
                     if room <= 0:
                         return None
