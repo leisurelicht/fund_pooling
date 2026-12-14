@@ -30,6 +30,10 @@ export function cellValue(row: Position, col: ColumnDef): string {
     return missing ? `已知 ${known}（${missing} 笔未提供）` : known
   }
   if (col.key === 'asset_type') return assetTypeLabels[row.asset_type] || '其他'
+  if (col.key === 'channel_name' && row.channel_name === null) {
+    // 按资产分组时，同一资产跨多个渠道持仓无法归属单一渠道。
+    return '多渠道'
+  }
   const raw = row[col.key]
   if (raw === null) return missingValue
   const value = String(raw)

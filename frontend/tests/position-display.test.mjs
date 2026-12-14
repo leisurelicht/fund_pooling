@@ -23,6 +23,12 @@ test('到期缺价与缺汇率可同时出现，场内行提示收盘价', () =>
   assert.match(missingReason(expired, 'market_value'), /收盘价.*缺少汇率/)
 })
 
+test('按资产分组时跨渠道持仓显示「多渠道」，单渠道显示渠道名', () => {
+  const col = { key: 'channel_name', format: 'text' }
+  assert.equal(cellValue({ channel_name: null }, col), '多渠道')
+  assert.equal(cellValue({ channel_name: '直销' }, col), '直销')
+})
+
 test('三种手续费披露状态按接口原币金额和成交笔数展示', () => {
   const row = { currency: 'CNY' }
   const col = { key: 'fee_total', format: 'money' }
