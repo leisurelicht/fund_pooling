@@ -2,12 +2,12 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetHeader from '@/components/asset-detail/AssetHeader.vue'
-import { annualizedPercent } from '@/components/shared/numberDisplay'
+import HoldingsSummary from '@/components/asset-detail/HoldingsSummary.vue'
 import { useAssetDetail } from '@/composables/useAssetDetail'
 
 const route = useRoute()
 const router = useRouter()
-const { asset, prices, holdings, recentTransactions, loading, error, retry } = useAssetDetail(
+const { asset, prices, recentTransactions, loading, error, retry } = useAssetDetail(
   () => String(route.params.code || route.query.code || ''),
 )
 const observationCount = computed(() => prices.value
@@ -30,14 +30,10 @@ function goBack() {
     <p v-else-if="error" role="alert">{{ error }} <button type="button" class="ghost-button" @click="retry">重试</button></p>
     <template v-else-if="asset">
       <AssetHeader :asset="asset" />
-      <section aria-labelledby="asset-holdings">
-        <h2 id="asset-holdings">我的持仓</h2>
-        <p>{{ holdings ? `共 ${holdings.length} 组持仓` : '暂无该资产的持仓记录' }}</p>
-        <dl>
-          <dt>年化收益率（XIRR）</dt>
-          <dd>{{ annualizedPercent(asset.annualized_return) }}</dd>
-        </dl>
-      </section>
+      <HoldingsSummary
+        :holdings="asset.holdings"
+        :annualizedReturn="asset.annualized_return"
+      />
       <section aria-labelledby="asset-prices">
         <h2 id="asset-prices">价格走势</h2>
         <p>{{ observationCount ? `近 30 天共 ${observationCount} 条价格记录` : '近 30 天暂无价格记录' }}</p>
