@@ -407,7 +407,7 @@ def _market_marks(
     return marks, provisional, prices, rates, any(c.expired for c in calendars.values())
 
 
-def calculate_positions(  # noqa: PLR0913
+def calculate_positions(  # noqa: PLR0912, PLR0913
     user: User,
     today: date | None = None,
     *,
@@ -425,11 +425,20 @@ def calculate_positions(  # noqa: PLR0913
     balances = list(replay_balances(ledger).values())
     if group == "asset":
         combined: dict[tuple[int, str], Balance] = {}
+        # 仍持有份额的渠道；已清仓渠道不参与归属，避免把单渠道持仓误判为多渠道。
+        live_channels: dict[tuple[int, str], dict[int, Channel]] = defaultdict(dict)
         for b in balances:
             asset_key = (b.asset.pk, b.venue)
             if asset_key not in combined:
-                combined[asset_key] = Balance(b.asset, None, b.venue, b.first_day)
+                combined[asset_key] = Balance(b.asset, b.channel, b.venue, b.first_day)
+            if b.shares > 0 and b.channel is not None:
+                live_channels[asset_key][b.channel.pk] = b.channel
             combined[asset_key].merge(b)
+        for key, merged_row in combined.items():
+            live = live_channels.get(key)
+            if live:
+                # 唯一持仓渠道时保留名称；跨多渠道持仓无法归属单一渠道。
+                merged_row.channel = next(iter(live.values())) if len(live) == 1 else None
         balances = list(combined.values())
 
     marks, provisional, prices, rates, expired = _market_marks(
