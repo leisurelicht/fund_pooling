@@ -340,11 +340,26 @@ export interface HoldingOption {
   valuation_fx_rate: string | null
 }
 
+export interface AssetDetailHolding extends Position {
+  channel_id: number
+  channel_name: string
+  /** 未舍入 CNY 累计投入成本，用于跨渠道合并累计收益率。 */
+  invested_cost: string
+  /** 未舍入 CNY 自建账起累计收益，不含初始持仓的历史已实现收益。 */
+  gain_since_open: string
+  /** 未舍入的 CNY 剩余成本，汇总时再统一舍入到分。 */
+  remaining_cost_unrounded: string
+  /** 未舍入的 CNY 市值；价格或汇率缺失时为空。 */
+  market_value_unrounded: string | null
+  /** 未舍入的 CNY 持仓收益；价格或汇率缺失时为空。 */
+  holding_gain_unrounded: string | null
+}
+
 export interface AssetDetail extends Asset {
   manager: string
   risk_level: string
   prices: Record<PriceKind, AssetPrice[]>
-  holdings: (Position & { channel_id: number; channel_name: string })[] | null
+  holdings: AssetDetailHolding[] | null
   recent_transactions: Transaction[]
   annualized_return: string | null
 }

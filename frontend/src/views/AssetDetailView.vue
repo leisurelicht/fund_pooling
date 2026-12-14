@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetHeader from '@/components/asset-detail/AssetHeader.vue'
-import { annualizedPercent } from '@/components/shared/numberDisplay'
+import HoldingsSummary from '@/components/asset-detail/HoldingsSummary.vue'
 import { useAssetDetail } from '@/composables/useAssetDetail'
 
 const route = useRoute()
@@ -32,11 +32,11 @@ function goBack() {
       <AssetHeader :asset="asset" />
       <section aria-labelledby="asset-holdings">
         <h2 id="asset-holdings">我的持仓</h2>
-        <p>{{ holdings ? `共 ${holdings.length} 组持仓` : '暂无该资产的持仓记录' }}</p>
-        <dl>
-          <dt>年化收益率（XIRR）</dt>
-          <dd>{{ annualizedPercent(asset.annualized_return) }}</dd>
-        </dl>
+        <HoldingsSummary
+          :holdings="holdings"
+          :annualized-return="asset.annualized_return"
+          :currency="asset.currency"
+        />
       </section>
       <section aria-labelledby="asset-prices">
         <h2 id="asset-prices">价格走势</h2>

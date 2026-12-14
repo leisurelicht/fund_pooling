@@ -1,6 +1,7 @@
 """Regression coverage for the combined asset detail read model through its HTTP route."""
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
@@ -115,6 +116,25 @@ class AssetDetailTests(TestCase):
             expected = ("980.00", "140.00") if venue == "exchange" else ("770.00", "110.00")
             self.assertEqual((row["market_value"], row["market_value_original"]), expected)
             self.assertEqual(
+                (row["invested_cost"], row["gain_since_open"]),
+                (
+                    "600.00000000",
+                    "380.00000000000000" if venue == "exchange" else "170.00000000000000",
+                ),
+            )
+            self.assertEqual(
+                (
+                    row["remaining_cost_unrounded"],
+                    row["market_value_unrounded"],
+                    row["holding_gain_unrounded"],
+                ),
+                (
+                    "600.00000000",
+                    "980.00000000000000" if venue == "exchange" else "770.00000000000000",
+                    "380.00000000000000" if venue == "exchange" else "170.00000000000000",
+                ),
+            )
+            self.assertEqual(
                 (row["remaining_cost"], row["remaining_cost_original"], row["cost_fx_rate"]),
                 ("600.00", "100.00", "6.000000"),
             )
@@ -130,6 +150,157 @@ class AssetDetailTests(TestCase):
         self.assertEqual([r["channel_name"] for r in own["holdings"]], [outsider.name])
         self.assertEqual([r["amount"] for r in own["recent_transactions"]], ["10000.00"])
         self.assertEqual(own["annualized_return"], "-98.7167")
+
+    def test_unrounded_detail_bases_after_partial_redemption_transfer_and_opening_history(
+        self,
+    ) -> None:
+        """Expose exact return bases after a partial sale, fees, paired transfer and history."""
+        self.asset.currency = Asset.Currency.CNY
+        self.asset.save(update_fields=["currency"])
+        broker = Channel.objects.create(user=self.user, name="券商")
+        self.entry(
+            type=Transaction.Type.OPENING_BALANCE,
+            amount=1000,
+            shares=100,
+            nav=10,
+            fx_rate=1,
+            realized_gain=200,
+            trade_date=self.day - timedelta(days=365),
+        )
+        self.entry(
+            amount=100,
+            shares=10,
+            nav=10,
+            fx_rate=1,
+            fee=5,
+            trade_date=self.day - timedelta(days=300),
+        )
+        self.entry(
+            type=Transaction.Type.SELL,
+            amount=600,
+            net_proceeds=540,
+            shares=50,
+            nav=12,
+            fee=60,
+            fx_rate=1,
+            trade_date=self.day - timedelta(days=30),
+            confirm_date=self.day - timedelta(days=30),
+        )
+        transfer_group = uuid4()
+        Transaction.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.channel,
+            type=Transaction.Type.TRANSFER_OUT,
+            venue=Transaction.Venue.OTC,
+            status=Transaction.Status.CONFIRMED,
+            trade_date=self.day - timedelta(days=10),
+            amount=0,
+            shares=-20,
+            fx_rate=1,
+            fee=2,
+            transfer_group=transfer_group,
+        )
+        Transaction.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=broker,
+            type=Transaction.Type.TRANSFER_IN,
+            venue=Transaction.Venue.OTC,
+            status=Transaction.Status.CONFIRMED,
+            trade_date=self.day - timedelta(days=10),
+            amount=200,
+            shares=20,
+            fx_rate=1,
+            fee=0,
+            transfer_group=transfer_group,
+        )
+        AssetPrice.objects.create(asset=self.asset, date=self.day, kind="nav", price=12)
+
+        detail = self.client.get(self.url).json()
+        rows = {row["channel_id"]: row for row in detail["holdings"]}
+        self.assertEqual(set(rows), {self.channel.pk, broker.pk})
+        self.assertEqual(
+            (rows[self.channel.pk]["shares"], rows[broker.pk]["shares"]),
+            ("40.0000", "20.0000"),
+        )
+        self.assertEqual(
+            (rows[self.channel.pk]["remaining_cost"], rows[broker.pk]["remaining_cost"]),
+            ("400.00", "200.00"),
+        )
+        self.assertEqual(
+            (rows[self.channel.pk]["realized_gain"], rows[self.channel.pk]["fee_total"]),
+            ("238.00", "67.00"),
+        )
+        raw_fields = (
+            "remaining_cost_unrounded",
+            "market_value_unrounded",
+            "holding_gain_unrounded",
+        )
+        self.assertEqual(
+            tuple(
+                Decimal(rows[channel_id][field])
+                for channel_id in (self.channel.pk, broker.pk)
+                for field in raw_fields
+            ),
+            (
+                Decimal("400"),
+                Decimal("480"),
+                Decimal("80"),
+                Decimal("200"),
+                Decimal("240"),
+                Decimal("40"),
+            ),
+        )
+        self.assertEqual(
+            (
+                Decimal(rows[self.channel.pk]["invested_cost"]),
+                Decimal(rows[self.channel.pk]["gain_since_open"]),
+                Decimal(rows[broker.pk]["invested_cost"]),
+                Decimal(rows[broker.pk]["gain_since_open"]),
+            ),
+            (
+                Decimal("900"),
+                Decimal("118"),
+                Decimal("200"),
+                Decimal("40"),
+            ),
+        )
+        self.assertEqual(
+            (rows[self.channel.pk]["cumulative_gain_pct"], rows[broker.pk]["cumulative_gain_pct"]),
+            ("13.11", "20.00"),
+        )
+
+    def test_detail_unrounded_decimal_values_are_plain_strings(self) -> None:
+        """Tiny but legal FX amounts remain fixed-point decimal strings."""
+        FxRate.objects.create(date=self.day, base="USD", quote="CNY", rate=Decimal("0.000001"))
+        self.entry(
+            amount=Decimal("0.01"),
+            shares=1,
+            nav=Decimal("0.0100"),
+            fx_rate=Decimal("0.000001"),
+        )
+        AssetPrice.objects.create(
+            asset=self.asset,
+            date=self.day,
+            kind="nav",
+            price=Decimal("0.0100"),
+        )
+
+        row = self.client.get(self.url).json()["holdings"][0]
+        self.assertEqual(Decimal(row["remaining_cost_unrounded"]), Decimal("0.00000001"))
+        self.assertEqual(Decimal(row["market_value_unrounded"]), Decimal("0.00000001"))
+        self.assertEqual(Decimal(row["holding_gain_unrounded"]), Decimal("0"))
+        self.assertEqual(Decimal(row["invested_cost"]), Decimal("0.00000001"))
+        self.assertEqual(Decimal(row["gain_since_open"]), Decimal("0"))
+        for field in (
+            "remaining_cost_unrounded",
+            "market_value_unrounded",
+            "holding_gain_unrounded",
+            "invested_cost",
+            "gain_since_open",
+        ):
+            self.assertNotRegex(row[field], r"[eE]")
 
     def test_expired_nav_keeps_quote_and_close_position(self) -> None:
         """At the Shanghai NAV deadline only the overdue venue loses its usable mark."""

@@ -45,13 +45,16 @@ class PositionRow:
     valuation_fx_date: str | None
     cost_per_share: Decimal | None
     remaining_cost: Decimal
+    remaining_cost_unrounded: Decimal
     remaining_cost_original: Decimal
     cost_fx_rate: Decimal | None
     latest_price: Decimal | None
     price_date: str | None
     market_value: Decimal | None
+    market_value_unrounded: Decimal | None
     market_value_original: Decimal | None
     holding_gain: Decimal | None
+    holding_gain_unrounded: Decimal | None
     holding_gain_pct: Decimal | None
     cumulative_gain_pct: Decimal | None
     realized_gain: Decimal
@@ -207,6 +210,7 @@ class Balance:
             valuation_fx_rate=fx,
             valuation_fx_date=fx_date,
             remaining_cost=self.cost,
+            remaining_cost_unrounded=self.cost,
             remaining_cost_original=self.original_cost.quantize(CENT),
             cost_per_share=(self.original_cost / self.shares).quantize(Decimal("0.0001"))
             if self.shares > 0
@@ -215,11 +219,13 @@ class Balance:
             latest_price=price.price if price else None,
             price_date=str(price.date) if price else None,
             market_value=value,
+            market_value_unrounded=value,
             market_value_original=original_value.quantize(CENT)
             if original_value is not None
             else None,
             realized_gain=self.realized,
             holding_gain=unrealized,
+            holding_gain_unrounded=unrealized,
             holding_gain_pct=percentage(unrealized, self.cost),
             cumulative_gain_pct=percentage(since_open, self.invested)
             if value is not None
