@@ -203,6 +203,38 @@ class SnapshotQuoteTests(TestCase):
             },
         )
 
+    def test_liquidated_holding_keeps_its_last_applicable_price(self) -> None:
+        """Stop expecting new disclosures after liquidation, without lookahead or kind swaps."""
+        self.asset.status = Asset.Status.LIQUIDATED
+        self.asset.save(update_fields=["status"])
+        tomorrow = self.wednesday + timedelta(days=1)
+        store_quotes(
+            prices=[
+                self.price(tomorrow, 15),
+                AssetPrice(asset=self.asset, date=self.wednesday, kind="close", price=20),
+            ]
+        )
+        with patch(
+            "django.utils.timezone.now",
+            return_value=datetime(2026, 11, 25, 23, 50, tzinfo=SHANGHAI),
+        ):
+            summary = self.client.get(reverse("portfolio:summary")).json()
+            self.assertEqual(
+                (summary["total_market_value"], summary["price_missing"]), ("1000.00", 0)
+            )
+            detail = self.client.get(
+                reverse("portfolio:asset-detail", args=[self.asset.code])
+            ).json()
+            self.assertEqual(detail["holdings"][0]["price_date"], str(self.friday))
+            settle_day(self.user, self.wednesday)
+            snap = self.snap(self.wednesday)
+            self.assertEqual((snap.total_market_value, snap.missing_price), (1000, 0))
+            self.assertFalse(snap.price_dependencies.exists())
+            self.asset.prices.filter(date=self.friday).delete()
+            rows, totals = calculate_positions(self.user, self.wednesday)
+            self.assertIsNone(rows[0].market_value)
+            self.assertEqual(totals.missing_price, 1)
+
     def test_stored_series_and_command(self) -> None:
         """A read-only closed interval retains null days, is ordered, and never leaks users."""
         other = User.objects.create_user("other", email="other@example.test")

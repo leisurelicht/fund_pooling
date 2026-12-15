@@ -135,6 +135,10 @@ def disclosure_gaps(  # noqa: PLR0913, PLR0917
     The third miss already excludes the old mark. An older backfill cannot affect that
     day's value until at least one of these three newer prices becomes available.
     """
+    # Liquidated funds have no further disclosure obligations. The caller already
+    # selected the latest quote of the correct kind on or before the valuation day.
+    if asset.status == Asset.Status.LIQUIDATED and price is not None:
+        return set(), 0
     gaps: set[PriceKey] = set()
     awaiting_release: set[PriceKey] = set()
     for current, due in disclosure_dates(asset, kind, day, versions, calendar):
