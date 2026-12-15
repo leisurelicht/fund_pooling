@@ -22,6 +22,7 @@ from portfolio.views import (
     ChannelDetailView,
     ChannelListCreateView,
     PositionListView,
+    SettingsView,
     SIPPlanListView,
     SIPPlanUpdateView,
     SnapshotListView,
@@ -33,6 +34,7 @@ from portfolio.views import (
 app_name = "portfolio"
 
 urlpatterns = [
+    path("settings/", SettingsView.as_view(), name="settings"),
     path("summary/", SummaryView.as_view(), name="summary"),
     path("snapshots/", SnapshotListView.as_view(), name="snapshot-list"),
     path("snapshots/recalculate/", SnapshotRecalculateView.as_view(), name="snapshot-recalculate"),

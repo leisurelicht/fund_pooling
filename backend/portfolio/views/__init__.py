@@ -20,6 +20,7 @@ from .overview import (
     PositionPagination,
     SummaryView,
 )
+from .settings import SettingsView
 from .sips import (
     SIPPlanListView,
     SIPPlanPagination,
@@ -47,6 +48,7 @@ __all__ = [
     "SIPPlanListView",
     "SIPPlanPagination",
     "SIPPlanUpdateView",
+    "SettingsView",
     "SnapshotListView",
     "SnapshotRecalculateView",
     "SummaryView",

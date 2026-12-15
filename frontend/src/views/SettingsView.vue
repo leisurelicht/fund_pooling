@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ChannelManager from '@/components/settings/ChannelManager.vue'
+import DataSourceCard from '@/components/settings/DataSourceCard.vue'
 import RecalculateDialog from '@/components/settings/RecalculateDialog.vue'
 
 const route = useRoute()
@@ -27,6 +28,7 @@ function closeDialog() {
     <h2>设置</h2>
     <div class="settings-grid">
       <ChannelManager />
+      <DataSourceCard />
       <section class="panel">
         <h3>数据管理</h3>
         <button class="ghost-button" type="button" @click="opened = true">重算快照</button>

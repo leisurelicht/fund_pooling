@@ -48,11 +48,18 @@ export interface AssetDetail extends Asset {
   annualized_return: string | null
 }
 
+export interface SyncFailure {
+  code: string
+  kind: ChartPriceKind | 'fx'
+  date: string
+  reason: string
+}
+
 export interface SyncResult {
   price: {
     success: number
     failed: number
-    failures: { code: string; kind: string; date: string; reason: string }[]
+    failures: SyncFailure[]
   }
   fx: { success: number; failed: number }
   as_of: string
