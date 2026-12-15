@@ -405,6 +405,14 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(release.replacement_id, first.pk)
         self.assertEqual(first.status_changes.get(new_status=terminal).replacement_id, live.pk)
         self.assertEqual(release.reconciliation.reviewed_replacement_id, live.pk)
+        for order, next_order in ((original, first), (first, live)):
+            history = self.client.get(
+                reverse("portfolio:transaction-detail", args=[order.pk])
+            ).json()["status_changes"]
+            self.assertEqual(
+                [row["replacement_id"] for row in history if row["replacement_id"]],
+                [next_order.pk],
+            )
         for order in (original, live):
             detail = self.client.get(
                 reverse("portfolio:transaction-detail", args=[order.pk])

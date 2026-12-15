@@ -8,7 +8,7 @@ from typing import Any, cast
 
 from django.contrib.auth.models import User
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, Q, When
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field
 from rest_framework import permissions, serializers
@@ -40,11 +40,13 @@ REVIEWED_VERSION = OpenApiParameter(
 class StatusChangeRow(serializers.ModelSerializer[SIPStatusChange]):
     """One actual change to the displayed transaction."""
 
+    replacement_id = serializers.IntegerField(source="visible_replacement", allow_null=True)
+
     class Meta:
         """Expose before and after independently of today's transaction status."""
 
         model = SIPStatusChange
-        fields = ["id", "occurred_at", "previous_status", "new_status"]
+        fields = ["id", "occurred_at", "previous_status", "new_status", "replacement_id"]
 
 
 class ReconciliationRow(serializers.ModelSerializer[SIPReconciliation]):
@@ -70,7 +72,7 @@ class TransactionDetail(ConfirmationRow):
     """Receipt detail with adjustment history and the opposite side of a transfer."""
 
     asset_is_listed = serializers.BooleanField(source="asset.is_listed", read_only=True)
-    status_changes = StatusChangeRow(many=True, read_only=True)
+    status_changes = serializers.SerializerMethodField()
     reconciliations = serializers.SerializerMethodField()
     transfer_partner = serializers.SerializerMethodField()
 
@@ -84,6 +86,14 @@ class TransactionDetail(ConfirmationRow):
             "reconciliations",
             "transfer_partner",
         ]
+
+    @extend_schema_field(StatusChangeRow(many=True))
+    def get_status_changes(self, obj: Transaction) -> Any:
+        """Preserve the first successor separately from the later reviewed transaction."""
+        changes = obj.status_changes.annotate(
+            visible_replacement=Case(When(replacement__user_id=obj.user_id, then="replacement_id"))
+        ).order_by("occurred_at", "pk")
+        return StatusChangeRow(changes, many=True).data
 
     @extend_schema_field(ReconciliationRow(many=True))
     def get_reconciliations(self, obj: Transaction) -> Any:

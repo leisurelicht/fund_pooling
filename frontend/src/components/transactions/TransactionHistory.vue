@@ -8,8 +8,11 @@ const timestamp = (value: string) => new Date(value).toLocaleString('zh-CN', { t
 <template>
   <section aria-label="操作历史">
     <h3 v-if="!hideHeading">操作历史</h3>
-    <p v-for="change in row.status_changes" :key="change.id">{{ timestamp(change.occurred_at) }} · {{ statuses[change.previous_status] }} → {{ statuses[change.new_status] }}</p>
-    <p v-for="event in row.reconciliations" :key="event.occurred_at">{{ timestamp(event.occurred_at) }} · {{ event.decision }}（原笔 #{{ event.original_id }}，补位 #{{ event.replacement_id }}）</p>
+    <p v-for="change in row.status_changes" :key="change.id">
+      {{ timestamp(change.occurred_at) }} · {{ statuses[change.previous_status] }} → {{ statuses[change.new_status] }}
+      <span v-if="change.replacement_id != null"> · 首次补位 #{{ change.replacement_id }}</span>
+    </p>
+    <p v-for="event in row.reconciliations" :key="event.occurred_at">{{ timestamp(event.occurred_at) }} · {{ event.decision }}（原笔 #{{ event.original_id }}，核对补位 #{{ event.replacement_id }}）</p>
     <p v-if="!row.status_changes.length && !row.reconciliations.length">暂无作废、恢复或核对记录</p>
   </section>
 </template>

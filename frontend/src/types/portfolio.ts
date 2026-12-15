@@ -163,7 +163,13 @@ export interface RestoreConflict {
 
 export interface TransactionReceipt extends TransactionListRow {
   asset_is_listed: boolean
-  status_changes: { id: number; occurred_at: string; previous_status: Transaction['status']; new_status: Transaction['status'] }[]
+  status_changes: {
+    id: number
+    occurred_at: string
+    previous_status: Transaction['status']
+    new_status: Transaction['status']
+    replacement_id: number | null
+  }[]
   reconciliations: { occurred_at: string; decision: string; original_id: number; replacement_id: number }[]
   transfer_partner: TransactionListRow | null
   receipts: {
