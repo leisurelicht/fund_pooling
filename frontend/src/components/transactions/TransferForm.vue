@@ -5,8 +5,9 @@ import { session } from '@/auth/session'
 import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import { createRequestId } from '@/components/overview/holdingAction'
+import EntryRetry from '@/components/overview/EntryRetry.vue'
 import { shareCount } from '@/components/shared/numberDisplay'
-import { publishLedgerReceipt, shanghaiDate } from '@/composables/useRecordEntry'
+import { publishLedgerReceipt, shanghaiDate, useEntrySubmission } from '@/composables/useRecordEntry'
 import { useTransferSelection } from './useTransferSelection'
 import type { Asset, HoldingOption, Venue } from '@/types/portfolio'
 
@@ -18,10 +19,12 @@ const day = ref(today)
 const asset = ref<Asset | null>(null)
 const shares = ref('')
 const fee = ref('0')
-const busy = ref(false)
+const { busy, error: saveError, pending, save, retry: retrySave } = useEntrySubmission(createTransfer, ([out]) => {
+  if (out) publishLedgerReceipt(owner, out)
+  emit('close')
+})
 const loading = ref(false)
 const loadError = ref('')
-const saveError = ref('')
 const retry = ref(0)
 const holdings = ref<HoldingOption[]>([])
 const { assetRows, channels, sourceRows, source, venues, fromChannel, fromVenue, toChannel, toVenue,
@@ -50,23 +53,13 @@ watch([day, retry], async ([date], _, clean) => {
 function venueValue(event: Event): Venue {
   return (event.target as HTMLSelectElement).value as Venue
 }
-async function submit() {
+function submit() {
   if (busy.value || !source.value || !toChannel.value || !validDestination.value || sameRow.value || !asset.value) return
-  busy.value = true
-  saveError.value = ''
-  try {
-    const [out] = await createTransfer({
-      asset_code: asset.value.code, from_channel_id: source.value.channel_id, from_venue: source.value.venue,
-      to_channel_id: toChannel.value, to_venue: validDestination.value, shares: shares.value, trade_date: day.value,
-      fee: fee.value || undefined, client_request_id: requestId,
-    })
-    if (out) publishLedgerReceipt(owner, out)
-    emit('close')
-  } catch (error) {
-    saveError.value = error instanceof Error ? error.message : '转移保存失败'
-  } finally {
-    busy.value = false
-  }
+  return save({
+    asset_code: asset.value.code, from_channel_id: source.value.channel_id, from_venue: source.value.venue,
+    to_channel_id: toChannel.value, to_venue: validDestination.value, shares: shares.value, trade_date: day.value,
+    fee: fee.value || undefined, client_request_id: requestId,
+  })
 }
 </script>
 
@@ -75,7 +68,7 @@ async function submit() {
     <div class="backdrop" @click.self="!busy && emit('close')" @keydown.esc="!busy && emit('close')">
       <form role="dialog" aria-modal="true" aria-labelledby="transfer-title" @submit.prevent="submit">
         <h2 id="transfer-title">持仓转移</h2>
-        <fieldset :disabled="busy">
+        <fieldset :disabled="busy || !!pending">
           <label for="transfer-asset">资产</label>
           <AssetSearchSelect input-id="transfer-asset" @select="asset = $event" @clear="asset = null" />
           <label>日期<input v-model="day" type="date" :max="today" required /></label>
@@ -108,11 +101,12 @@ async function submit() {
           <label>结转成本<input readonly placeholder="提交后由系统计算" /></label>
           <label>转托管费（{{ asset?.currency ?? '原币' }}）<input v-model="fee" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" /></label>
           <p v-if="saveError" role="alert">{{ saveError }}</p>
-          <footer>
+          <footer v-if="!pending">
             <button type="button" @click="emit('close')">取消</button>
             <button type="submit" :disabled="busy || !source || !toChannel || !validDestination || sameRow">{{ busy ? '保存中…' : '确认转移' }}</button>
           </footer>
         </fieldset>
+        <EntryRetry v-if="pending" :entry="pending" :busy="busy" @retry="retrySave" @close="emit('close')" />
       </form>
     </div>
   </Teleport>

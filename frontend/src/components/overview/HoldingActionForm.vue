@@ -1,25 +1,24 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
-import { createTransaction, fetchHoldingOptions } from '@/api/portfolio'
-import type { HoldingAction, HoldingOption, Transaction } from '@/types/portfolio'
+import { fetchHoldingOptions } from '@/api/portfolio'
+import type { HoldingAction, HoldingOption, TransactionInput } from '@/types/portfolio'
 import { actionPayload, suggestedRate } from './holdingAction'
 
-const props = defineProps<{ kind: HoldingAction; requestId: string }>()
-const emit = defineEmits<{ saved: [row: Transaction]; cancel: []; busy: [value: boolean] }>()
+const props = defineProps<{ kind: HoldingAction; requestId: string; busy: boolean; pending: boolean; error: string }>()
+const emit = defineEmits<{ save: [data: TransactionInput]; cancel: [] }>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const fields = reactive({ date: today, amount: '', shares: '', nav: '', rate: '', notes: '' })
 const rows = ref<HoldingOption[]>([])
 const selected = ref<HoldingOption | null>(null)
 const loading = ref(false)
-const saving = ref(false)
-const error = ref('')
+const loadError = ref('')
 
 watch(() => fields.date, async (day, _, onCleanup) => {
   let current = true
   onCleanup(() => { current = false })
   selected.value = null
   rows.value = []
-  error.value = ''
+  loadError.value = ''
   loading.value = false
   if (!day || day > today) return
   loading.value = true
@@ -30,7 +29,7 @@ watch(() => fields.date, async (day, _, onCleanup) => {
       if (result.length === 1) selected.value = result[0]!
     }
   } catch (e) {
-    if (current) error.value = e instanceof Error ? e.message : '持仓加载失败'
+    if (current) loadError.value = e instanceof Error ? e.message : '持仓加载失败'
   } finally {
     if (current) loading.value = false
   }
@@ -38,26 +37,15 @@ watch(() => fields.date, async (day, _, onCleanup) => {
 
 watch(selected, row => { fields.rate = suggestedRate(row) })
 
-async function submit() {
-  if (!selected.value || saving.value || loading.value) return
-  saving.value = true
-  emit('busy', true)
-  error.value = ''
-  try {
-    const row = await createTransaction(actionPayload(props.kind, selected.value, fields, props.requestId))
-    emit('saved', row)
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '保存失败'
-  } finally {
-    saving.value = false
-    emit('busy', false)
-  }
+function submit() {
+  if (!selected.value || props.busy || props.pending || loading.value) return
+  emit('save', actionPayload(props.kind, selected.value, fields, props.requestId))
 }
 </script>
 
 <template>
   <form @submit.prevent="submit">
-    <fieldset :disabled="saving">
+    <fieldset :disabled="busy || pending">
       <label>交易日期<input v-model="fields.date" type="date" :max="today" required /></label>
       <div class="holding-field">
         <label for="re-holding">持仓</label>
@@ -84,10 +72,10 @@ async function submit() {
         </label>
         <label>备注<textarea v-model="fields.notes" rows="2" /></label>
       </template>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <div class="actions">
+      <p v-if="loadError || error" role="alert">{{ loadError || error }}</p>
+      <div v-if="!pending" class="actions">
         <button type="button" @click="emit('cancel')">取消</button>
-        <button type="submit" :disabled="!selected || loading || saving">{{ saving ? '保存中…' : '提交' }}</button>
+        <button type="submit" :disabled="!selected || loading || busy">{{ busy ? '保存中…' : '提交' }}</button>
       </div>
     </fieldset>
   </form>

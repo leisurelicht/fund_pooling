@@ -10,9 +10,10 @@ import type { User } from '@/api/auth'
 import { ledgerReceipt as receipt, publishLedgerReceipt, useRecordEntry } from '@/composables/useRecordEntry'
 import type { Transaction } from '@/types/portfolio'
 import HoldingActionForm from './HoldingActionForm.vue'
+import EntryRetry from './EntryRetry.vue'
 
 const statusLabel = { pending: '待确认', confirmed: '已确认', failed: '失败', voided: '已作废' }
-const { show, open, type, form, requestId, today, busy, error, available, channelRestriction, loadingHoldings,
+const { show, open, type, form, requestId, today, busy, error, pending, save, retry, available, channelRestriction, loadingHoldings,
   holdingsError, ratesError, retryHoldings, retryRate, editRate, currency, isOpening, otcBuy, otcSell, preview, submit, reset } = useRecordEntry(saved)
 const actionType = computed(() => {
   const value = type.value
@@ -39,7 +40,6 @@ function openEntry() {
   open()
 }
 function saved(row: Transaction) {
-  busy.value = false
   reset()
   publishLedgerReceipt(ownerAtOpen, row)
 }
@@ -77,7 +77,7 @@ function saved(row: Transaction) {
         <div class="re__body">
           <div class="re__field">
             <label for="re-type">交易类型</label>
-            <select id="re-type" :value="type" @change="selectType" class="re__select" :disabled="busy">
+            <select id="re-type" :value="type" @change="selectType" class="re__select" :disabled="busy || !!pending">
               <option value="" disabled>选择交易类型</option>
               <option value="buy">买入</option><option value="sell">卖出</option>
               <option value="cash_dividend">现金分红</option><option value="reinvest_dividend">红利再投</option>
@@ -86,9 +86,9 @@ function saved(row: Transaction) {
             </select>
           </div>
           <HoldingActionForm v-if="actionType" :key="actionType" :kind="actionType" :request-id="requestId"
-            @cancel="reset" @saved="saved" @busy="busy = $event" />
+            :busy="busy" :pending="!!pending" :error="error" @cancel="reset" @save="save" />
           <form v-else-if="type" :key="type" @submit.prevent="submit">
-            <fieldset class="re__form" :disabled="busy">
+            <fieldset class="re__form" :disabled="busy || !!pending">
               <div class="re__field">
                 <label for="re-asset">资产</label>
                 <AssetSearchSelect input-id="re-asset" @select="form.asset = $event" @clear="form.asset = null" />
@@ -144,12 +144,13 @@ function saved(row: Transaction) {
               </p>
               <p v-if="channelRestriction" role="status">{{ channelRestriction }}</p>
               <p v-if="error" role="alert">{{ error }}</p>
-              <div class="re__footer">
+              <div v-if="!pending" class="re__footer">
                 <button class="re__btn re__btn--cancel" type="button" @click="reset">取消</button>
                 <button class="re__btn re__btn--submit" type="submit" :disabled="busy || !form.asset || !form.channel || !!channelRestriction">{{ busy ? '保存中…' : '提交' }}</button>
               </div>
             </fieldset>
           </form>
+          <EntryRetry v-if="pending" :entry="pending" :busy="busy" @retry="retry" @close="reset" />
         </div>
       </div>
     </div>
