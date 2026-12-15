@@ -3,11 +3,11 @@
 from django.urls import path, re_path
 
 from portfolio.corporate_actions import HoldingOptionsView
-from portfolio.transaction_confirm import TransactionConfirmView
-from portfolio.transaction_detail import TransactionDetailView
-from portfolio.transaction_entry import EntryRateView
-from portfolio.transaction_transfer import TransferCreateView
-from portfolio.transaction_void import (
+from portfolio.transactions.confirm import TransactionConfirmView
+from portfolio.transactions.detail import TransactionDetailView
+from portfolio.transactions.entry import EntryRateView
+from portfolio.transactions.transfer import TransferCreateView
+from portfolio.transactions.void import (
     TransactionRestoreView,
     TransactionVoidView,
 )

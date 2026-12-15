@@ -25,7 +25,7 @@ from portfolio.domain.ledger_writes import (
 from portfolio.domain.position import Balance, replay_balances
 from portfolio.models import Asset, Channel, Transaction
 from portfolio.models.fx import rate_on
-from portfolio.transaction_entry import EntryResultSerializer
+from portfolio.transactions.entry import EntryResultSerializer
 
 OUT, IN = Transaction.Type.TRANSFER_OUT, Transaction.Type.TRANSFER_IN
 

@@ -10,7 +10,7 @@ from portfolio.serializers import (
     PriceSerializer,
     TransactionRowSerializer,
 )
-from portfolio.transaction_list import TransactionListRowSerializer
+from portfolio.transactions.queries import TransactionListRowSerializer
 
 
 class RecentTransactionSerializer(TransactionListRowSerializer):

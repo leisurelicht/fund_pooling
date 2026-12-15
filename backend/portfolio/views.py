@@ -59,9 +59,9 @@ from portfolio.serializers import (
     SummarySerializer,
     SyncPricesResponseSerializer,
 )
-from portfolio.transaction_confirm import fingerprint
-from portfolio.transaction_entry import TransactionCreateView
-from portfolio.transaction_list import (
+from portfolio.transactions.confirm import fingerprint
+from portfolio.transactions.entry import TransactionCreateView
+from portfolio.transactions.queries import (
     TransactionFilters,
     TransactionListRowSerializer,
     transaction_rows,
