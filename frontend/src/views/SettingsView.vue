@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ChannelManager from '@/components/settings/ChannelManager.vue'
 import RecalculateDialog from '@/components/settings/RecalculateDialog.vue'
 
 const route = useRoute()
@@ -24,10 +25,13 @@ function closeDialog() {
 <template>
   <div class="page settings">
     <h2>设置</h2>
-    <section class="panel">
-      <h3>数据管理</h3>
-      <button class="ghost-button" type="button" @click="opened = true">重算快照</button>
-    </section>
+    <div class="settings-grid">
+      <ChannelManager />
+      <section class="panel">
+        <h3>数据管理</h3>
+        <button class="ghost-button" type="button" @click="opened = true">重算快照</button>
+      </section>
+    </div>
     <RecalculateDialog
       v-if="opened || suggestedRange"
       :key="JSON.stringify(suggestedRange)"
@@ -39,5 +43,12 @@ function closeDialog() {
 
 <style scoped>
 .settings h2 { margin: 0 0 18px; font-size: 24px; color: var(--text-strong); }
-.panel { max-width: 600px; }
+.settings-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1080px) {
+  .settings-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .settings { margin-inline: -24px; padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .panel { padding: 16px 12px; }
+}
 </style>

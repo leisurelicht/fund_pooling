@@ -108,6 +108,61 @@ class ChannelApiTests(TestCase):
         """第一个渠道自动成为默认。"""
         self.assertTrue(self.create_channel("支付宝")["is_default"])
 
+    def test_list_keeps_first_default_and_excludes_other_books(self) -> None:
+        """按默认优先再按名称排序，其他用户的渠道不影响列表和默认。"""
+        other = User.objects.create_user("other", email="other@example.com")
+        Channel.objects.create(user=other, name="另一账本", type="bank", is_default=True)
+        self.assertEqual(self.client.get(self.list_url).json()["count"], 0)
+        first = self.create_channel("支付宝")
+        second = self.create_channel("天天基金")
+        self.assertTrue(first["is_default"])
+        self.assertFalse(second["is_default"])
+        data = self.client.get(self.list_url).json()
+        self.assertEqual(data["results"], [first, second])
+        self.assertEqual(data["count"], 2)
+        self.assertIsNone(data["next"])
+        self.assertIsNone(data["previous"])
+
+    def test_archived_names_can_be_reused_and_paginated(self) -> None:
+        """同名归档渠道仍能分页查看，兼容录入下拉框使用的 1/0 筛选。"""
+        first = self.create_channel("Z")
+        old = self.create_channel("A")
+        self.patch_channel(old["id"], {"is_archived": True})
+        new = self.create_channel("A")
+        self.assertNotEqual(old["id"], new["id"])
+        for flag in ({}, {"include_archived": "1"}, {"include_archived": "true"}):
+            params = {**flag, "page_size": "2"}
+            start = self.client.get(self.list_url, params).json()
+            end = self.client.get(self.list_url, {**params, "page": "2"}).json()
+            self.assertEqual(start["count"], 3)
+            self.assertEqual(start["results"], [first, {**old, "is_archived": True}])
+            self.assertEqual(end["results"], [new])
+            self.assertIn("page=2", start["next"])
+            self.assertIsNotNone(end["previous"])
+        for value in ("0", "false"):
+            active = self.client.get(self.list_url, {"include_archived": value}).json()
+            self.assertEqual(active["results"], [first, new])
+
+    def test_channel_types_name_limit_and_page_size(self) -> None:
+        """四种渠道类型可用，名称必填且至多 64 个字符，分页遵守账本上限。"""
+        for kind in ("third_party", "bank", "broker", "direct"):
+            data = {"name": kind * 2, "type": kind}
+            response = self.client.post(self.list_url, data)
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.json()["type"], kind)
+        self.assertEqual(self.create_channel("基" * 64)["name"], "基" * 64)
+        for name, kind in ((" ", "bank"), ("基" * 65, "bank"), ("基金", "other")):
+            response = self.client.post(self.list_url, {"name": name, "type": kind})
+            self.assertEqual(response.status_code, 400)
+        Channel.objects.bulk_create(
+            [Channel(user=self.user, name=str(i), type="bank") for i in range(100)]
+        )
+        default = self.client.get(self.list_url).json()
+        maximum = self.client.get(self.list_url, {"page_size": "200"}).json()
+        self.assertEqual(default["count"], 105)
+        self.assertEqual(len(default["results"]), 20)
+        self.assertEqual(len(maximum["results"]), 100)
+
     def test_setting_default_clears_previous(self) -> None:
         """设新默认时自动取消旧默认。"""
         first = self.create_channel("支付宝")

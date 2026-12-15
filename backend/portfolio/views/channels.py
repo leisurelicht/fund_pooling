@@ -9,7 +9,7 @@ from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from portfolio.api import current_user
+from portfolio.api import LedgerPagination, current_user
 from portfolio.domain.ledger_writes import lock_book
 from portfolio.models import Channel
 from portfolio.serializers import ChannelSerializer
@@ -51,14 +51,16 @@ class ChannelListCreateView(generics.ListCreateAPIView[Channel]):
     """
 
     serializer_class = ChannelSerializer
+    pagination_class = LedgerPagination
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self) -> models.QuerySet[Channel, Channel]:
         """按当前用户过滤。"""
         qs = Channel.objects.filter(user=current_user(self.request))
-        if self.request.query_params.get("include_archived", "1") != "1":
+        if self.request.query_params.get("include_archived", "1").lower() not in {"1", "true"}:
             qs = qs.filter(is_archived=False)
-        return qs.order_by("-is_default", "name")
+        # 允许同名重建，跨页时用主键固定同名渠道的相对位置。
+        return qs.order_by("-is_default", "name", "pk")
 
     @transaction.atomic
     def perform_create(  # type: ignore[override]

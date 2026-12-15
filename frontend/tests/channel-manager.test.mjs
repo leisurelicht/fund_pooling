@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { createTestServer } from './helpers/vite.mjs'
+
+const server = await createTestServer()
+const { default: ChannelManager } = await server.ssrLoadModule('/src/components/settings/ChannelManager.vue')
+const first = { id: 1, name: '支付宝', type: 'third_party', is_default: true, is_archived: false }
+const second = { ...first, id: 2, name: '天天基金', is_default: false }
+const archived = { ...second, id: 3, is_archived: true }
+
+function page(results, next = null) {
+  return { count: results.length, next, previous: null, results }
+}
+
+async function setup(t, fetch, initial = null) {
+  globalThis.document = { cookie: 'csrftoken=test' }
+  t.after(() => { delete globalThis.document })
+  t.mock.method(globalThis, 'fetch', (path, options) => fetch(new URL(path, 'http://local'), options))
+  let form
+  const html = await renderToString(h({
+    ...ChannelManager,
+    setup(props, context) {
+      form = ChannelManager.setup(props, context)
+      form.result.value = initial
+      return form
+    },
+  }))
+  return { form, html }
+}
+
+test('设置页保留渠道类型、默认标签、归档行和分页操作', async t => {
+  const { html } = await setup(t, null, page([first, second, archived], '/?page=2'))
+  assert.match(html, /新建渠道.*渠道列表.*支付宝.*第三方平台.*class="badge".*默认.*使用中.*天天基金.*class="archived".*天天基金.*已归档/s)
+  assert.equal(html.match(/class="badge"/g).length, 1)
+  assert.match(html, /上一页.*下一页/s)
+  assert.match(html, /第三方平台.*银行.*券商.*直销/s)
+})
+
+test('新建只发送有效的名称和类型，重复提交只写一次，再按服务端结果显示默认渠道', async t => {
+  const rows = []
+  const { form } = await setup(t, (url, { method, headers, body }) => {
+    assert.match(url.pathname, /\/portfolio\/channels\/$/)
+    if (method === 'POST') {
+      assert.equal(headers.get('X-CSRFToken'), 'test')
+      const row = [first, second][rows.length]
+      assert.deepEqual(JSON.parse(body), { name: row.name, type: row.type })
+      rows.push(row)
+      return Response.json(row, { status: 201 })
+    }
+    assert.equal(url.searchParams.get('include_archived'), '1')
+    assert.equal(url.searchParams.get('page'), '1')
+    return Response.json(page(rows))
+  })
+  for (const name of [' ', '名'.repeat(65)]) {
+    form.name.value = name
+    await form.save()
+  }
+  assert.deepEqual(rows, [])
+  for (const row of [first, second]) {
+    form.open()
+    form.name.value = ' ' + row.name + ' '
+    await Promise.all([form.save(), form.save()])
+    assert.equal(form.savedId.value, row.id)
+    assert.deepEqual(form.result.value.results, rows)
+  }
+  assert.deepEqual(rows, [first, second])
+})
+
+test('同名新建跟随主键定位跨页结果，刷新失败重试不会重复写入', async t => {
+  const calls = []
+  const { form } = await setup(t, (url, { method }) => {
+    calls.push(method === 'POST' ? method : url.searchParams.get('page'))
+    if (method === 'POST') return Response.json(second, { status: 201 })
+    if (calls.length === 2) return Response.json(page([archived], '/?page=2'))
+    if (calls.length === 3) return new Response(null, { status: 503 })
+    return Response.json(page([second]))
+  })
+  form.name.value = second.name
+  await form.save()
+  assert.match(form.notice.value, /天天基金/)
+  assert.match(form.loadError.value, /重试/)
+  await form.load(form.page.value)
+  assert.equal(form.loadError.value, '')
+  assert.deepEqual(form.result.value.results, [second])
+  assert.deepEqual(calls, ['POST', '1', '2', '2'])
+})
+
+test('新建拒绝时显示字段错误，结果不明时提示先核对并仅重读列表', async t => {
+  const calls = []
+  const { form } = await setup(t, (_, { method }) => {
+    calls.push(method)
+    if (calls.length === 1) return Response.json({ name: ['渠道名称无效'] }, { status: 400 })
+    if (method === 'POST') return new Response(null, { status: 503 })
+    return Response.json(page([first]))
+  })
+  form.name.value = first.name
+  await form.save()
+  assert.equal(form.formError.value, '渠道名称无效')
+  assert.equal(form.name.value, first.name)
+  await form.save()
+  await setImmediate()
+  assert.match(form.formError.value, /核对/)
+  assert.deepEqual(calls, ['POST', 'POST', 'GET'])
+  assert.deepEqual(form.result.value.results, [first])
+})

@@ -2,16 +2,16 @@ import { request } from '../client'
 import type { Channel, Paginated } from '@/types/portfolio'
 
 export async function fetchChannels(
-  _params: Record<string, string> = {},
+  params: Record<string, string> = {},
 ): Promise<Paginated<Channel>> {
-  const qs = new URLSearchParams(_params).toString()
+  const qs = new URLSearchParams(params).toString()
   return request(`/portfolio/channels/${qs ? '?' + qs : ''}`)
 }
 
 export async function createChannel(
-  _payload: Record<string, string>,
+  { name, type }: Pick<Channel, 'name' | 'type'>,
 ): Promise<Channel> {
-  return request('/portfolio/channels/', { method: 'POST', body: JSON.stringify(_payload) })
+  return request('/portfolio/channels/', { method: 'POST', body: JSON.stringify({ name, type }) })
 }
 
 export async function updateChannel(

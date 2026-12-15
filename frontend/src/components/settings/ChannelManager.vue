@@ -1,0 +1,190 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { ApiError } from '@/api/client'
+import { createChannel, fetchChannels } from '@/api/portfolio'
+import type { Channel, Paginated } from '@/types/portfolio'
+
+const types: Record<Channel['type'], string> = {
+  third_party: '第三方平台', bank: '银行', broker: '券商', direct: '直销',
+}
+const result = ref<Paginated<Channel> | null>(null)
+const page = ref(1)
+const loading = ref(false)
+const loadError = ref('')
+const notice = ref('')
+const savedId = ref<number | null>(null)
+const modal = useTemplateRef('modal')
+const name = ref('')
+const type = ref<Channel['type']>('third_party')
+const busy = ref(false)
+const formError = ref('')
+const tooLong = computed(() => Array.from(name.value.trim()).length > 64)
+let active = true
+
+async function load(target: number) {
+  if (!active || loading.value) return
+  loading.value = true
+  loadError.value = ''
+  page.value = target
+  try {
+    // 新建后按服务端排序找回该行，同名渠道通过 ID 区分。
+    while (active) {
+      const data = await fetchChannels({
+        page: String(page.value), page_size: '10', include_archived: '1',
+      })
+      if (savedId.value && data.next && !data.results.some(row => row.id === savedId.value)) {
+        page.value++
+        continue
+      }
+      result.value = data
+      return
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404 && page.value > 1) {
+      page.value = 1
+      savedId.value = null
+      loadError.value = '渠道列表已变化，请重新加载首页。'
+    } else {
+      loadError.value = '渠道加载失败，请重试。'
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+function changePage(target: number) {
+  savedId.value = null
+  notice.value = ''
+  void load(target)
+}
+
+function open() {
+  name.value = formError.value = ''
+  type.value = 'third_party'
+  modal.value?.showModal()
+}
+
+async function save() {
+  if (busy.value || loading.value || !name.value.trim() || tooLong.value) return
+  busy.value = true
+  formError.value = ''
+  try {
+    const channel = await createChannel({ name: name.value.trim(), type: type.value })
+    if (!active) return
+    modal.value?.close()
+    notice.value = `已新建「${channel.name}」`
+    savedId.value = channel.id
+    await load(1)
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500) {
+      formError.value = error.message
+    } else {
+      // 同名渠道允许重复新建，连接中断时不能自动重发。
+      formError.value = '未收到新建结果，请先关闭窗口核对渠道列表，避免重复新建。'
+      changePage(1)
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(() => load(1))
+onBeforeUnmount(() => { active = false })
+</script>
+
+<template>
+  <section class="panel channels" aria-labelledby="channel-title">
+    <header>
+      <div>
+        <h3 id="channel-title">渠道管理</h3>
+        <span v-if="result && !loadError && !loading">{{ result.count }} 个渠道</span>
+      </div>
+      <button type="button" class="primary-button" :disabled="loading || busy" @click="open">+ 新建渠道</button>
+    </header>
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <p v-if="loading" role="status">正在加载渠道…</p>
+    <p v-else-if="loadError" role="alert">
+      {{ loadError }} <button type="button" class="ghost-button" @click="load(page)">重试</button>
+    </p>
+    <template v-else-if="result">
+      <p v-if="!result.count">暂无渠道</p>
+      <template v-else>
+        <table aria-label="渠道列表">
+          <thead>
+            <tr><th>名称</th><th>类型</th><th>默认</th><th>状态</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="channel in result.results" :key="channel.id"
+                :class="{ archived: channel.is_archived, saved: channel.id === savedId }">
+              <td class="name">{{ channel.name }}</td>
+              <td>{{ types[channel.type] }}</td>
+              <td><span v-if="channel.is_default" class="badge">默认</span></td>
+              <td>{{ channel.is_archived ? '已归档' : '使用中' }}</td>
+              <td>—</td>
+            </tr>
+          </tbody>
+        </table>
+        <nav v-if="result.next || result.previous" aria-label="渠道分页">
+          <button type="button" class="ghost-button" :disabled="!result.previous" @click="changePage(page - 1)">上一页</button>
+          <span>第 {{ page }} 页</span>
+          <button type="button" class="ghost-button" :disabled="!result.next" @click="changePage(page + 1)">下一页</button>
+        </nav>
+      </template>
+    </template>
+    <dialog ref="modal" aria-labelledby="channel-create" @cancel="busy && $event.preventDefault()">
+      <form @submit.prevent="save">
+        <h3 id="channel-create">新建渠道</h3>
+        <label class="field">渠道名称
+          <input v-model="name" class="field__input" required autofocus :disabled="busy" placeholder="例如支付宝" />
+        </label>
+        <label class="field">渠道类型
+          <select v-model="type" class="field__input" :disabled="busy">
+            <option v-for="(label, value) in types" :key="value" :value="value">{{ label }}</option>
+          </select>
+        </label>
+        <p v-if="tooLong || formError" class="alert" role="alert">
+          {{ tooLong ? '渠道名称不能超过 64 个字符。' : formError }}
+        </p>
+        <footer>
+          <button type="button" class="ghost-button" :disabled="busy" @click="modal?.close()">取消</button>
+          <button type="submit" class="primary-button" :disabled="busy || loading || !name.trim() || tooLong">
+            {{ busy ? '提交中…' : '保存' }}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  </section>
+</template>
+
+<style scoped>
+.channels { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+header, footer, nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+header { justify-content: space-between; margin-bottom: 14px; }
+header h3 { margin-bottom: 0; }
+header span, nav span, p, .archived { color: var(--text-muted); }
+header span, nav span { font-size: 13px; }
+p { margin: 10px 0 0; }
+p[role="alert"] { color: var(--error); }
+.notice { color: var(--ok); margin-bottom: 10px; }
+table { width: 100%; border-spacing: 0; font-size: 13px; color: var(--text-strong); }
+th, td { padding: 10px 6px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
+th { color: var(--text-muted); background: var(--surface-muted); font-weight: 500; }
+.name { width: 100%; white-space: normal; }
+.saved { background: var(--accent-soft); }
+.badge { padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
+nav { justify-content: center; margin-top: 14px; }
+dialog {
+  width: min(400px, calc(100% - 32px)); max-height: calc(100dvh - 32px);
+  padding: 20px; border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface); color: var(--text-strong);
+}
+dialog::backdrop { background: rgb(15 23 42 / 45%); }
+.field { margin-top: 12px; }
+.field__input { min-width: 0; }
+footer { justify-content: flex-end; margin-top: 20px; }
+@media (max-width: 480px) {
+  table { font-size: 12px; }
+  th, td { padding: 10px 3px; }
+  .ghost-button, .primary-button { padding: 9px 10px; }
+}
+</style>
