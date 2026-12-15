@@ -63,12 +63,12 @@ function gainColorClass(val: string | null | undefined): string {
   return ''
 }
 
-/** YYYY-MM-DD → 本地日期（如「12月11日」）。 */
+/** 服务端返回的是自然日，不随浏览器时区偏移。 */
 function fmtDate(val: string | null | undefined): string {
   if (val == null || val === '') return '--'
   const d = new Date(val)
   if (Number.isNaN(d.getTime())) return '--'
-  return `${d.getMonth() + 1}月${d.getDate()}日`
+  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`
 }
 
 /** Date → HH:MM。 */
@@ -216,10 +216,10 @@ function goSettings(): void {
     </div>
 
     <!-- 请求失败提示 -->
-    <div v-if="error && !summary" class="strip__error" role="alert">
-      {{ error }}
-      <button class="strip__error-link" type="button" @click="goSettings">
-        前往设置检查 →
+    <div v-if="error" class="strip__error" role="alert">
+      <span>{{ summary ? '总览刷新失败，仍显示上次数据。' : '' }}{{ error }}</span>
+      <button class="strip__error-link" type="button" @click="refresh()">
+        重试
       </button>
     </div>
   </div>
