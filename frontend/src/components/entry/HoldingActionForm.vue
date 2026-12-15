@@ -74,7 +74,7 @@ function submit() {
         <label>备注<textarea v-model="fields.notes" rows="2" /></label>
       </template>
       <p v-if="loadError || error" role="alert">{{ loadError || error }}</p>
-      <div v-if="!pending" class="actions">
+      <div v-if="!pending" class="actions re__footer">
         <button type="button" @click="emit('cancel')">取消</button>
         <button type="submit" :disabled="!selected || loading || busy">{{ busy ? '保存中…' : '提交' }}</button>
       </div>

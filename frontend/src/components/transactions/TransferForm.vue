@@ -5,6 +5,7 @@ import { session } from '@/auth/session'
 import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import { createRequestId } from '@/utils/requestId'
+import EntryDialog from '@/components/entry/EntryDialog.vue'
 import EntryRetry from '@/components/entry/EntryRetry.vue'
 import { shareCount } from '@/utils/numberDisplay'
 import { shanghaiDate } from '@/utils/date'
@@ -67,9 +68,8 @@ function submit() {
 
 <template>
   <Teleport to="body">
-    <div class="backdrop" @click.self="!busy && emit('close')" @keydown.esc="!busy && emit('close')">
-      <form role="dialog" aria-modal="true" aria-labelledby="transfer-title" @submit.prevent="submit">
-        <h2 id="transfer-title">持仓转移</h2>
+    <EntryDialog transfer :busy="busy" :pending="!!pending" :error="saveError" @close="emit('close')">
+      <form @submit.prevent="submit">
         <fieldset :disabled="busy || !!pending">
           <label for="transfer-asset">资产</label>
           <AssetSearchSelect input-id="transfer-asset" @select="asset = $event" @clear="asset = null" />
@@ -103,23 +103,21 @@ function submit() {
           <label>结转成本<input readonly placeholder="提交后由系统计算" /></label>
           <label>转托管费（{{ asset?.currency ?? '原币' }}）<input v-model="fee" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" /></label>
           <p v-if="saveError" role="alert">{{ saveError }}</p>
-          <footer v-if="!pending">
+          <footer v-if="!pending" class="re__footer">
             <button type="button" @click="emit('close')">取消</button>
             <button type="submit" :disabled="busy || !source || !toChannel || !validDestination || sameRow">{{ busy ? '保存中…' : '确认转移' }}</button>
           </footer>
         </fieldset>
         <EntryRetry v-if="pending" :entry="pending" :busy="busy" @retry="retrySave" @close="emit('close')" />
       </form>
-    </div>
+    </EntryDialog>
   </Teleport>
 </template>
 
 <style scoped>
-.backdrop { position: fixed; inset: 0; z-index: 202; display: grid; place-items: center; padding: 12px; background: #0006; }
-form { box-sizing: border-box; width: min(460px, 100%); max-height: 92dvh; overflow: auto; padding: 20px; color: var(--text); background: var(--surface); border-radius: 12px; }
-h2 { margin: 0 0 14px; font-size: 20px; }
-fieldset { display: grid; gap: 8px; padding: 0; border: 0; }
-.row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+fieldset { display: grid; gap: 8px; padding: 0; border: 0; min-width: 0; }
+.row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.row select { width: 100%; min-width: 0; }
 label { display: grid; gap: 4px; font-size: 14px; }
 input, select, button { box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font: inherit; background: var(--surface); color: var(--text); }
 input:read-only { background: var(--surface-muted); }

@@ -11,6 +11,7 @@ import { useRecordEntry } from '@/composables/useRecordEntry'
 import { ledgerReceipt as receipt, publishLedgerReceipt } from '@/stores/ledger'
 import type { Transaction } from '@/types/portfolio'
 import HoldingActionForm from './HoldingActionForm.vue'
+import EntryDialog from './EntryDialog.vue'
 import EntryRetry from './EntryRetry.vue'
 
 const statusLabel = { pending: '待确认', confirmed: '已确认', failed: '失败', voided: '已作废' }
@@ -72,97 +73,92 @@ function saved(row: Transaction) {
       </template>
       <button type="button" @click="receipt = null">{{ receipt.recalculate_ranges?.length ? '暂不重算' : '关闭' }}</button>
     </div>
-    <div v-if="show" class="re__backdrop" @click.self="reset" @keydown.esc="reset">
-      <div class="re__panel" role="dialog" aria-modal="true" aria-label="记一笔">
-        <div class="re__header">
-          <span class="re__title">记一笔</span>
-          <button class="re__close" type="button" aria-label="关闭" :disabled="busy" @click="reset">×</button>
-        </div>
-        <div class="re__body">
-          <div class="re__field">
-            <label for="re-type">交易类型</label>
-            <select id="re-type" :value="type" @change="selectType" class="re__select" :disabled="busy || !!pending">
-              <option value="" disabled>选择交易类型</option>
-              <option value="buy">买入</option><option value="sell">卖出</option>
-              <option value="cash_dividend">现金分红</option><option value="reinvest_dividend">红利再投</option>
-              <option value="share_adjustment">份额调整</option><option value="opening_balance">初始持仓（建仓）</option>
-              <option value="transfer">转移</option>
-            </select>
-          </div>
-          <HoldingActionForm v-if="actionType" :key="actionType" :kind="actionType" :request-id="requestId"
-            :busy="busy" :pending="!!pending" :error="error" @cancel="reset" @save="save" />
-          <form v-else-if="type" :key="type" @submit.prevent="submit">
-            <fieldset class="re__form" :disabled="busy || !!pending">
-              <div class="re__field">
-                <label for="re-asset">资产</label>
-                <AssetSearchSelect input-id="re-asset" @select="form.asset = $event" @clear="form.asset = null" />
-              </div>
-              <div class="re__row">
-                <label class="re__radio"><input v-model="form.venue" type="radio" value="otc" />场外</label>
-                <label class="re__radio"><input v-model="form.venue" type="radio" value="exchange" :disabled="!form.asset?.is_listed" />场内</label>
-              </div>
-              <div class="re__field">
-                <label for="re-channel">渠道</label>
-                <ChannelDropdown :key="String(form.archivedDeduction)" :model-value="form.channel?.id"
-                  @select="form.channel = $event" input-id="re-channel" :archived-only="form.archivedDeduction" />
-                <label v-if="otcBuy" class="re__radio">
-                  <input v-model="form.archivedDeduction" type="checkbox" />补记已归档渠道的定投实扣
-                </label>
-              </div>
-              <label>{{ otcBuy ? '实际扣款日' : otcSell ? '申请日期' : '交易日期' }}
-                <input v-model="form.trade_date" class="re__input" type="date" :max="today" required />
-              </label>
-              <SIPPlanSelect v-if="otcBuy && form.asset && form.channel?.id" :key="`${form.asset.code}-${form.channel?.id}`"
-                v-model="form.sip_plan_id" :asset-code="form.asset.code" :channel-id="form.channel?.id"
-                :required="form.archivedDeduction" />
-              <label>{{ isOpening ? '累计成本' : otcBuy ? '实付金额（含申购费）' : type === 'buy' ? '实付金额（含手续费）' : '成交毛额' }}（{{ currency || '原币' }}）
-                <input v-model="form.amount" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"
-                  :required="isOpening || otcBuy || (form.venue === 'exchange' && !form.shares)" />
-              </label>
-              <label>{{ otcSell ? '申请份额' : isOpening ? '持有份额' : '成交份额' }}
-                <input v-model="form.shares" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,4})?"
-                  :required="isOpening || otcSell || (form.venue === 'exchange' && !form.amount)" />
-              </label>
-              <p v-if="type === 'sell' && form.asset && form.channel?.id" role="status">
-                {{ loadingHoldings ? '正在读取可用份额…' : holdingsError || '当日可用份额 ' + available }}
-                <button v-if="holdingsError" type="button" @click="retryHoldings++">重试</button>
-              </p>
-              <template v-if="!isOpening">
-                <label>{{ form.venue === 'exchange' ? '成交价' : '成交净值（可待确认）' }}
-                  <input v-model="form.nav" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,4})?" :required="form.venue === 'exchange'" />
-                </label>
-                <label>{{ otcBuy ? '其中申购费' : otcSell ? '赎回费（未提供可留空）' : '手续费' }}
-                  <input v-model="form.fee" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" />
-                </label>
-                <p v-if="preview">{{ preview }}{{ otcBuy ? '，确认时以平台实际份额为准。' : '' }}</p>
-              </template>
-              <template v-if="otcBuy || otcSell">
-                <label>平台有效申请日（选填）<input v-model="form.effective_application_date" class="re__input" type="date" /></label>
-                <label>实际提交时间（北京时间，选填）<input v-model="form.submitted_at" class="re__input" type="datetime-local" /></label>
-              </template>
-              <label v-if="currency && currency !== 'CNY'">成交汇率（每 1 {{ currency }} 折合人民币）
-                <input  :value="form.fx_rate" @input="editRate(($event.target as HTMLInputElement).value)" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,6})?" required />
-              </label>
-              <p v-if="ratesError" role="alert">{{ ratesError }} <button type="button" @click="retryRate++">重试</button></p>
-              <label v-if="isOpening">历史已实现收益（CNY，选填）
-                <input v-model="form.realized_gain" class="re__input" inputmode="text" pattern="-?[0-9]+(\.[0-9]{1,2})?" />
-              </label>
-              <label>备注<textarea v-model="form.notes" class="re__textarea" rows="2" /></label>
-              <p v-if="!form.asset || !form.channel?.id" role="status">
-                {{ !form.asset ? '请搜索并选用资产，未匹配时可新建资产。' : '请选择记账渠道。' }}
-              </p>
-              <p v-if="channelRestriction" role="status">{{ channelRestriction }}</p>
-              <p v-if="error" role="alert">{{ error }}</p>
-              <div v-if="!pending" class="re__footer">
-                <button class="re__btn re__btn--cancel" type="button" @click="reset">取消</button>
-                <button class="re__btn re__btn--submit" type="submit" :disabled="busy || !form.asset || !form.channel || !!channelRestriction">{{ busy ? '保存中…' : '提交' }}</button>
-              </div>
-            </fieldset>
-          </form>
-          <EntryRetry v-if="pending" :entry="pending" :busy="busy" @retry="retry" @close="reset" />
-        </div>
+    <EntryDialog v-if="show" :busy="busy" :pending="!!pending" :error="error" @close="reset">
+      <div class="re__field">
+        <label for="re-type">交易类型</label>
+        <select id="re-type" :value="type" @change="selectType" class="re__select" :disabled="busy || !!pending">
+          <option value="" disabled>选择交易类型</option>
+          <option value="buy">买入</option><option value="sell">卖出</option>
+          <option value="cash_dividend">现金分红</option><option value="reinvest_dividend">红利再投</option>
+          <option value="share_adjustment">份额调整</option><option value="opening_balance">初始持仓（建仓）</option>
+          <option value="transfer">转移</option>
+        </select>
       </div>
-    </div>
+      <HoldingActionForm v-if="actionType" :key="actionType" :kind="actionType" :request-id="requestId"
+        :busy="busy" :pending="!!pending" :error="error" @cancel="reset" @save="save" />
+      <form v-else-if="type" :key="type" @submit.prevent="submit">
+        <fieldset class="re__form" :disabled="busy || !!pending">
+          <div class="re__field">
+            <label for="re-asset">资产</label>
+            <AssetSearchSelect input-id="re-asset" @select="form.asset = $event" @clear="form.asset = null" />
+          </div>
+          <div class="re__row">
+            <label class="re__radio"><input v-model="form.venue" type="radio" value="otc" />场外</label>
+            <label class="re__radio"><input v-model="form.venue" type="radio" value="exchange" :disabled="!form.asset?.is_listed" />场内</label>
+          </div>
+          <div class="re__field">
+            <label for="re-channel">渠道</label>
+            <ChannelDropdown :key="String(form.archivedDeduction)" :model-value="form.channel?.id"
+              @select="form.channel = $event" input-id="re-channel" :archived-only="form.archivedDeduction" />
+            <label v-if="otcBuy" class="re__radio">
+              <input v-model="form.archivedDeduction" type="checkbox" />补记已归档渠道的定投实扣
+            </label>
+          </div>
+          <label>{{ otcBuy ? '实际扣款日' : otcSell ? '申请日期' : '交易日期' }}
+            <input v-model="form.trade_date" class="re__input" type="date" :max="today" required />
+          </label>
+          <SIPPlanSelect v-if="otcBuy && form.asset && form.channel?.id" :key="`${form.asset.code}-${form.channel?.id}`"
+            v-model="form.sip_plan_id" :asset-code="form.asset.code" :channel-id="form.channel?.id"
+            :required="form.archivedDeduction" />
+          <label>{{ isOpening ? '累计成本' : otcBuy ? '实付金额（含申购费）' : type === 'buy' ? '实付金额（含手续费）' : '成交毛额' }}（{{ currency || '原币' }}）
+            <input v-model="form.amount" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"
+              :required="isOpening || otcBuy || (form.venue === 'exchange' && !form.shares)" />
+          </label>
+          <label>{{ otcSell ? '申请份额' : isOpening ? '持有份额' : '成交份额' }}
+            <input v-model="form.shares" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,4})?"
+              :required="isOpening || otcSell || (form.venue === 'exchange' && !form.amount)" />
+          </label>
+          <p v-if="type === 'sell' && form.asset && form.channel?.id" role="status">
+            {{ loadingHoldings ? '正在读取可用份额…' : holdingsError || '当日可用份额 ' + available }}
+            <button v-if="holdingsError" type="button" @click="retryHoldings++">重试</button>
+          </p>
+          <template v-if="!isOpening">
+            <label>{{ form.venue === 'exchange' ? '成交价' : '成交净值（可待确认）' }}
+              <input v-model="form.nav" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,4})?" :required="form.venue === 'exchange'" />
+            </label>
+            <label>{{ otcBuy ? '其中申购费' : otcSell ? '赎回费（未提供可留空）' : '手续费' }}
+              <input v-model="form.fee" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" />
+            </label>
+            <p v-if="preview">{{ preview }}{{ otcBuy ? '，确认时以平台实际份额为准。' : '' }}</p>
+          </template>
+          <template v-if="otcBuy || otcSell">
+            <label>平台有效申请日（选填）<input v-model="form.effective_application_date" class="re__input" type="date" /></label>
+            <label>实际提交时间（北京时间，选填）<input v-model="form.submitted_at" class="re__input" type="datetime-local" /></label>
+          </template>
+          <label v-if="currency && currency !== 'CNY'">成交汇率（每 1 {{ currency }} 折合人民币）
+            <input  :value="form.fx_rate" @input="editRate(($event.target as HTMLInputElement).value)" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,6})?" required />
+          </label>
+          <p v-if="ratesError" role="alert">{{ ratesError }} <button type="button" @click="retryRate++">重试</button></p>
+          <label v-if="isOpening">历史已实现收益（CNY，选填）
+            <input v-model="form.realized_gain" class="re__input" inputmode="text" pattern="-?[0-9]+(\.[0-9]{1,2})?" />
+          </label>
+          <label>备注<textarea v-model="form.notes" class="re__textarea" rows="2" /></label>
+          <p v-if="!form.asset || !form.channel?.id" role="status">
+            {{ !form.asset ? '请搜索并选用资产，未匹配时可新建资产。' : '请选择记账渠道。' }}
+          </p>
+          <p v-if="channelRestriction" role="status">{{ channelRestriction }}</p>
+          <p v-if="error" role="alert">{{ error }}</p>
+          <div v-if="!pending" class="re__footer">
+            <button class="re__btn re__btn--cancel" type="button" @click="reset">取消</button>
+            <button class="re__btn re__btn--submit" type="submit" :disabled="busy || !form.asset || !form.channel || !!channelRestriction">{{ busy ? '保存中…' : '提交' }}</button>
+          </div>
+        </fieldset>
+      </form>
+      <div v-else class="re__footer re__footer--initial">
+        <button class="re__btn re__btn--submit" type="submit" disabled>提交</button>
+      </div>
+      <EntryRetry v-if="pending" :entry="pending" :busy="busy" @retry="retry" @close="reset" />
+    </EntryDialog>
   </Teleport>
 </template>
 
@@ -200,89 +196,8 @@ function saved(row: Transaction) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 遮罩                                                               */
-/* ------------------------------------------------------------------ */
-
-.re__backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 400;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.35);
-  padding: 24px;
-}
-
-/* ------------------------------------------------------------------ */
-/* 面板                                                               */
-/* ------------------------------------------------------------------ */
-
-.re__panel {
-  width: 100%;
-  max-width: 420px;
-  max-height: calc(100vh - 48px);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
-  overflow: hidden;
-}
-
-/* ------------------------------------------------------------------ */
-/* 头部                                                               */
-/* ------------------------------------------------------------------ */
-
-.re__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
-}
-
-.re__title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.re__close {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.re__close:hover {
-  background: var(--surface-muted);
-  color: var(--text);
-}
-
-.re__close svg {
-  width: 16px;
-  height: 16px;
-}
-
-/* ------------------------------------------------------------------ */
 /* 表单区域                                                           */
 /* ------------------------------------------------------------------ */
-
-.re__body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 20px 20px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
 
 .re__field {
   display: flex;
@@ -417,19 +332,6 @@ function saved(row: Transaction) {
 /* 响应式                                                             */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 640px) {
-  .re__backdrop {
-    padding: 0;
-    align-items: flex-end;
-  }
-
-  .re__panel {
-    max-width: none;
-    max-height: 85vh;
-    border-radius: 16px 16px 0 0;
-  }
-}
-
 @media (max-width: 768px) {
   .re__fab {
     right: 16px;
@@ -441,9 +343,9 @@ function saved(row: Transaction) {
 
 .re__form { display: grid; gap: 14px; padding: 0 0 14px; border: 0; margin: 0; min-width: 0; }
 .re__form label:not(.re__radio), .re__field { display: grid; gap: 6px; font-size: 13px; color: var(--text-muted); }
-.re__body { padding-bottom: 16px; }
-.re__body p { margin: 0; font-size: 13px; }
-.re__body [role=alert] { color: var(--error); }
+@media (width > 768px) { .re__footer--initial { display: none; } }
+p { margin: 0; font-size: 13px; }
+[role=alert] { color: var(--error); }
 .re__footer { padding: 12px 0 0; }
 .re__receipt { position: fixed; z-index: 201; bottom: 96px; right: 20px; max-width: min(92vw, 400px); padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
 .re__receipt button { margin-left: 8px; }
