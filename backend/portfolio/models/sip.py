@@ -150,6 +150,8 @@ class SIPMissingRate(models.Model):
     plan = models.ForeignKey(SIPPlan, on_delete=models.CASCADE, related_name="fx_skips")
     scheduled = models.DateField()
     execution = models.DateField()
+    # 升级前的缺汇记录无法证明当期金额。重跑时仅新记录可以还原当期计划。
+    amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, editable=False)
 
     class Meta:
         """按最近原期查询，重复运行只记录一次。"""

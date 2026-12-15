@@ -1,7 +1,8 @@
 """产品历史规则、快照依赖与旧账本升级回归。"""
 
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
@@ -11,6 +12,7 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
 from portfolio.domain.snapshots import settle_day, store_quotes
+from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import (
     Asset,
     AssetPrice,
@@ -142,6 +144,54 @@ class RuleAndDependencyTests(TestCase):
 class IncrementMigrationTests(TransactionTestCase):
     """从含成交回单、在途扣款和待补快照的 0003 账本升级。"""
 
+    def test_upgrade_only_marks_unclosed_days_and_preserves_unknown_amounts(self) -> None:
+        """升级时保留已完成的历史快照，不用今天的计划金额填补历史空白。"""
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        previous = [("portfolio", "0011_sip_missing_rate")]
+        executor.migrate(previous)
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        old = executor.loader.project_state(previous).apps
+        user = User.objects.create_user("upgrade-snapshots", email="upgrade-snapshots@example.test")
+        asset = old.get_model("portfolio", "Asset").objects.create(code="OLDUSD", currency="USD")
+        channel = old.get_model("portfolio", "Channel").objects.create(user_id=user.pk, name="银行")
+        plan = old.get_model("portfolio", "SIPPlan").objects.create(
+            user_id=user.pk,
+            asset_id=asset.pk,
+            channel_id=channel.pk,
+            amount=800,
+            frequency="daily",
+            start_date=date(2026, 11, 1),
+        )
+        yesterday = date(2026, 11, 16)
+        old.get_model("portfolio", "SIPMissingRate").objects.create(
+            plan_id=plan.pk, scheduled=yesterday, execution=yesterday
+        )
+        for day in (yesterday, date(2026, 11, 17), date(2026, 11, 18)):
+            old.get_model("portfolio", "DailySnapshot").objects.create(
+                user_id=user.pk,
+                date=day,
+                total_market_value=100,
+                remaining_cost=99,
+                holding_gain=1,
+                realized_gain=0,
+                in_transit=0,
+                net_inflow=0,
+            )
+        with patch(
+            "django.utils.timezone.now", return_value=datetime(2026, 11, 17, 8, tzinfo=SHANGHAI)
+        ):
+            MigrationExecutor(connection).migrate(latest)
+        rows = DailySnapshot.objects.filter(user=user).order_by("date")
+        self.assertEqual(
+            list(rows.values_list("pending_close", "total_market_value")),
+            [(False, 100), (True, 100), (True, 100)],
+        )
+        upgraded = executor.loader.project_state(latest).apps
+        self.assertIsNone(
+            upgraded.get_model("portfolio", "SIPMissingRate").objects.get(plan_id=plan.pk).amount
+        )
+
     def test_upgrade_keeps_history_and_unknown_application_dates(self) -> None:
         """完整比对迁移前后的旧记录，旧快照不推定行情依赖。"""
         executor = MigrationExecutor(connection)
@@ -216,7 +266,7 @@ class IncrementMigrationTests(TransactionTestCase):
         )
         self.assertEqual(
             DailySnapshot.objects.values().get(),
-            dict(before_snapshot, return_inputs=None, valuation_inputs=None),
+            dict(before_snapshot, return_inputs=None, valuation_inputs=None, pending_close=False),
         )
         self.assertFalse(SnapshotFxDependency.objects.exists())
         self.assertFalse(AssetRule.objects.exists())

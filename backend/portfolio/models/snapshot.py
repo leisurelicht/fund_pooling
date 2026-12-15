@@ -9,13 +9,14 @@ from portfolio.models.asset import Asset, AssetPrice
 class DailySnapshot(models.Model):
     """用户每日资产定格，全 CNY 口径。
 
-    每天结算时写入一行；已有日期的快照不自动改写。
+    每日一行。日终前的试算仍需在结算时间按最新流水定稿。
     """
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="snapshots"
     )
     date = models.DateField()
+    pending_close = models.BooleanField(default=False, editable=False, verbose_name="等待日终结算")
 
     total_market_value = models.DecimalField(max_digits=20, decimal_places=2)
     remaining_cost = models.DecimalField(max_digits=20, decimal_places=2)
