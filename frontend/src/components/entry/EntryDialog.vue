@@ -145,7 +145,8 @@ watch(() => [props.error, props.pending], () => {
   :global(html:has(.re__backdrop[open])) { overflow: hidden; }
   .re__backdrop { padding: 0; background: var(--surface); }
   .re__panel {
-    --entry-footer-height: 52px;
+    /* 提交栏和正文共用总高度，安全区不能挤占按钮或末项。 */
+    --entry-footer-height: calc(52px + var(--safe-bottom));
     position: fixed;
     inset: 0;
     top: var(--entry-top, 0px);
@@ -156,7 +157,7 @@ watch(() => [props.error, props.pending], () => {
     box-shadow: none;
     /* 使表单内部的 fixed 栏以面板为定位区域，正文单独滚动。 */
     contain: layout;
-    padding-bottom: var(--entry-footer-height);
+    padding: var(--safe-top) var(--safe-right) var(--entry-footer-height) var(--safe-left);
   }
   .re__header {
     flex: none;
@@ -173,12 +174,19 @@ watch(() => [props.error, props.pending], () => {
     width: 100%;
     font-size: 16px;
   }
+  /* iOS 原生日期输入会强制使用 content-box，100% 宽度再加内边距会越界。 */
+  @supports (-webkit-touch-callout: none) {
+    .re__body :deep(:is(input[type=date], input[type=datetime-local])) {
+      appearance: none;
+      min-height: 40px;
+    }
+  }
   .re__body :deep(.re__footer) {
     position: fixed;
     inset: auto 0 0;
     z-index: 301;
     height: var(--entry-footer-height);
-    padding: 5px 16px;
+    padding: 5px calc(16px + var(--safe-right)) calc(5px + var(--safe-bottom)) calc(16px + var(--safe-left));
     margin: 0;
     display: flex;
     align-items: stretch;

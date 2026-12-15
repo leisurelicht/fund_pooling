@@ -247,7 +247,12 @@ p[role=alert] { color: var(--error); font-size: 14px; }
 .recovery-note { color: var(--text-muted); font-size: 14px; }
 @media (max-width: 640px) {
   dialog { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; }
-  form { min-height: 100%; display: flex; flex-direction: column; }
-  footer { position: sticky; bottom: 0; margin-top: auto; padding-bottom: env(safe-area-inset-bottom, 8px); background: var(--surface); }
+  form {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: calc(20px + var(--safe-top)) calc(20px + var(--safe-right)) 20px calc(20px + var(--safe-left));
+  }
+  footer { position: sticky; bottom: 0; margin-top: auto; padding-bottom: var(--safe-bottom); background: var(--surface); }
 }
 </style>

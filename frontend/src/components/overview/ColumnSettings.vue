@@ -153,7 +153,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
-  padding: 56px 16px 0 0; /* 右对齐，避开顶栏 */
+  padding: calc(56px + var(--safe-top)) calc(16px + var(--safe-right)) 0 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -162,7 +162,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 .cs__panel {
   width: 280px;
-  max-height: calc(100vh - 80px);
+  max-height: calc(100dvh - 80px - var(--safe-top) - var(--safe-bottom));
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -356,7 +356,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 @media (max-width: 768px) {
   .cs__backdrop {
-    padding: 0;
+    padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
     align-items: flex-end;
     justify-content: center;
     background: rgb(0 0 0 / 20%);
@@ -364,7 +364,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
   .cs__panel {
     width: 100%;
-    max-height: min(100dvh, max(75dvh, 360px));
+    max-height: min(100dvh - var(--safe-top), max(75dvh, 360px));
     border-radius: 16px 16px 0 0;
   }
 
@@ -396,7 +396,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
   }
   .cs__toggle--on::before { background: var(--accent); }
   .cs__toggle-knob { top: 13px; left: 8px; }
-  .cs__footer { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .cs__footer { padding-bottom: calc(10px + var(--safe-bottom)); }
   .cs__reset { min-height: 44px; }
 }
 </style>

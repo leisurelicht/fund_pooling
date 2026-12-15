@@ -50,8 +50,8 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
   display: flex;
   align-items: center;
   gap: 28px;
-  height: 56px;
-  padding: 0 32px;
+  height: calc(56px + var(--safe-top));
+  padding: var(--safe-top) 32px 0;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -93,11 +93,12 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
 .topbar__user {
   position: relative;
   margin-left: auto;
-  flex-shrink: 0;
+  min-width: 44px;
 }
 
 .topbar__user-btn {
   display: flex;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
   padding: 4px 8px 4px 4px;
@@ -114,6 +115,7 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
 
 .topbar__avatar {
   display: grid;
+  flex-shrink: 0;
   place-items: center;
   width: 32px;
   height: 32px;
@@ -169,14 +171,14 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
 
 @media (max-width: 900px) {
   .topbar {
-    padding: 0 16px;
+    padding-inline: 16px;
     gap: 12px;
   }
 }
 
 @media (max-width: 768px) {
   .topbar {
-    height: 52px;
+    height: calc(52px + var(--safe-top));
   }
 
   .topbar__title,

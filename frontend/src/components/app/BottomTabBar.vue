@@ -15,7 +15,7 @@ import NavLinks from './NavLinks.vue'
   z-index: 100;
   display: flex;
   height: var(--bottom-tabs-height);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
   background: var(--surface);
   border-top: 1px solid var(--border);
 }

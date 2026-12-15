@@ -169,13 +169,13 @@ function saved(row: Transaction) {
 
 .re__fab {
   position: fixed;
-  right: 28px;
-  bottom: 32px;
+  right: calc(28px + var(--safe-right));
+  bottom: var(--entry-bottom);
   z-index: 200;
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: var(--entry-size);
+  height: var(--entry-size);
   border: none;
   border-radius: 50%;
   background: var(--accent);
@@ -334,10 +334,7 @@ function saved(row: Transaction) {
 
 @media (max-width: 768px) {
   .re__fab {
-    right: 16px;
-    bottom: var(--entry-bottom);
-    width: var(--entry-size);
-    height: var(--entry-size);
+    right: calc(16px + var(--safe-right));
   }
 }
 
@@ -347,7 +344,18 @@ function saved(row: Transaction) {
 p { margin: 0; font-size: 13px; }
 [role=alert] { color: var(--error); }
 .re__footer { padding: 12px 0 0; }
-.re__receipt { position: fixed; z-index: 201; bottom: 96px; right: 20px; max-width: min(92vw, 400px); padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
+.re__receipt {
+  position: fixed;
+  z-index: 201;
+  bottom: calc(96px + var(--safe-bottom));
+  right: calc(20px + var(--safe-right));
+  max-width: min(400px, 92vw - var(--safe-left) - var(--safe-right));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
 .re__receipt button { margin-left: 8px; }
 @media (max-width: 768px) { .re__receipt { bottom: var(--mobile-footer-space); } }
 </style>

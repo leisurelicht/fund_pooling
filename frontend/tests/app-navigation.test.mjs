@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { createSSRApp, effectScope } from 'vue'
 import { renderToString } from 'vue/server-renderer'
@@ -10,6 +11,18 @@ const { default: App } = await server.ssrLoadModule('/src/App.vue')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const { useMobile } = await server.ssrLoadModule('/src/composables/useMobile.ts')
 const { createAppRouter } = await server.ssrLoadModule('/src/router/index.ts')
+
+test('应用入口允许屏幕延伸至安全区，保留设备宽度与默认缩放', async () => {
+  const source = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  const html = await server.transformIndexHtml('/', source)
+  const viewports = [...html.matchAll(/<meta\b[^>]*\bname="viewport"[^>]*>/g)]
+  assert.equal(viewports.length, 1)
+  const content = viewports[0][0].match(/content="([^"]+)"/)[1]
+  const options = Object.fromEntries(content.split(',').map(pair => pair.trim().split('=')))
+  assert.equal(options.width, 'device-width')
+  assert.equal(Number(options['initial-scale']), 1)
+  assert.equal(options['viewport-fit'], 'cover')
+})
 
 function screen(t, matches) {
   const queries = new Set()

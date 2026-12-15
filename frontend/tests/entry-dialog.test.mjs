@@ -116,6 +116,26 @@ test('键盘弹出后露出被挡输入框和首行搜索结果，手动滚动�
   assert.equal(body.scrollTop, 29)
 })
 
+test('键盘与安全区同时变化时以表单实际边界定位，不重复扣除底部横条', t => {
+  const { viewport, body } = mountDialog(t)
+  const field = { top: 242, bottom: 278 }
+  body.querySelector.mock.mockImplementation(() => ({ getBoundingClientRect: () => field, matches: () => false }))
+  const bounds = { top: 47 + 53, bottom: 340 - 52 - 34 }
+  body.getBoundingClientRect = () => bounds
+  viewport.height = 340
+  viewport.dispatchEvent(new Event('resize'))
+  assert.equal(body.scrollTop, 24)
+  // 收起键盘，底部安全区取消后，在边界内的输入框不应再触发滚动。
+  viewport.height = 844
+  bounds.bottom = 844 - 52
+  Object.assign(field, { top: bounds.bottom - 36, bottom: bounds.bottom })
+  viewport.dispatchEvent(new Event('resize'))
+  assert.equal(body.scrollTop, 24)
+  Object.assign(field, { top: 80, bottom: 116 })
+  viewport.dispatchEvent(new Event('resize'))
+  assert.equal(body.scrollTop, 4)
+})
+
 test('软键盘改变可视高度或顶部偏移时跟随视口，缩放及关闭后停止覆盖布局', t => {
   const { viewport, values, root, app } = mountDialog(t)
   assert.equal(values.get('--entry-height'), '667px')

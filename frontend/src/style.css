@@ -1,4 +1,16 @@
 :root {
+  /* 页面和 Teleport 到 body 的浮层共用同一组动态安全区。 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  scroll-padding-top: var(--safe-top);
+
+  /* 记账按钮挂在 body 下，和底栏、内容区共用留白，避免挡住末行操作。 */
+  --entry-size: 52px;
+  --entry-bottom: calc(32px + var(--safe-bottom));
+  --mobile-footer-space: calc(var(--entry-bottom) + var(--entry-size) + 8px);
+
   --bg: #f8fafc;
   --surface: #ffffff;
   --surface-muted: #f1f5f9;
@@ -74,6 +86,7 @@
 
 body {
   margin: 0;
+  padding-inline: var(--safe-left) var(--safe-right);
   min-height: 100svh;
   color: var(--text);
   background: var(--bg);
@@ -112,14 +125,15 @@ code {
 }
 
 @media (max-width: 768px) {
-  /* 记账按钮挂在 body 下，和底栏、内容区共用留白，避免挡住末行操作。 */
   :root {
-    --bottom-tabs-height: calc(56px + env(safe-area-inset-bottom, 0px));
+    --bottom-tabs-height: calc(56px + var(--safe-bottom));
     --entry-bottom: calc(var(--bottom-tabs-height) + 20px);
     --entry-size: 48px;
-    --mobile-footer-space: calc(var(--entry-bottom) + var(--entry-size) + 8px);
   }
+}
 
+/* 手机横屏可能已切至桌面导航，仍须让末项滚过悬浮按钮。 */
+@media (max-width: 768px), (max-height: 500px) {
   .app-main {
     padding-bottom: var(--mobile-footer-space);
   }

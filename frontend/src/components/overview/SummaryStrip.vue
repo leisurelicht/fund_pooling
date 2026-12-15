@@ -385,7 +385,6 @@ function goSettings(): void {
   color: inherit;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
-  text-wrap: balance;
   max-width: 100%;
 }
 
@@ -396,10 +395,17 @@ function goSettings(): void {
   overflow-wrap: anywhere;
 }
 
+.strip__metric--lg { container-type: inline-size; }
+
 .strip__metric--lg .strip__value {
   font-size: 40px;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+/* 横屏两侧的安全区可能让总资产格比普通桌面更窄。 */
+@container (width < 186px) {
+  .strip__metric--lg .strip__value { font-size: 30px; }
 }
 
 /* 金额和收益率的方向可能不同，分别着色。 */
