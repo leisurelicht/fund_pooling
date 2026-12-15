@@ -1,0 +1,124 @@
+"""Locate provisional valuations affected by a manual price revision or removal."""
+
+from dataclasses import dataclass, field
+from datetime import date
+from functools import cached_property
+
+from django.db.models import Q
+
+from portfolio.domain.valuation import (
+    MAX_MISSED,
+    Calendar,
+    OpeningMark,
+    disclosure_gaps,
+    settlement_cutoff,
+)
+from portfolio.models import (
+    AssetPrice,
+    AssetRule,
+    DailySnapshot,
+    SnapshotFxDependency,
+    SnapshotPriceDependency,
+)
+
+
+@dataclass
+class PriceChange:
+    """A quote can supply valuations up to, but excluding, the next observation.
+
+    Dependency rows index the missing days, not the older quote still in use.
+    Match the frozen marks within that interval, including entry-day marks on
+    later snapshots. All reads take place under the market-data write lock.
+    """
+
+    quote: AssetPrice
+    _marks: dict[date, tuple[str | None, list[str]]] = field(default_factory=dict, init=False)
+
+    @cached_property
+    def _next_date(self) -> date | None:
+        return (
+            self.quote.asset.prices.filter(kind=self.quote.kind, date__gt=self.quote.date)
+            .order_by("date")
+            .values_list("date", flat=True)
+            .first()
+        )
+
+    @cached_property
+    def _replacement(self) -> AssetPrice | None:
+        return (
+            self.quote.asset.prices.filter(kind=self.quote.kind, date__lte=self.quote.date)
+            .order_by("-date")
+            .first()
+        )
+
+    @cached_property
+    def _rules(self) -> list[AssetRule]:
+        return list(self.quote.asset.rules.all())
+
+    def covers(self, day: date, mark: OpeningMark) -> bool:
+        """Keep fully frozen marks intact, even on another holding's provisional day."""
+        return (
+            (bool(mark["price_days"]) or mark["needs_fx"])
+            and mark["asset"] == self.quote.asset_id
+            and mark["kind"] == self.quote.kind
+            and day >= self.quote.date
+            and (self._next_date is None or day < self._next_date)
+        )
+
+    def _selection(self, day: date) -> tuple[str | None, list[str]]:
+        if day not in self._marks:
+            kind = self.quote.kind
+            calendar = Calendar.at(settlement_cutoff(day), nav_deadline=kind == AssetPrice.Kind.NAV)
+            gaps, missed = disclosure_gaps(
+                self.quote.asset, kind, day, self._replacement, self._rules, calendar
+            )
+            price = self._replacement if missed < MAX_MISSED else None
+            self._marks[day] = (
+                str(price.price) if price else None,
+                sorted(str(d) for _, _, d in gaps),
+            )
+        return self._marks[day]
+
+    def revise(self, day: date, mark: OpeningMark) -> None:
+        """Apply the new selection to the original units, costs and currency."""
+        if self.covers(day, mark):
+            mark["price"], mark["price_days"] = self._selection(day)
+
+    def _changes(self, day: date, mark: OpeningMark) -> bool:
+        return self.covers(day, mark) and self._selection(day) != (
+            mark["price"],
+            mark["price_days"],
+        )
+
+    def collect(self, affected: dict[tuple[int, date], bool]) -> None:
+        """Search accounts by indexed missing prices and outstanding exchange rates."""
+        quote = self.quote
+        if quote.kind == AssetPrice.Kind.IOPV:
+            return
+        # A Saturday observation can supersede a missing Friday mark. Bound the
+        # snapshot, not the earliest outstanding trading day, on the lower side.
+        prices = SnapshotPriceDependency.objects.filter(
+            asset_id=quote.asset_id, kind=quote.kind, snapshot__date__gte=quote.date
+        )
+        rates = SnapshotFxDependency.objects.filter(
+            base=quote.asset.currency, quote="CNY", date__gte=quote.date
+        )
+        if self._next_date:
+            prices = prices.filter(date__lt=self._next_date)
+            rates = rates.filter(date__lt=self._next_date)
+        candidates = DailySnapshot.objects.filter(
+            Q(pk__in=prices.values("snapshot_id")) | Q(pk__in=rates.values("snapshot_id"))
+        ).values_list("user_id", "date", "valuation_inputs", "return_inputs")
+        for user_id, day, valuation, inputs in candidates.iterator():
+            if any(self._changes(day, mark) for mark in valuation or ()):
+                affected[user_id, day] = True
+            elif (
+                inputs
+                and "legacy" not in inputs
+                and any(
+                    self._changes(date.fromisoformat(target), mark)
+                    for target, part in inputs.items()
+                    for mark in part["openings"]
+                )
+            ):
+                affected.setdefault((user_id, day), False)

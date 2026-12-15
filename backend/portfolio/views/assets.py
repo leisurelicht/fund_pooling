@@ -3,7 +3,7 @@
 from datetime import timedelta
 from typing import Any
 
-from django.db import models
+from django.db import DataError, models
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -17,12 +17,20 @@ from portfolio.api import current_user
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import calculate_positions, percentage
 from portfolio.domain.returns import ledger_return
+from portfolio.domain.snapshots import AutomaticPriceError, delete_manual_price, store_quotes
 from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import Asset, AssetPrice
 from portfolio.quotes.sync import sync_quotes
 from portfolio.serializers import AssetSerializer, SyncPricesResponseSerializer
 from portfolio.serializers.asset_detail import AssetDetailSerializer
-from portfolio.serializers.assets import AssetPriceRangeSerializer, PricePointSerializer
+from portfolio.serializers.assets import (
+    AssetPriceDatesSerializer,
+    AssetPriceKeySerializer,
+    AssetPriceRangeSerializer,
+    AssetPriceWriteSerializer,
+    PricePointSerializer,
+    PriceSerializer,
+)
 from portfolio.transactions.queries import transaction_rows
 
 
@@ -119,7 +127,63 @@ class AssetDetailByCodeView(AssetDetailView):
     """Look up the exact code as query data when a browser would normalize its path."""
 
 
-class AssetPriceRangeView(AssetDetailView):
+class AssetPriceListView(AssetDetailView):
+    """All three series for managing observations outside the detail window."""
+
+    @extend_schema(
+        parameters=[OpenApiParameter("code", str, required=True), AssetPriceDatesSerializer],
+        responses=PriceSerializer(many=True),
+    )
+    def get(self, request: Request, code: str | None = None) -> Response:
+        """Return only public prices, including historical IOPV."""
+        asset = get_object_or_404(Asset, code=self.asset_code(request, code))
+        interval = AssetPriceDatesSerializer(data=request.query_params.dict())
+        interval.is_valid(raise_exception=True)
+        params = interval.validated_data
+        prices = asset.prices.filter(date__range=(params["from"], params["to"])).order_by(
+            "-date", "kind"
+        )
+        return Response(PriceSerializer(prices, many=True).data)
+
+
+class AssetPriceWriteView(AssetDetailView):
+    """Insert or promote a shared price and repair the affected settlements atomically."""
+
+    @extend_schema(request=AssetPriceWriteSerializer, responses=PriceSerializer)
+    def post(self, request: Request, code: str | None = None) -> Response:
+        """Source and provider are controlled by the server."""
+        asset = get_object_or_404(Asset, code=self.asset_code(request, code))
+        fields = AssetPriceWriteSerializer(data=request.data)
+        fields.is_valid(raise_exception=True)
+        price = AssetPrice(asset=asset, source=AssetPrice.Source.MANUAL, **fields.validated_data)
+        try:
+            store_quotes(prices=[price])
+        except (DataError, ArithmeticError):
+            return Response({"detail": "价格回补超出可计算或存储范围"}, status=400)
+        return Response(PriceSerializer(price).data)
+
+
+class AssetPriceDeleteView(AssetDetailView):
+    """Remove only a manually entered observation."""
+
+    @extend_schema(parameters=[AssetPriceKeySerializer], responses={204: None})
+    def delete(self, request: Request, code: str | None = None) -> Response:
+        """Check provenance inside the same quote lock as settlement and sync."""
+        asset = get_object_or_404(Asset, code=self.asset_code(request, code))
+        key = AssetPriceKeySerializer(data=request.query_params.dict())
+        key.is_valid(raise_exception=True)
+        try:
+            delete_manual_price(asset=asset, **key.validated_data)
+        except AssetPrice.DoesNotExist as exc:
+            raise Http404 from exc
+        except AutomaticPriceError:
+            return Response({"detail": "自动同步的价格不可删除"}, status=status.HTTP_409_CONFLICT)
+        except (DataError, ArithmeticError):
+            return Response({"detail": "价格回补超出可计算或存储范围"}, status=400)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AssetPriceRangeView(AssetPriceWriteView, AssetPriceDeleteView):
     """Return actual observations without filling closed or unquoted days."""
 
     @extend_schema(
@@ -143,9 +207,13 @@ class AssetPriceRangeView(AssetDetailView):
         return Response(PricePointSerializer(prices, many=True).data)
 
 
-@extend_schema_view(get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]))
+@extend_schema_view(
+    get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]),
+    post=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]),
+    delete=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]),
+)
 class AssetPriceRangeByCodeView(AssetPriceRangeView):
-    """Read prices for exact catalog codes that cannot safely travel as URL path segments."""
+    """Manage prices for exact catalog codes that cannot safely travel as URL path segments."""
 
 
 class SyncPricesView(AssetDetailView):

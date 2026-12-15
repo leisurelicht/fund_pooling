@@ -3,6 +3,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AssetHeader from '@/components/asset-detail/AssetHeader.vue'
 import HoldingsSummary from '@/components/asset-detail/HoldingsSummary.vue'
 import PriceChart from '@/components/asset-detail/PriceChart.vue'
+import PriceList from '@/components/asset-detail/PriceList.vue'
 import { useAssetDetail } from '@/composables/useAssetDetail'
 
 const route = useRoute()
@@ -26,7 +27,7 @@ function goBack() {
     <button type="button" class="ghost-button detail__back" @click="goBack">← 返回</button>
     <p v-if="loading" role="status">正在读取资产…</p>
     <p v-else-if="error" role="alert">{{ error }} <button type="button" class="ghost-button" @click="retry">重试</button></p>
-    <template v-else-if="asset">
+    <template v-if="asset">
       <AssetHeader :asset="asset" />
       <HoldingsSummary
         :holdings="asset.holdings"
@@ -34,6 +35,7 @@ function goBack() {
         :annualizedReturn="asset.annualized_return"
       />
       <PriceChart :key="asset.code" :asset="asset" />
+      <PriceList :key="'prices-' + asset.code" :asset="asset" />
       <section aria-labelledby="asset-transactions">
         <h2 id="asset-transactions">最近交易</h2>
         <p>{{ recentTransactions.length ? `最近 ${recentTransactions.length} 笔交易 · 最新交易日 ${recentTransactions[0]?.trade_date}` : '暂无交易记录' }}</p>

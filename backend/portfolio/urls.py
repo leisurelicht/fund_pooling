@@ -16,6 +16,7 @@ from portfolio.views import (
     AssetDetailByCodeView,
     AssetDetailView,
     AssetListCreateView,
+    AssetPriceListView,
     AssetPriceRangeByCodeView,
     AssetPriceRangeView,
     ChannelDetailView,
@@ -39,6 +40,7 @@ urlpatterns = [
     path("sip-plans/<int:pk>/", SIPPlanUpdateView.as_view(), name="sip-plan-update"),
     path("positions/", PositionListView.as_view(), name="position-list"),
     path("asset-detail/", AssetDetailByCodeView.as_view(), name="asset-detail-by-code"),
+    path("asset-detail/price-list/", AssetPriceListView.as_view(), name="asset-price-list"),
     path(
         "asset-detail/prices/",
         AssetPriceRangeByCodeView.as_view(),

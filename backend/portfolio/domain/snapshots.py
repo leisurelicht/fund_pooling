@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
 from portfolio.domain.position import PositionTotals, calculate_positions
+from portfolio.domain.price_changes import PriceChange
 from portfolio.domain.valuation import (
     FxKey,
     OpeningMark,
@@ -27,6 +28,7 @@ from portfolio.domain.valuation import (
     settlement_cutoff,
 )
 from portfolio.models import (
+    Asset,
     AssetPrice,
     DailySnapshot,
     DependencyScope,
@@ -523,6 +525,7 @@ def _recover_quote_dependencies(
     if not prices and not rates:
         return
     price_keys = {(p.asset_id, p.kind, p.date) for p in prices}
+    revisions = [PriceChange(p) for p in prices if p.source == AssetPrice.Source.MANUAL]
     fx_keys = {(r.base, r.quote, r.date) for r in rates}
     # Narrow the candidate set by ledger owner and the earliest source date. A
     # recovered dependency must still match the precise asset/kind/day or FX pair.
@@ -537,7 +540,11 @@ def _recover_quote_dependencies(
         if evidence is None:
             continue
         totals, inputs, marks = evidence
-        if not any(_matches_quote(mark, day, price_keys, fx_keys) for day, mark in marks):
+        if not any(
+            _matches_quote(mark, day, price_keys, fx_keys)
+            or any(change.covers(day, mark) for change in revisions)
+            for day, mark in marks
+        ):
             continue
         affected[(snap.user_id, snap.date)] = _restore_legacy_snapshot(snap, totals, inputs)
 
@@ -602,7 +609,7 @@ def _contribution(mark: ValuationMark) -> tuple[Decimal, Decimal, Decimal, int, 
     return value.quantize(CENT), cost.quantize(CENT), (value - cost).quantize(CENT), 0, 0
 
 
-def _repair_valuation(snapshot: DailySnapshot) -> None:
+def _repair_valuation(snapshot: DailySnapshot, changes: Iterable[PriceChange]) -> None:
     """Apply only outstanding quotes to the units and costs recorded at settlement."""
     pending = []
     gaps = QuoteGaps()
@@ -612,6 +619,8 @@ def _repair_valuation(snapshot: DailySnapshot) -> None:
         return
     for mark in snapshot.valuation_inputs:
         before = _contribution(mark)
+        for change in changes:
+            change.revise(snapshot.date, mark)
         _repair_opening(mark, snapshot.date)
         after = _contribution(mark)
         snapshot.total_market_value += after[0] - before[0]
@@ -649,8 +658,27 @@ def _dependent_returns(user_id: int, day: dt.date) -> Iterator[tuple[int, dt.dat
             break
 
 
-def _refresh_affected(affected: dict[tuple[int, dt.date], bool]) -> None:
+def _revise_openings(
+    snap: DailySnapshot, previous: DailySnapshot | None, changes: Iterable[PriceChange]
+) -> None:
+    inputs = snap.return_inputs
+    if not inputs or "legacy" in inputs:
+        return
+    for target, part in inputs.items():
+        day = dt.date.fromisoformat(target)
+        if previous and day <= previous.date:
+            continue
+        for mark in part["openings"]:
+            for change in changes:
+                change.revise(day, mark)
+
+
+def _refresh_affected(
+    affected: dict[tuple[int, dt.date], bool], changes: tuple[PriceChange, ...] = ()
+) -> None:
     """Refresh in date order, passing a changed valuation or dependency to its next return."""
+    for change in changes:
+        change.collect(affected)
     pending = list(affected)
     heapq.heapify(pending)
     while pending:
@@ -677,7 +705,9 @@ def _refresh_affected(affected: dict[tuple[int, dt.date], bool]) -> None:
                     # give the old first snapshot a baseline. Keep its closing value.
                     snap.return_inputs = inputs
         if revalue:
-            _repair_valuation(snap)
+            _repair_valuation(snap, changes)
+        if changes:
+            _revise_openings(snap, previous, changes)
         _refresh_return(snap, previous)
         if revalue and not snap.pending_close:
             for key in _dependent_returns(user_id, day):
@@ -845,6 +875,7 @@ def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] =
     _market_data_lock(writing=True)
     price_batch, rate_batch = list(prices), list(rates)
     affected: dict[tuple[int, dt.date], bool] = {}
+    revisions = []
     _recover_quote_dependencies(price_batch, rate_batch, affected)
 
     def add(user_id: int, day: dt.date, scope: str) -> None:
@@ -863,6 +894,8 @@ def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] =
         ):
             continue
         changed += 1
+        if price.source == AssetPrice.Source.MANUAL:
+            revisions.append(PriceChange(price))
         for user_id, day, scope in SnapshotPriceDependency.objects.filter(**key).values_list(
             "snapshot__user_id", "snapshot__date", "scope"
         ):
@@ -881,5 +914,22 @@ def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] =
         for user_id, day, scope in _fx_dependents(rate):
             add(user_id, day, scope)
 
-    _refresh_affected(affected)
+    _refresh_affected(affected, tuple(revisions))
     return changed
+
+
+class AutomaticPriceError(Exception):
+    """An automatically supplied observation cannot be removed manually."""
+
+
+@transaction.atomic
+def delete_manual_price(*, asset: Asset, kind: str, date: dt.date) -> None:
+    """Remove a manual quote and restore prior marks or missing-price dependencies."""
+    _market_data_lock(writing=True)
+    price = AssetPrice.objects.select_for_update().get(asset=asset, kind=kind, date=date)
+    if price.source != AssetPrice.Source.MANUAL:
+        raise AutomaticPriceError
+    affected: dict[tuple[int, dt.date], bool] = {}
+    _recover_quote_dependencies([price], [], affected)
+    price.delete()
+    _refresh_affected(affected, (PriceChange(price),))

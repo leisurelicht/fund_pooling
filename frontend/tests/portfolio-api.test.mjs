@@ -51,6 +51,30 @@ test('价格区间对普通代码走子路由，对特殊代码精确传参', as
   ])
 })
 
+test('手工报价普通及特殊代码保留精度、CSRF 和删除键，历史列表独立于图表', async t => {
+  const calls = captureRequests(t)
+  globalThis.document = { cookie: 'csrftoken=test' }
+  t.after(() => { delete globalThis.document })
+  const body = { date: '2024-02-29', kind: 'iopv', price: '99999999.9999' }
+  for (const code of ['sync', 'A/prices +&']) {
+    await api.createAssetPrice(code, body)
+    await api.deleteAssetPrice(code, { ...body, source: 'manual' })
+  }
+  await api.fetchAssetPriceList('A/prices +&', { from: '2024-01-31', to: '2024-02-29' })
+  assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
+    ['POST', '/portfolio/assets/sync/prices/'],
+    ['DELETE', '/portfolio/assets/sync/prices/?date=2024-02-29&kind=iopv'],
+    ['POST', '/portfolio/asset-detail/prices/?code=A%2Fprices+%2B%26'],
+    ['DELETE', '/portfolio/asset-detail/prices/?code=A%2Fprices+%2B%26&date=2024-02-29&kind=iopv'],
+    ['GET', '/portfolio/asset-detail/price-list/?code=A%2Fprices+%2B%26&from=2024-01-31&to=2024-02-29'],
+  ])
+  for (const call of calls.slice(0, 4)) {
+    assert.equal(call.headers.get('X-CSRFToken'), 'test')
+    if (call.method === 'POST') assert.deepEqual(JSON.parse(call.body), body)
+    else assert.equal(call.body, undefined)
+  }
+})
+
 test('定投、快照和删除交易保留请求体、幂等键、版本和回执请求头', async t => {
   const calls = captureRequests(t)
   globalThis.document = { cookie: 'csrftoken=test' }

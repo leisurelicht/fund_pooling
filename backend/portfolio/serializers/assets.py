@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
+from django.utils import timezone
 from rest_framework import serializers
 
+from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import Asset, AssetPrice
 
 from .common import SnapshotRangeDateField
@@ -53,10 +57,8 @@ class PricePointSerializer(PriceSerializer):
         fields = ["date", "price", "source"]
 
 
-class AssetPriceRangeSerializer(serializers.Serializer[Any]):
-    """One NAV or close series, with inclusive ISO calendar bounds."""
-
-    kind = serializers.ChoiceField(choices=["nav", "close"], default="nav")
+class AssetPriceDatesSerializer(serializers.Serializer[Any]):
+    """Inclusive ISO calendar bounds for historical observations."""
 
     def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
         """Use the public query name 'from', a reserved Python keyword."""
@@ -71,6 +73,31 @@ class AssetPriceRangeSerializer(serializers.Serializer[Any]):
         if attrs["from"] > attrs["to"]:
             raise serializers.ValidationError({"to": "结束日期不能早于开始日期"})
         return attrs
+
+
+class AssetPriceRangeSerializer(AssetPriceDatesSerializer):
+    """One NAV or close series, defaulting to NAV."""
+
+    kind = serializers.ChoiceField(choices=["nav", "close"], default="nav")
+
+
+class AssetPriceKeySerializer(serializers.Serializer[Any]):
+    """Require both parts of the observation key within one asset."""
+
+    date = SnapshotRangeDateField()
+    kind = serializers.ChoiceField(choices=AssetPrice.Kind.choices)
+
+
+class AssetPriceWriteSerializer(AssetPriceKeySerializer):
+    """Validate an observed price in the asset's native currency."""
+
+    price = serializers.DecimalField(max_digits=12, decimal_places=4, min_value=Decimal("0.0001"))
+
+    def validate_date(self, value: date) -> date:
+        """Reject future quotes beyond today's Shanghai reporting window."""
+        if value > timezone.localdate(timezone=SHANGHAI):
+            raise serializers.ValidationError("价格日期不能晚于今天")
+        return value
 
 
 class SyncPricesResponseSerializer(serializers.Serializer[Any]):
