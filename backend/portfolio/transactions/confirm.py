@@ -1,4 +1,7 @@
-"""Register an OTC platform outcome under the ledger, plan and application locks."""
+"""Register an OTC platform outcome under the ledger, plan and application locks.
+
+场外交易确认：登记申购成功/失败、分次赎回回单与余量取消，按账本、计划与申请锁保证并发安全。
+"""
 
 import hashlib
 import json

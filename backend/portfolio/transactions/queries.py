@@ -1,4 +1,7 @@
-"""Read-only transaction filters and platform outcomes for the paginated ledger."""
+"""Read-only transaction filters and platform outcomes for the paginated ledger.
+
+交易流水查询：分页筛选历史成交与待确认记录，按来源、类型、日期等维度过滤，展示平台确认结果。
+"""
 
 from datetime import date
 from decimal import Decimal

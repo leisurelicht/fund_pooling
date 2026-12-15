@@ -1,4 +1,7 @@
-"""Move a holding's units and both cost pools across channels or venues atomically."""
+"""Move a holding's units and both cost pools across channels or venues atomically.
+
+持仓转移：将指定份额及其原币/人民币成本池在渠道或场所间成对划转，保证两侧成本结转一致，支持外币连续转移。
+"""
 
 from datetime import date
 from decimal import Decimal

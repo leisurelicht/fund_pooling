@@ -1,4 +1,7 @@
-"""Void ledger facts together and reconcile an original SIP debit against its real replacement."""
+"""Void ledger facts together and reconcile an original SIP debit against its real replacement.
+
+交易撤销与恢复：撤销交易并连带清理转移记录；误作废的定投可恢复原笔，通过三选一核对解决补位冲突。
+"""
 
 import json
 from datetime import date

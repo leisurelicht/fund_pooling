@@ -1,4 +1,7 @@
-"""Create one manual transaction or backfill a platform SIP deduction."""
+"""Create one manual transaction or backfill a platform SIP deduction.
+
+交易录入：手工创建交易（买入/卖出/分红/建仓等）或补记平台定投实扣，含幂等键、历史份额校验与外币汇率支持。
+"""
 
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext

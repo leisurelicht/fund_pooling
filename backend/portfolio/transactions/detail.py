@@ -1,4 +1,7 @@
-"""Read ledger details and correct or remove an unfilled application."""
+"""Read ledger details and correct or remove an unfilled application.
+
+交易详情与纠错：读取单笔交易完整信息，支持待确认手动交易的字段修改与删除，以及待确认定投的本笔实扣金额更正。
+"""
 
 from datetime import date
 from typing import Any, cast
