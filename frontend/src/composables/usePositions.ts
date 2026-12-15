@@ -1,6 +1,8 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRefs, type Ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, toRefs, watch, type Ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
 import { fetchPositions } from '@/api/portfolio'
+import { useListReturn } from './useListReturn'
 import type { ChannelSubtotal, Position, PositionEmptyReason, PositionTotals } from '@/types/portfolio'
 
 const SORT_FIELDS = {
@@ -32,11 +34,43 @@ function rowsPerPage(group: PositionQuery['groupBy']): number {
   return group === 'channel' ? 1 : PAGE_SIZE
 }
 
+function parameters(query: PositionQuery) {
+  return {
+    group: query.groupBy,
+    ordering: (query.sortDir === 'desc' ? '-' : '') + SORT_FIELDS[query.sortColumn],
+    include_zero: query.includeZero ? '1' : '0',
+    page: String(query.currentPage),
+  }
+}
+
+function parseQuery(raw: Record<string, unknown>): PositionQuery {
+  const ordering = typeof raw.ordering === 'string' ? raw.ordering : ''
+  const column = (Object.keys(SORT_FIELDS) as SortColumn[])
+    .find(label => SORT_FIELDS[label] === ordering.replace(/^-/, ''))
+  const oldLabel = typeof raw.sortColumn === 'string' ? sortLabel(raw.sortColumn) : undefined
+  const page = typeof raw.page === 'string' && /^\d+$/.test(raw.page) ? Number(raw.page) : raw.page
+  return {
+    groupBy: raw.group === 'channel' ? 'channel' : 'asset',
+    sortColumn: column ?? oldLabel ?? '市值',
+    sortDir: (column ? !ordering.startsWith('-') : raw.sortDir === 'asc') ? 'asc' : 'desc',
+    includeZero: raw.include_zero === true || raw.include_zero === '1' || raw.include_zero === 'true',
+    currentPage: typeof page === 'number' && Number.isSafeInteger(page) && page > 0 ? page : 1,
+  }
+}
+
+function sameView(a: PositionQuery, b: PositionQuery) {
+  return a.currentPage === b.currentPage && a.groupBy === b.groupBy && a.includeZero === b.includeZero
+    && a.sortColumn === b.sortColumn && a.sortDir === b.sortDir
+}
+
 /** 持仓视图只在请求成功后切换页码、排序及分组，使控件和服务端结果保持一致。 */
-export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>) {
-  const state = reactive<PositionQuery>({
-    sortColumn: '市值', sortDir: 'desc', currentPage: 1, includeZero: false, groupBy: 'asset',
-  })
+export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>, summaryReady: () => boolean) {
+  const route = useRoute()
+  const router = useRouter()
+  const { saved, restoreWhenReady } = useListReturn('positions', tableScroller, () => parameters(state))
+  const urlFilters = ['group', 'ordering', 'include_zero', 'page'].some(key => key in route.query)
+  const initial = parseQuery(urlFilters ? route.query : saved ?? {})
+  const state = reactive<PositionQuery>({ ...initial })
   const positions = ref<Position[]>([])
   const channelGroups = ref<ChannelSubtotal[]>([])
   const totals = ref<PositionTotals | null>(null)
@@ -46,36 +80,6 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>) {
   const error = ref<string | null>(null)
   const pageSize = computed(() => rowsPerPage(state.groupBy))
   const hasMore = computed(() => state.currentPage * pageSize.value < totalCount.value)
-
-  /** 06 步 7 负责写入；此处兼容历史标签与接口 ordering。 */
-  function restoreState(): { scrollTop?: number; tableScrollTop?: number } {
-    try {
-      const raw = sessionStorage.getItem('portfolio-positions-state')
-      if (!raw) return {}
-      const saved = JSON.parse(raw) as {
-        sortColumn?: string; sortDir?: string; ordering?: string; group?: string
-        include_zero?: boolean | string; page?: number; scrollTop?: number; tableScrollTop?: number
-      }
-      if (typeof saved.sortColumn === 'string') {
-        state.sortColumn = sortLabel(saved.sortColumn) ?? state.sortColumn
-      }
-      if (saved.sortDir === 'asc' || saved.sortDir === 'desc') state.sortDir = saved.sortDir
-      if (typeof saved.ordering === 'string') {
-        const key = saved.ordering.replace(/^-/, '')
-        const column = (Object.keys(SORT_FIELDS) as SortColumn[]).find(label => SORT_FIELDS[label] === key)
-        if (column) {
-          state.sortColumn = column
-          state.sortDir = saved.ordering.startsWith('-') ? 'desc' : 'asc'
-        }
-      }
-      if (saved.group === 'asset' || saved.group === 'channel') state.groupBy = saved.group
-      state.includeZero = [true, '1', 'true'].includes(saved.include_zero ?? false)
-      if (typeof saved.page === 'number' && Number.isSafeInteger(saved.page) && saved.page > 0) state.currentPage = saved.page
-      return saved
-    } catch {
-      return {}
-    }
-  }
 
   let version = 0
   let pendingQuery: PositionQuery | undefined
@@ -93,11 +97,8 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>) {
     }
     try {
       const data = await fetchPositions({
-        ordering: (query.sortDir === 'desc' ? '-' : '') + SORT_FIELDS[query.sortColumn],
-        page: String(query.currentPage),
+        ...parameters(query),
         page_size: String(rowsPerPage(query.groupBy)),
-        include_zero: query.includeZero ? '1' : '0',
-        group: query.groupBy,
       })
       if (version !== request) return
       displayedQuery = query
@@ -107,6 +108,9 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>) {
       totals.value = data.totals
       totalCount.value = data.count
       emptyReason.value = data.empty_reason
+      if (route.name === 'home' && !sameView(query, parseQuery(route.query))) {
+        void router.replace({ query: { ...route.query, ...parameters(query) }, hash: route.hash })
+      }
       if (keepRetry && failedQuery && failedQuery.groupBy === query.groupBy
           && failedQuery.includeZero === query.includeZero && failedQuery.sortColumn === query.sortColumn
           && failedQuery.sortDir === query.sortDir && failedQuery.currentPage > 1
@@ -169,19 +173,15 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>) {
   }
 
   onBeforeUnmount(() => { version++ })
-  onMounted(async () => {
-    const saved = restoreState()
-    const initialRequest = version + 1
-    await load({ ...state })
-    await nextTick()
-    if (version !== initialRequest || error.value) return
-    if (typeof saved.scrollTop === 'number' && Number.isFinite(saved.scrollTop)) {
-      window.scrollTo(0, saved.scrollTop)
-    }
-    if (tableScroller.value && typeof saved.tableScrollTop === 'number' && Number.isFinite(saved.tableScrollTop)) {
-      tableScroller.value.scrollTop = saved.tableScrollTop
-    }
+  onMounted(() => load(initial))
+  watch(() => route.query, query => {
+    if (route.name !== 'home') return
+    const next = parseQuery(query)
+    if (!sameView(next, pendingQuery ?? state)) void load(next)
   })
+  if (!urlFilters || saved?.fullPath) {
+    restoreWhenReady(() => loading.value || error.value || !summaryReady() ? undefined : sameView(state, initial))
+  }
 
   return {
     ...toRefs(state), positions, channelGroups, pageSize, totals, loading, error, totalCount, emptyReason,

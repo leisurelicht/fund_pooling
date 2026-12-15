@@ -1,11 +1,21 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { loadSession, session } from '@/auth/session'
+import { installListHistory } from './listHistory'
 
 const CHUNK_RELOAD_KEY = 'chunk-reload'
 
 const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior(to, from, saved) {
+    if (to.name === 'asset-detail') return saved ?? { top: 0 }
+    // 两个列表在异步表格渲染完成后自行恢复，避免浏览器先按骨架屏高度截断滚动。
+    if (to.name === 'home' || to.name === 'transactions') {
+      if (to.name !== from.name && !saved) return { top: 0 }
+      return false
+    }
+    return saved ?? false
+  },
   routes: [
     {
       path: '/login',
@@ -81,17 +91,21 @@ router.beforeEach(async (to) => {
   return true
 })
 
+installListHistory(router)
+
 // 重新部署后，旧页面的 lazy chunk 文件名已变，加载 404 时自动刷新一次
 router.onError((error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)
   if (!/dynamically imported module|Importing a module script failed/i.test(message)) return
-  if (sessionStorage.getItem(CHUNK_RELOAD_KEY)) return
-  sessionStorage.setItem(CHUNK_RELOAD_KEY, '1')
+  try {
+    if (sessionStorage.getItem(CHUNK_RELOAD_KEY)) return
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, '1')
+  } catch { return } // 无法记录重试时不自动刷新，以免循环。
   window.location.reload()
 })
 
 router.afterEach(() => {
-  sessionStorage.removeItem(CHUNK_RELOAD_KEY)
+  try { sessionStorage.removeItem(CHUNK_RELOAD_KEY) } catch { /* 浏览器已禁用存储 */ }
 })
 
 export default router

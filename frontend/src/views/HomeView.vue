@@ -21,7 +21,7 @@ onBeforeUnmount(() => clearInterval(timer))
 <template>
   <div class="home">
     <SummaryStrip ref="summaryStrip" />
-    <PositionTable ref="positionTable" />
+    <PositionTable ref="positionTable" :summary-loading="summary?.loading ?? true" />
   </div>
 </template>
 

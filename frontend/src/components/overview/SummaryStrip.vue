@@ -5,7 +5,7 @@ import { useSummary } from '@/composables/useSummary'
 
 const router = useRouter()
 const { summary, loading, error, refresh } = useSummary()
-defineExpose({ refresh })
+defineExpose({ refresh, loading })
 const showReturnBasis = ref(false)
 const returnBasisId = useId()
 

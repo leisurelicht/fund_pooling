@@ -15,7 +15,8 @@ const { asset, recentTransactions, loading, error, retry } = useAssetDetail(
 
 function goBack() {
   const back = router.options.history.state.back
-  if (typeof back === 'string' && ['home', 'transactions'].includes(String(router.resolve(back).name))) {
+  if (typeof back === 'string' && back.startsWith('/') && !back.startsWith('//')
+      && ['home', 'transactions'].includes(String(router.resolve(back).name))) {
     router.back()
   } else {
     void router.push({ name: 'home' })

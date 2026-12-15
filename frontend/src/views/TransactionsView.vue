@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useTemplateRef, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchTransaction } from '@/api/portfolio'
 import EditDialog from '@/components/transactions/EditDialog.vue'
@@ -17,6 +17,8 @@ import EmptyState from '@/components/shared/EmptyState.vue'
 import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/utils/numberDisplay'
 import { missingShares, rowActions, statusName, typeNames } from '@/components/transactions/transactionDisplay'
 import { usePendingTransactions, useTransactions } from '@/composables/useTransactions'
+import { useListReturn } from '@/composables/useListReturn'
+import { assetDetailLocation } from '@/router/assetDetail'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,12 +28,27 @@ function closeTransfer() {
   void router.replace({ query, hash: route.hash })
 }
 const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
+const table = useTemplateRef<HTMLElement>('table')
+const pendingTable = useTemplateRef<HTMLElement>('pendingTable')
+const moreFilters = useTemplateRef<HTMLDetailsElement>('moreFilters')
+const { saved, restoreWhenReady } = useListReturn('transactions', table, () => ({
+  pendingPage: pendingPage.value, filtersOpen: moreFilters.value?.open,
+}), pendingTable)
+const showMore = computed(() => Boolean(params.value.status || params.value.venue || params.value.asset_code || params.value.channel_id))
+const filtersOpen = ref(typeof saved?.filtersOpen === 'boolean' ? saved.filtersOpen : showMore.value)
+watch(showMore, open => { filtersOpen.value = open })
 // A single-line input silently strips line breaks from legacy asset codes.
 const assetCodeLines = computed(() => (params.value.asset_code ?? '').split(/\r\n?|\n/).length)
+const initialPending = typeof saved?.pendingPage === 'number' && Number.isSafeInteger(saved.pendingPage)
+  && saved.pendingPage > 0 ? saved.pendingPage : 1
 const {
   result: pending, page: pendingPage, remaining: remainingPending, loading: pendingLoading,
   error: pendingError, load: loadPending,
-} = usePendingTransactions()
+} = usePendingTransactions(initialPending)
+restoreWhenReady(
+  () => loading.value ? undefined : !!result.value?.count && saved?.fullPath === route.fullPath,
+  () => pendingLoading.value ? undefined : !!pending.value?.count && pendingPage.value === initialPending,
+)
 const selected = ref<TransactionReceipt | null>(null)
 const selectedAction = ref('')
 watch(() => session.user, () => { selected.value = null })
@@ -109,13 +126,13 @@ function sortState(field: string) {
         <button type="button" class="ghost-button" @click="loadPending()">重试</button>
       </p>
       <template v-else-if="pending">
-        <div class="pending-table">
+        <div ref="pendingTable" class="pending-table">
           <table>
             <thead><tr><th>日期</th><th>资产</th><th>类型</th><th>场所</th><th class="number">金额</th><th class="number">份额</th><th>操作</th></tr></thead>
             <tbody>
               <tr v-for="row in pending.results" :key="row.id">
                 <td><RouterLink :to="{ name: 'transaction-detail', params: { id: row.id }, query: route.query }">{{ row.trade_date }}</RouterLink><small v-if="row.expected_confirm_date">预计确认 {{ row.expected_confirm_date }}</small></td>
-                <td>{{ row.asset_name }}<small>{{ row.asset_code }} · {{ row.channel_name }}</small></td>
+                <td><RouterLink :to="assetDetailLocation(row.asset_code)">{{ row.asset_name }}</RouterLink><small>{{ row.asset_code }} · {{ row.channel_name }}</small></td>
                 <td><span class="badge" :class="row.source">{{ row.source === 'sip' ? '定投' : '手动' }}{{ typeNames[row.type] }}</span></td>
                 <td><span class="badge" :class="row.venue">{{ row.venue === 'exchange' ? '场内' : '场外' }}</span></td>
                 <td class="number">{{ row.amount == null ? missingValue : originalMoney(row.amount, row.currency) }}</td>
@@ -148,7 +165,7 @@ function sortState(field: string) {
       </label>
       <label>开始日期<input type="date" :value="params.date_from || ''" :max="params.date_to" @change="setParam('date_from', inputValue($event))" /></label>
       <label>结束日期<input type="date" :value="params.date_to || ''" :min="params.date_from" @change="setParam('date_to', inputValue($event))" /></label>
-      <details :open="Boolean(params.status || params.venue || params.asset_code || params.channel_id)">
+      <details ref="moreFilters" :open="filtersOpen">
         <summary>更多筛选</summary>
         <div class="more">
           <label>状态
@@ -177,7 +194,7 @@ function sortState(field: string) {
       <p v-else-if="error" role="alert">{{ error }} <button type="button" class="ghost-button" @click="load">重试</button></p>
       <EmptyState v-else-if="!result?.count" title="暂无交易记录" :description="Object.keys(params).length ? '可调整筛选条件查看其他流水。' : '点击「记一笔」添加首笔交易。'" />
       <template v-else>
-        <div class="table-wrap">
+        <div ref="table" class="table-wrap">
           <table>
             <thead><tr>
               <th :aria-sort="sortState('trade_date')"><button type="button" @click="sort('trade_date')">日期 {{ ordering === '-trade_date' ? '↓' : ordering === 'trade_date' ? '↑' : '↕' }}</button></th>
@@ -188,7 +205,7 @@ function sortState(field: string) {
             <tbody>
               <tr v-for="row in result.results" :key="row.id">
                 <td><RouterLink :to="{ name: 'transaction-detail', params: { id: row.id }, query: route.query }">{{ row.trade_date }}</RouterLink><small v-if="row.failed_on">失败日 {{ row.failed_on }}</small><small v-else-if="row.confirm_date">确认日 {{ row.confirm_date }}</small></td>
-                <td>{{ row.asset_name }}<small>{{ row.asset_code }} · {{ row.currency }}</small></td>
+                <td><RouterLink :to="assetDetailLocation(row.asset_code)">{{ row.asset_name }}</RouterLink><small>{{ row.asset_code }} · {{ row.currency }}</small></td>
                 <td>{{ typeNames[row.type] }} <span class="badge" :class="row.source">{{ row.source === 'sip' ? '定投' : '手动' }}</span></td>
                 <td><span class="badge" :class="row.venue">{{ row.venue === 'exchange' ? '场内' : '场外' }}</span></td>
                 <td>{{ row.channel_name }}</td>

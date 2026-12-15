@@ -80,7 +80,7 @@ export function useTransactions() {
     } catch (e) {
       if (current !== version) return
       if (e instanceof ApiError && e.status === 404 && Number(params.value.page) > 1) {
-        await setParam('page', 'last')
+        await router.replace({ query: { ...route.query, page: 'last' }, hash: route.hash })
         return
       }
       error.value = e instanceof Error ? e.message : '交易记录加载失败'
@@ -107,13 +107,13 @@ export function useTransactions() {
   return { result, loading, error, params, page, pageSize, ordering, pageNumbers, load, setParam, reset }
 }
 
-export function usePendingTransactions() {
+export function usePendingTransactions(initialPage = 1) {
   const result = ref<TransactionsResponse | null>(null)
   const page = ref(1)
   const loading = ref(false)
   const error = ref('')
   const remaining = computed(() => Math.max(0, (result.value?.count ?? 0) - page.value * PENDING_PAGE_SIZE))
-  let requested: number | 'last' = 1
+  let requested: number | 'last' = initialPage
   let version = 0
 
   async function load(target: number | 'last' = requested): Promise<void> {

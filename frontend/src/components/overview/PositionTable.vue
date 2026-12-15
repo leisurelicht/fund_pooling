@@ -14,6 +14,7 @@ import { gainClass } from '@/utils/numberDisplay'
 import { cellValue, missingReason } from './positionDisplay'
 
 const router = useRouter()
+const props = defineProps<{ summaryLoading?: boolean }>()
 const tableScroller = useTemplateRef<HTMLElement>('tableScroller')
 const {
   positions,
@@ -36,7 +37,7 @@ const {
   setGroupBy,
   retry,
   refresh,
-} = usePositions(tableScroller)
+} = usePositions(tableScroller, () => !props.summaryLoading)
 defineExpose({ refresh })
 
 const { visibleColumns: selectedColumns } = useColumnSettings()
