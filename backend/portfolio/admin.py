@@ -143,7 +143,7 @@ class SIPPlanAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
 class DailySnapshotAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     """每日资产定格（只读，由结算命令写入）。"""
 
-    list_display = ("user", "date", "total_market_value", "daily_gain")
+    list_display = ("user", "date", "pending_close", "total_market_value", "daily_gain")
     list_filter = ("date",)
     search_fields = ("user__username",)
     autocomplete_fields = ("user",)

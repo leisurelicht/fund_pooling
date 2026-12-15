@@ -16,6 +16,7 @@ const rangeError = computed(() => {
   if (!Number.isFinite(days.value)) return '请选择开始和结束日期'
   if (days.value < 1) return '结束日期不能早于开始日期'
   if (days.value > 365) return '重算区间最多包含 365 天（含首尾）'
+  if (range.to_date > today) return '结束日期不能晚于今天'
   return ''
 })
 const dialog = ref<HTMLDialogElement | null>(null)
@@ -52,6 +53,7 @@ async function submit() {
     <template v-else-if="confirming">
       <p>{{ range.from_date }} 至 {{ range.to_date }}，共 {{ days }} 天</p>
       <p>将根据最新流水重新计算所选日期的持仓和收益，覆盖区间内已有的快照。</p>
+      <p v-if="range.to_date === today">上海时间 23:50 前生成的当日试算结果会在日终结算时按最新流水更新。</p>
       <p v-if="error" role="alert" class="alert">{{ error }}</p>
       <footer>
         <button class="ghost-button" type="button" :disabled="busy" @click="confirming = false; error = ''">返回修改</button>
@@ -62,8 +64,8 @@ async function submit() {
     </template>
     <form v-else @submit.prevent="!rangeError && (confirming = true)">
       <div class="dates">
-        <label>开始日期<input v-model="range.from_date" type="date" required /></label>
-        <label>结束日期<input v-model="range.to_date" type="date" required /></label>
+        <label>开始日期<input v-model="range.from_date" type="date" :max="today" required /></label>
+        <label>结束日期<input v-model="range.to_date" type="date" :max="today" required /></label>
       </div>
       <p v-if="rangeError" role="alert" class="alert">{{ rangeError }}</p>
       <footer>

@@ -31,7 +31,7 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
 from portfolio.domain.snapshots import settle_day
-from portfolio.domain.valuation import settlement_cutoff
+from portfolio.domain.valuation import SHANGHAI, settlement_cutoff
 from portfolio.quote_sync import sync_quotes
 
 
@@ -62,7 +62,10 @@ class Command(BaseCommand):
 
     def handle(self, **options: Any) -> None:
         """命令入口：遍历用户逐个结算。"""
-        target_date: dt.date = options["date"] or timezone.localdate()
+        today = timezone.localdate(timezone=SHANGHAI)
+        target_date: dt.date = options["date"] or today
+        if target_date > today:
+            raise CommandError("结算日期不能晚于今天")
         force: bool = options["force"]
         username: str | None = options["user"]
 

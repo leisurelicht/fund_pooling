@@ -7,10 +7,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from portfolio.domain.applications import expected_confirm_date
 from portfolio.domain.sips import DAYS_PER_WEEK, LAST_MONTHLY_DAY, Period, PlanRow
+from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, SIPPlan, Transaction
 
 TWO_DECIMAL_PERCENT_PATTERN = r"^-?[0-9]+\.[0-9]{2}$"
@@ -41,6 +43,8 @@ class SnapshotRangeSerializer(serializers.Serializer[Any]):
             raise serializers.ValidationError({"to_date": "结束日期不能早于开始日期"})
         if days > MAX_RECALCULATION_DAYS:
             raise serializers.ValidationError({"to_date": "重算区间最多包含 365 天（含首尾）"})
+        if attrs["to_date"] > timezone.localdate(timezone=SHANGHAI):
+            raise serializers.ValidationError({"to_date": "结束日期不能晚于今天"})
         return attrs
 
 
@@ -298,6 +302,7 @@ class SnapshotSerializer(serializers.ModelSerializer[DailySnapshot]):
         model = DailySnapshot
         fields = (
             "date",
+            "pending_close",
             "total_market_value",
             "remaining_cost",
             "holding_gain",

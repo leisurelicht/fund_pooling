@@ -1,12 +1,14 @@
 """Explicit range settlement through the settings API, using real PostgreSQL snapshots."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from io import StringIO
 from typing import Any
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.core.management import CommandError, call_command
 from django.db import connections, transaction
 from django.test import TransactionTestCase
 from django.urls import reverse
@@ -14,7 +16,8 @@ from rest_framework import status
 
 from portfolio.domain import snapshots
 from portfolio.domain.snapshots import settle_day, store_quotes
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
+from portfolio.domain.valuation import SHANGHAI, settlement_cutoff
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, SIPPlan, Transaction
 
 
 class RecalculateTests(TransactionTestCase):
@@ -60,6 +63,89 @@ class RecalculateTests(TransactionTestCase):
         self.order.shares = Decimal(50)
         self.order.confirmed_amount = Decimal(500)
         self.order.save()
+
+    def test_preview_before_automatic_debit_is_finalized_once(self) -> None:
+        """A payment after an early preview belongs to that day, never tomorrow's gain."""
+        self.order.delete()
+        SIPPlan.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.channel,
+            amount=500,
+            start_date=self.tue,
+            frequency="weekly",
+            deduction_day=self.tue.isoweekday(),
+        )
+        morning = datetime.combine(self.tue, time(8), SHANGHAI)
+        with patch("django.utils.timezone.now", return_value=morning):
+            self.recalculate(self.tue - timedelta(days=1), self.tue)
+            preview = DailySnapshot.objects.get(user=self.user, date=self.tue)
+            self.assertTrue(preview.pending_close)
+            self.assertEqual(preview.in_transit, 0)
+        with patch("django.utils.timezone.now", return_value=morning + timedelta(hours=1)):
+            call_command("generate_sip_orders", stdout=StringIO())
+            self.assertEqual(Transaction.objects.get(user=self.user).amount, 500)
+        for day in (self.tue, self.wed):
+            with patch("django.utils.timezone.now", return_value=settlement_cutoff(day)):
+                call_command("settle_snapshot", "--sync", stdout=StringIO())
+                self.assertFalse(settle_day(self.user, day))
+            snap = DailySnapshot.objects.get(user=self.user, date=day)
+            self.assertFalse(snap.pending_close)
+            self.assertEqual(snap.in_transit, 500)
+            self.assertEqual(snap.daily_gain, 0)
+            if day == self.tue:
+                self.assertEqual(snap.pk, preview.pk)
+                self.assertEqual(snap.net_inflow, 500)
+
+    def test_preview_never_becomes_a_stale_return_base(self) -> None:
+        """Use live returns before close and skip an unclosed base if the job ran late."""
+        clock = datetime.combine(self.wed, time(9), SHANGHAI)
+        with patch("django.utils.timezone.now", return_value=clock):
+            self.recalculate(self.tue, self.wed)
+            self.confirm()
+            AssetPrice.objects.create(asset=self.asset, date=self.wed, kind="nav", price=11)
+            summary = self.client.get(reverse("portfolio:summary")).json()
+            self.assertEqual(summary["daily_gain"], "50.00")
+        AssetPrice.objects.create(asset=self.asset, date=self.thu, kind="nav", price=12)
+        with patch("django.utils.timezone.now", return_value=settlement_cutoff(self.thu)):
+            settle_day(self.user, self.thu)
+            thursday = DailySnapshot.objects.get(user=self.user, date=self.thu)
+            self.assertEqual(thursday.daily_gain, 100)
+            self.assertTrue(settle_day(self.user, self.wed))
+            thursday.refresh_from_db()
+            self.assertEqual(thursday.daily_gain, 50)
+
+    def test_backfill_updates_next_close_across_a_missed_preview(self) -> None:
+        """Both the preview and the next final close use the newly inserted base."""
+        settle_day(self.user, self.tue)
+        self.confirm()
+        for day, price in [(self.wed, 11), (self.thu, 12), (self.fri, 13)]:
+            AssetPrice.objects.create(asset=self.asset, date=day, kind="nav", price=price)
+        with patch(
+            "django.utils.timezone.now", return_value=datetime.combine(self.thu, time(9), SHANGHAI)
+        ):
+            settle_day(self.user, self.thu)
+        with patch("django.utils.timezone.now", return_value=settlement_cutoff(self.fri)):
+            settle_day(self.user, self.fri)
+            self.assertTrue(settle_day(self.user, self.wed))
+        rows = DailySnapshot.objects.filter(user=self.user, date__gte=self.thu).order_by("date")
+        self.assertEqual(
+            list(rows.values_list("pending_close", "daily_gain")), [(True, 50), (False, 100)]
+        )
+
+    def test_reject_future_snapshots_before_any_write(self) -> None:
+        """Future dates cannot preempt the daily task, including at Shanghai midnight."""
+        with patch("django.utils.timezone.now", return_value=settlement_cutoff(self.tue)):
+            response = self.client.post(
+                self.url,
+                {"from_date": str(self.tue), "to_date": str(self.wed)},
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("to_date", response.json())
+            with self.assertRaisesMessage(CommandError, "结算日期不能晚于今天"):
+                call_command("settle_snapshot", "--date", str(self.wed), "--sync")
+        self.assertFalse(DailySnapshot.objects.exists())
 
     def test_replay_existing_days_and_insert_without_touching_other_dates_or_books(self) -> None:
         """An inserted Thursday and an overwritten Wednesday use the corrected daily basis."""

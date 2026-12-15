@@ -13,6 +13,7 @@ from django.contrib.auth.models import User
 from django.db import DataError, connection, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.utils import timezone
 
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
 from portfolio.domain.position import PositionTotals, calculate_positions
@@ -190,7 +191,11 @@ def current_return(
         return None, None, REASON_OPENING
     if totals.missing_price or totals.missing_fx:
         return None, None, REASON_MISSING_PRICE if totals.missing_price else REASON_MISSING_FX
-    latest = DailySnapshot.objects.filter(user=user, date__lte=ledger.day).order_by("-date").first()
+    latest = (
+        DailySnapshot.objects.filter(user=user, date__lte=ledger.day, pending_close=False)
+        .order_by("-date")
+        .first()
+    )
     if latest and latest.date == ledger.day:
         snap = latest
     else:
@@ -318,7 +323,7 @@ def _recover_legacy_positions(
 
 def _previous_snapshot(snap: DailySnapshot) -> DailySnapshot | None:
     return (
-        DailySnapshot.objects.filter(user_id=snap.user_id, date__lt=snap.date)
+        DailySnapshot.objects.filter(user_id=snap.user_id, date__lt=snap.date, pending_close=False)
         .order_by("-date")
         .first()
     )
@@ -631,6 +636,19 @@ def _repair_valuation(snapshot: DailySnapshot) -> None:
     _save_gaps(snapshot, DependencyScope.VALUATION, gaps)
 
 
+def _dependent_returns(user_id: int, day: dt.date) -> Iterator[tuple[int, dt.date]]:
+    """Previews share the same base through the first subsequent final close."""
+    later = (
+        DailySnapshot.objects.filter(user_id=user_id, date__gt=day)
+        .order_by("date")
+        .values_list("date", "pending_close")
+    )
+    for successor, pending_close in later.iterator(chunk_size=16):
+        yield user_id, successor
+        if not pending_close:
+            break
+
+
 def _refresh_affected(affected: dict[tuple[int, dt.date], bool]) -> None:
     """Refresh in date order, passing a changed valuation or dependency to its next return."""
     pending = list(affected)
@@ -661,16 +679,11 @@ def _refresh_affected(affected: dict[tuple[int, dt.date], bool]) -> None:
         if revalue:
             _repair_valuation(snap)
         _refresh_return(snap, previous)
-        if revalue:
-            successor = (
-                DailySnapshot.objects.filter(user_id=user_id, date__gt=day)
-                .order_by("date")
-                .values_list("date", flat=True)
-                .first()
-            )
-            if successor is not None and (user_id, successor) not in affected:
-                affected[user_id, successor] = False
-                heapq.heappush(pending, (user_id, successor))
+        if revalue and not snap.pending_close:
+            for key in _dependent_returns(user_id, day):
+                if key not in affected:
+                    affected[key] = False
+                    heapq.heappush(pending, key)
 
 
 def _lock_settlement(user: User) -> None:
@@ -681,16 +694,17 @@ def _lock_settlement(user: User) -> None:
 def _write_snapshot(
     user: User, day: dt.date, previous: DailySnapshot | None
 ) -> tuple[DailySnapshot, bool]:
+    cutoff = settlement_cutoff(day)
+    # Use closing disclosure rules even for an intraday preview, but reread
+    # the ledger at the scheduled close before accepting it as a return base.
+    pending_close = timezone.now() < cutoff
     ledger = load_ledger(user, day)
-    # An explicit early daily settlement still freezes the closing valuation.
-    # Current holdings use the live clock even if this snapshot already exists.
-    _, totals = calculate_positions(
-        user, day, group="asset", ledger=ledger, as_of=settlement_cutoff(day)
-    )
+    _, totals = calculate_positions(user, day, group="asset", ledger=ledger, as_of=cutoff)
     snapshot, created = DailySnapshot.objects.update_or_create(
         user=user,
         date=day,
         defaults={
+            "pending_close": pending_close,
             "total_market_value": totals.market_value,
             "remaining_cost": totals.remaining_cost,
             "holding_gain": totals.holding_gain,
@@ -713,14 +727,14 @@ def settle_day(user: User, day: dt.date, *, force: bool = False) -> bool:
     """Store valuation, frozen difference inputs and pending quotes in one transaction."""
     _lock_settlement(user)
     snapshots = DailySnapshot.objects.filter(user=user)
-    if not force and snapshots.filter(date=day).exists():
-        return False
-    previous = snapshots.filter(date__lt=day).order_by("-date").first()
-    _, created = _write_snapshot(user, day, previous)
-    if created:
-        successor = DailySnapshot.objects.filter(user=user, date__gt=day).order_by("date").first()
-        if successor:
-            _refresh_affected({(successor.user_id, successor.date): False})
+    existing = snapshots.filter(date=day).only("pending_close").first()
+    if existing and not force:
+        if not existing.pending_close or timezone.now() < settlement_cutoff(day):
+            return False
+    previous = snapshots.filter(date__lt=day, pending_close=False).order_by("-date").first()
+    snap, created = _write_snapshot(user, day, previous)
+    if not snap.pending_close and (created or (existing and existing.pending_close)):
+        _refresh_affected(dict.fromkeys(_dependent_returns(user.pk, day), False))
     return True
 
 
@@ -765,7 +779,11 @@ def recalculate_range(user: User, start: dt.date, end: dt.date) -> RecalculateRe
 
 
 def _recalculate_days(user: User, start: dt.date, end: dt.date) -> RecalculateResult:
-    previous = DailySnapshot.objects.filter(user=user, date__lt=start).order_by("-date").first()
+    previous = (
+        DailySnapshot.objects.filter(user=user, date__lt=start, pending_close=False)
+        .order_by("-date")
+        .first()
+    )
     total = (end - start).days + 1
     days = [start + dt.timedelta(days=offset) for offset in range(total)]
     result = RecalculateResult(recalculated=[], skipped=[], total=total)
