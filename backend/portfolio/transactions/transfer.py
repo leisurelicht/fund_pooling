@@ -17,7 +17,6 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.corporate_actions import HoldingDateSerializer
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
 from portfolio.domain.ledger_writes import (
     LedgerConflict,
@@ -28,6 +27,7 @@ from portfolio.domain.ledger_writes import (
 from portfolio.domain.position import Balance, replay_balances
 from portfolio.models import Asset, Channel, Transaction
 from portfolio.models.fx import rate_on
+from portfolio.transactions.corporate_actions import HoldingDateSerializer
 from portfolio.transactions.entry import EntryResultSerializer
 
 OUT, IN = Transaction.Type.TRANSFER_OUT, Transaction.Type.TRANSFER_IN

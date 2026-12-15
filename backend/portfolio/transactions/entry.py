@@ -17,7 +17,6 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.corporate_actions import ACTION_TYPES, HoldingDateSerializer
 from portfolio.domain.applications import effective_date_from_submission, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
@@ -35,6 +34,7 @@ from portfolio.serializers import (
     SnapshotRangeSerializer,
     TransactionRowSerializer,
 )
+from portfolio.transactions.corporate_actions import ACTION_TYPES, HoldingDateSerializer
 
 UNIT = Decimal("0.0001")
 PRICE = Decimal("0.0001")

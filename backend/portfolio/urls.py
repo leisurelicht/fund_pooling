@@ -2,10 +2,11 @@
 
 from django.urls import path, re_path
 
-from portfolio.corporate_actions import HoldingOptionsView
 from portfolio.transactions.confirm import TransactionConfirmView
+from portfolio.transactions.corporate_actions import HoldingOptionsView
 from portfolio.transactions.detail import TransactionDetailView
 from portfolio.transactions.entry import EntryRateView
+from portfolio.transactions.listing import TransactionListView
 from portfolio.transactions.transfer import TransferCreateView
 from portfolio.transactions.void import (
     TransactionRestoreView,
@@ -24,7 +25,6 @@ from portfolio.views import (
     SnapshotRecalculateView,
     SummaryView,
     SyncPricesView,
-    TransactionListView,
 )
 
 app_name = "portfolio"

@@ -19,14 +19,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from portfolio.api import fingerprint
 from portfolio.domain.applications import starts_pending
 from portfolio.domain.ledger import load_ledger
-from portfolio.domain.ledger_writes import (
-    Holding,
-    LedgerConflict,
-    check_share_events,
-    holding_key,
-)
+from portfolio.domain.ledger_writes import Holding, LedgerConflict, check_share_events, holding_key
 from portfolio.domain.sip_quota import (
     Release,
     adopt_legacy_slots,
@@ -47,11 +43,7 @@ from portfolio.models import (
     SIPStatusChange,
     Transaction,
 )
-from portfolio.transactions.confirm import (
-    ConfirmationRow,
-    book_and_plan,
-    fingerprint,
-)
+from portfolio.transactions.confirm import ConfirmationRow, book_and_plan
 from portfolio.transactions.queries import TransactionListRowSerializer
 
 PENDING, CONFIRMED, VOIDED = (

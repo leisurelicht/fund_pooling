@@ -22,7 +22,7 @@ class AssetDetailTests(TestCase):
         """Freeze just after Shanghai midnight and create an empty USD book."""
         self.enterContext(
             patch(
-                "portfolio.views.timezone.now",
+                "portfolio.views.assets.timezone.now",
                 return_value=datetime(2026, 11, 24, 16, 1, tzinfo=UTC),
             )
         )
@@ -198,7 +198,7 @@ class AssetDetailTests(TestCase):
         AssetPrice.objects.create(asset=self.asset, kind="close", date=self.day, price=12)
         for minute, expected in ((49, "700.00"), (50, None)):
             with patch(
-                "portfolio.views.timezone.now",
+                "portfolio.views.assets.timezone.now",
                 return_value=datetime(2026, 11, 25, 15, minute, tzinfo=UTC),
             ):
                 detail = self.client.get(self.url).json()

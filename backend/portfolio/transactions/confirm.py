@@ -3,8 +3,6 @@
 场外交易确认：登记申购成功/失败、分次赎回回单与余量取消，按账本、计划与申请锁保证并发安全。
 """
 
-import hashlib
-import json
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, cast
@@ -22,6 +20,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from portfolio.api import fingerprint
 from portfolio.domain.applications import expected_confirm_date, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
 from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
@@ -266,13 +265,6 @@ def confirm_buy(order: Transaction, data: dict[str, Any], plan: SIPPlan | None) 
     order.save()
     finish_plan(plan)
     return day
-
-
-def fingerprint(data: dict[str, Any]) -> str:
-    """Keep normalized submitted facts so an omitted field remains distinct on a keyed retry."""
-    facts = {k: v for k, v in data.items() if k not in {"client_request_id", "version"}}
-    normalized = json.dumps(facts, sort_keys=True, default=str)
-    return hashlib.sha256(normalized.encode()).hexdigest()
 
 
 def matches_historical_receipt(

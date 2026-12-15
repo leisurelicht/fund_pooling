@@ -62,7 +62,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
 
     def row(self, day: date) -> dict[str, Any]:
         """Read today's real card through the normal paginated route."""
-        with patch("portfolio.views.timezone", SimpleNamespace(localdate=lambda **_: day)):
+        with patch("portfolio.views.sips.timezone", SimpleNamespace(localdate=lambda **_: day)):
             rows = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"]
             return next(r for r in rows if r["id"] == self.plan.pk)
 
@@ -243,7 +243,8 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.plan.transactions.get().trade_date, opening)
         self.assertEqual(foreign_plan.transactions.get().trade_date, date(2024, 2, 20))
         with patch(
-            "portfolio.views.timezone", SimpleNamespace(localdate=lambda **_: date(2024, 2, 20))
+            "portfolio.views.sips.timezone",
+            SimpleNamespace(localdate=lambda **_: date(2024, 2, 20)),
         ):
             rows = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"]
         self.assertTrue(
@@ -581,7 +582,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         calendar = patch("portfolio.domain.sips.timezone.localdate", side_effect=scenario_day)
         calendar.start()
         self.addCleanup(calendar.stop)
-        with patch("portfolio.views.timezone.localdate", return_value=self.mon):
+        with patch("portfolio.views.sips.timezone.localdate", return_value=self.mon):
             self.assertEqual(self.status("active"), 200)
         self.plan.refresh_from_db()
         window_dates[self.plan.schedule_known_since] = self.mon

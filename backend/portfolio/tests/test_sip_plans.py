@@ -63,7 +63,7 @@ class SIPPlanListTests(TestCase):
     def rows(self, today: str, **query: Any) -> list[dict[str, Any]]:
         """在指定账本日期查询，当日的预计确认仍在正常等待期内。"""
         with patch(
-            "portfolio.views.timezone",
+            "portfolio.views.sips.timezone",
             SimpleNamespace(localdate=lambda **_: date.fromisoformat(today)),
         ):
             response = self.client.get(self.url, query)
@@ -74,7 +74,7 @@ class SIPPlanListTests(TestCase):
         self, plan: SIPPlan, target: str, day: str, expected: int = 200, **headers: str
     ) -> dict[str, Any]:
         """Submit a lifecycle request with the chosen Shanghai business date."""
-        with patch("portfolio.views.timezone") as clock:
+        with patch("portfolio.views.sips.timezone") as clock:
             clock.localdate.return_value = date.fromisoformat(day)
             response = self.client.patch(
                 reverse("portfolio:sip-plan-update", args=[plan.pk]),
@@ -205,7 +205,7 @@ class SIPPlanListTests(TestCase):
 
     def test_filter_before_pagination_and_ownership(self) -> None:
         """归档渠道的暂停、结束计划均可翻页筛选，且不泄漏其他账本。"""
-        with patch("portfolio.views.timezone.localdate", return_value=date(2027, 12, 31)):
+        with patch("portfolio.views.sips.timezone.localdate", return_value=date(2027, 12, 31)):
             empty = self.client.get(self.url).json()
         self.assertEqual(
             empty,
@@ -300,7 +300,7 @@ class SIPPlanListTests(TestCase):
         other = User.objects.create_user("other-due", email="other-due@example.test")
         other_plan = self.plan(user=other, channel=Channel.objects.create(user=other, name="外部"))
         self.order(other_plan, paid, "pending", effective_application_date=paid)
-        with patch("portfolio.views.timezone") as clock:
+        with patch("portfolio.views.sips.timezone") as clock:
             clock.localdate.return_value = date(2026, 11, 26)
             for page, due in [(1, 0), (2, 2), (3, 1)]:
                 body = self.client.get(self.url, {"page_size": 1, "page": page}).json()
@@ -825,7 +825,8 @@ class SIPScheduleUpgradeTests(TransactionTestCase):
         self.assertEqual(list(Transaction.objects.values()), before)
         self.client.force_login(user)
         with patch(
-            "portfolio.views.timezone", SimpleNamespace(localdate=lambda **_: date(2024, 11, 29))
+            "portfolio.views.sips.timezone",
+            SimpleNamespace(localdate=lambda **_: date(2024, 11, 29)),
         ):
             row = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"][0]
         self.assertEqual((row["last_skip_reason"], row["last_skip_scheduled_date"]), (None, None))

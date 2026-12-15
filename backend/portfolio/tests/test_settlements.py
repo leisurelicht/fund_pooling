@@ -39,7 +39,9 @@ class SettlementExamples(TestCase):
 
     def setUp(self) -> None:
         """每个场景使用独立账本。"""
-        self.enterContext(patch("portfolio.views.timezone.localdate", return_value=self.third))
+        self.enterContext(
+            patch("portfolio.views.overview.timezone.localdate", return_value=self.third)
+        )
         self.user = User.objects.create_user("ledger", email="ledger@example.test")
         self.client.force_login(self.user)
         self.asset = Asset.objects.create(code="000111", name="测试基金")
@@ -219,7 +221,7 @@ class SettlementExamples(TestCase):
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=10)
         pending = self.order("buy", 500, None, status="pending", trade_date=day)
         detail = reverse("portfolio:asset-detail", args=[self.asset.code])
-        with patch("portfolio.views.timezone.localdate", return_value=day):
+        with patch("portfolio.views.overview.timezone.localdate", return_value=day):
             self.assertEqual(self.summary()["annualized_return"], "0.0000")
         other = Asset.objects.create(code="OTHER")
         Transaction.objects.create(
@@ -234,7 +236,7 @@ class SettlementExamples(TestCase):
             trade_date=self.first,
         )
         AssetPrice.objects.create(asset=other, kind="nav", date=day, price=200)
-        with patch("portfolio.views.timezone.localdate", return_value=day):
+        with patch("portfolio.views.overview.timezone.localdate", return_value=day):
             self.assertEqual(self.summary()["in_transit"], "500.00")
             self.assertEqual(self.summary()["annualized_return"], "16.6667")
             self.assertEqual(self.client.get(detail).json()["annualized_return"], "0.0000")
@@ -269,7 +271,7 @@ class SettlementExamples(TestCase):
                 shares=1,
             )
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=Decimal("0.0050"))
-        with patch("portfolio.views.timezone.localdate", return_value=day):
+        with patch("portfolio.views.overview.timezone.localdate", return_value=day):
             summary = self.summary()
             detail = self.client.get(
                 reverse("portfolio:asset-detail", args=[self.asset.code])
