@@ -2,7 +2,7 @@
 import { onMounted, onBeforeUnmount, useTemplateRef, watch } from 'vue'
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
 import PositionTable from '@/components/overview/PositionTable.vue'
-import { ledgerRevision } from '@/composables/useRecordEntry'
+import { ledgerRevision } from '@/stores/ledger'
 const summary = useTemplateRef('summaryStrip')
 const positions = useTemplateRef('positionTable')
 

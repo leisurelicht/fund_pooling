@@ -2,7 +2,7 @@ import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchAssetDetail } from '@/api/portfolio'
 import { session } from '@/auth/session'
-import { ledgerRevision } from '@/composables/useRecordEntry'
+import { ledgerRevision } from '@/stores/ledger'
 import type { AssetDetail } from '@/types/portfolio'
 
 export function useAssetDetail(code: MaybeRefOrGetter<string>) {

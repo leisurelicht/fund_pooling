@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import RecordEntry from '@/components/overview/RecordEntry.vue'
+import RecordEntry from '@/components/entry/RecordEntry.vue'
 import AppTopbar from '@/components/app/AppTopbar.vue'
 import ErrorBanner from '@/components/shared/ErrorBanner.vue'
 import { logout, session } from '@/auth/session'

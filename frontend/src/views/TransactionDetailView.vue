@@ -8,7 +8,7 @@ import { originalMoney, shareCount } from '@/utils/numberDisplay'
 import TransactionHistory from '@/components/transactions/TransactionHistory.vue'
 import ReceiptDialog from '@/components/transactions/ReceiptDialog.vue'
 import { statusName, typeNames } from '@/components/transactions/transactionDisplay'
-import { ledgerRevision } from '@/composables/useRecordEntry'
+import { ledgerRevision } from '@/stores/ledger'
 import type { TransactionReceipt } from '@/types/portfolio'
 
 const route = useRoute()

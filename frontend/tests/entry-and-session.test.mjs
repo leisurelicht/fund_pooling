@@ -6,7 +6,8 @@ import { createMemoryHistory, createRouter, routerKey } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
 
 const server = await createTestServer()
-const { ledgerReceipt, useEntrySubmission } = await server.ssrLoadModule('/src/composables/useRecordEntry.ts')
+const { ledgerReceipt, ledgerRevision, publishLedgerReceipt } = await server.ssrLoadModule('/src/stores/ledger.ts')
+const { useEntrySubmission } = await server.ssrLoadModule('/src/composables/useEntrySubmission.ts')
 const { ApiError } = await server.ssrLoadModule('/src/api/client.ts')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 
@@ -16,8 +17,24 @@ function mockPost(t, respond) {
   t.mock.method(globalThis, 'fetch', respond)
 }
 
+test('切换登录用户时同步清空账本状态，忽略上次会话迟到的回执', t => {
+  session.user = { id: 1 }
+  t.after(() => { session.user = null })
+  const owner = session.user
+  publishLedgerReceipt(owner, { id: 42 })
+  assert.equal(ledgerRevision.value, 1)
+  assert.equal(ledgerReceipt.value.id, 42)
+
+  session.user = { id: 2 }
+  assert.equal(ledgerRevision.value, 0)
+  assert.equal(ledgerReceipt.value, null)
+  publishLedgerReceipt(owner, { id: 43 })
+  assert.equal(ledgerRevision.value, 0)
+  assert.equal(ledgerReceipt.value, null)
+})
+
 test('买入回执丢失后不能用修改后的金额提交，原样重试复用首次请求键', async t => {
-  const { default: RecordEntry } = await server.ssrLoadModule('/src/components/overview/RecordEntry.vue')
+  const { default: RecordEntry } = await server.ssrLoadModule('/src/components/entry/RecordEntry.vue')
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/transactions', name: 'transactions', component: {} }],
