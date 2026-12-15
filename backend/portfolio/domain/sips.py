@@ -314,9 +314,10 @@ class Schedule:
 
     def shows_skip(self, period: Period, today: date) -> bool:
         """跳过仅标记原期，整期休市另保留到紧接的一期，供核对重合扣款。"""
+        if self.plan.frequency == SIPPlan.Frequency.DAILY:
+            return period.skip_reason == "fx_unavailable" and period.scheduled == today
         if (
-            self.plan.frequency == SIPPlan.Frequency.DAILY
-            or self.plan.end_type == SIPPlan.EndType.BY_DATE
+            self.plan.end_type == SIPPlan.EndType.BY_DATE
             and self.plan.end_date is not None
             and today > self.plan.end_date
         ):
@@ -496,13 +497,18 @@ class PlanRow:
                 # 变更日内无法证明原期次是在变更前还是变更后执行的。
                 through = min(today, timezone.localdate(prior.ended_at) - ONE_DAY)
                 last_skip = previous.last_skip(through)
+        forecast_from = today
         for missed in plan.fx_skips.all():
             if last_skip and missed.scheduled <= last_skip.scheduled:
                 break
             if missed.execution <= today and missed.execution not in history.dates:
                 last_skip = Period(missed.scheduled, None, "fx_unavailable")
+                # An attempted debit is no longer upcoming. Keep the actual
+                # execution day eligible for a separate historical retry.
+                if missed.execution == today and today < date.max:
+                    forecast_from += ONE_DAY
                 break
-        upcoming = current.next_period(today) if current else None
+        upcoming = current.next_period(forecast_from) if current else None
         return cls(
             plan,
             history,

@@ -46,3 +46,14 @@ test('以服务端原定日标注顺延、跳过和跨期休市；每日或失�
     assert.equal(skipLabel({ ...skipped, frequency: 'daily' }), '')
   }
 })
+
+test('定投缺汇率时提示未生成扣款记录，补记后隐藏提示', () => {
+  for (const frequency of ['daily', 'weekly']) {
+    const plan = {
+      frequency, last_skip_reason: 'fx_unavailable', last_skip_scheduled_date: '2026-11-16',
+      show_last_skip: true,
+    }
+    assert.equal(skipLabel(plan), '11-16 缺少汇率，未生成扣款记录')
+    assert.equal(skipLabel({ ...plan, show_last_skip: false }), '')
+  }
+})

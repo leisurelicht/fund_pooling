@@ -28,8 +28,10 @@ export function progressLabel(plan: SIPPlan): string {
 }
 
 export function skipLabel(plan: SIPPlan): string {
-  if (plan.frequency === 'daily' || !plan.show_last_skip || !plan.last_skip_scheduled_date) return ''
+  if (!plan.show_last_skip || !plan.last_skip_scheduled_date) return ''
   const day = plan.last_skip_scheduled_date.slice(5)
+  if (plan.last_skip_reason === 'fx_unavailable') return `${day} 缺少汇率，未生成扣款记录`
+  if (plan.frequency === 'daily') return ''
   switch (plan.last_skip_reason) {
     case 'postpone_exceeded': return `${day} 休市，未执行`
     case 'domestic_holiday': return `${day} 本期跳过`

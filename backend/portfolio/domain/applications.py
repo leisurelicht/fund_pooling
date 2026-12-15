@@ -31,19 +31,23 @@ def expected_confirm_date(
     return day
 
 
-def effective_date_from_submission(asset: Asset, submitted: datetime) -> date | None:
+def effective_date_from_submission(
+    asset: Asset, submitted: datetime, *, scheduled: bool = False
+) -> date | None:
     """Resolve a Beijing submission against the notice in force when it was made."""
     local = submitted.astimezone(SHANGHAI)
     day = local.date()
-    rule = asset.rules_on(day)
+    versions = list(asset.rules.all())
+    rule = asset.rules_on(day, versions)
     calendar = Calendar()
     if calendar.is_open(rule.open_calendar, day):
         if rule.cutoff_time is None:
-            return None
+            # 正常开放日的自动扣款默认当日受理。手工录入缺少截止时间时仍需核对平台。
+            return day if scheduled else None
         if local.time() < rule.cutoff_time:
             return day
     while day < date.max:
         day += ONE_DAY
-        if calendar.is_open(asset.rules_on(day).open_calendar, day):
+        if calendar.is_open(asset.rules_on(day, versions).open_calendar, day):
             return day
     return None

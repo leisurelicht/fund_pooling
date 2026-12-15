@@ -4,6 +4,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from io import StringIO
 from threading import Event
 from types import SimpleNamespace
@@ -21,8 +22,16 @@ from portfolio.domain.ledger import load_ledger
 from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.sip_quota import assign_slot
 from portfolio.domain.sips import DueDeduction
-from portfolio.domain.valuation import SHANGHAI
-from portfolio.models import Asset, FxRate, SIPPlan, SIPStatusChange, Transaction
+from portfolio.domain.valuation import SHANGHAI, Calendar
+from portfolio.models import (
+    Asset,
+    AssetRule,
+    FxRate,
+    SIPPlan,
+    SIPStatusChange,
+    Transaction,
+    UserSettings,
+)
 from portfolio.tests.test_transaction_confirm import ConfirmationBook
 
 
@@ -269,16 +278,140 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
             (row["last_skip_reason"], row["last_skip_scheduled_date"]),
             ("fx_unavailable", "2026-11-14"),
         )
+        self.assertTrue(row["show_last_skip"])
+        self.assertEqual(row["next_deduction_date"], "2026-11-23")
+        self.assertIsNone(row["current_postponement"])
         self.assertEqual(self.plan.fx_skips.count(), 1)
         FxRate.objects.create(base="USD", quote="CNY", date=self.mon - timedelta(days=3), rate=7)
         run_day(self.mon)
         self.assertEqual(self.plan.transactions.get().fx_rate, 7)
         self.assertIsNone(self.row(self.mon)["last_skip_reason"])
+        self.assertEqual(
+            self.row(self.mon)["current_postponement"],
+            {"scheduled": "2026-11-14", "execution": "2026-11-16"},
+        )
         for state in ["suspended", "liquidated"]:
             self.asset.status = state
             self.asset.save(update_fields=["status"])
             run_day(self.mon + timedelta(weeks=1))
             self.assertEqual(self.plan.transactions.count(), 1)
+
+    def test_first_usd_debit_without_holdings(self) -> None:
+        """An enabled plan preloads the last published rate before its first debit."""
+        Transaction.objects.filter(user=self.user, type="opening_balance").delete()
+        self.plan.delete()
+        self.asset.currency = "USD"
+        self.asset.save(update_fields=["currency"])
+        self.plan = SIPPlan.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.bank,
+            amount=500,
+            frequency="daily",
+            start_date=self.mon,
+        )
+        previous = self.mon - timedelta(days=3)
+        with patch(
+            "portfolio.quote_sources.usd_cny_rates", return_value={previous: Decimal(7)}
+        ) as rates:
+            call_command("settle_snapshot", "--sync", "--date", str(previous), stdout=StringIO())
+            rates.assert_called_once_with({previous})
+        run_day(self.mon)
+        order = self.plan.transactions.get()
+        self.assertEqual((order.trade_date, order.fx_rate), (self.mon, 7))
+        self.assertEqual(load_ledger(self.user, self.mon).in_transit, 3500)
+
+    def test_missing_rate_backfill_keeps_original_amount(self) -> None:
+        """Changing the next installment cannot change a debit awaiting an earlier quote."""
+        Transaction.objects.filter(user=self.user, type="opening_balance").delete()
+        self.asset.currency = "USD"
+        self.asset.save(update_fields=["currency"])
+        self.assertIn("缺汇率 1", run_day(self.mon))
+        self.edit_terms(self.plan, amount="800")
+        self.assertIn("缺汇率 1", run_day(self.mon))
+        self.assertEqual(self.plan.fx_skips.get().amount, 500)
+        settings = UserSettings.objects.create(user=self.user, fx_sync_enabled=False)
+        with patch(
+            "portfolio.quote_sources.usd_cny_rates",
+            return_value={self.mon: Decimal(7), self.tue: Decimal(8)},
+        ) as rates:
+            call_command("settle_snapshot", "--sync", "--date", str(self.tue), stdout=StringIO())
+            rates.assert_not_called()
+            settings.fx_sync_enabled = True
+            settings.save(update_fields=["fx_sync_enabled"])
+            call_command("settle_snapshot", "--sync", "--date", str(self.tue), stdout=StringIO())
+            rates.assert_called_once_with({self.mon, self.tue})
+        run_day(self.mon)
+        run_day(self.mon)
+        self.assertEqual(self.plan.transactions.get().amount, 500)
+        self.assertEqual(load_ledger(self.user, self.mon).in_transit, 3500)
+        following = self.mon + timedelta(weeks=1)
+        run_day(following)
+        self.assertEqual(self.plan.transactions.get(trade_date=following).amount, 800)
+
+    def test_legacy_fx_skip_and_daily_card(self) -> None:
+        """A daily miss is visible and legacy skips without an amount use the plan amount."""
+        self.asset.currency = "USD"
+        self.asset.save(update_fields=["currency"])
+        self.plan = SIPPlan.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.bank,
+            start_date=self.mon,
+            amount=300,
+            frequency="daily",
+        )
+        run_day(self.tue)
+        row = self.row(self.tue)
+        self.assertTrue(row["show_last_skip"])
+        self.assertEqual(row["last_skip_reason"], "fx_unavailable")
+        self.assertEqual(row["next_deduction_date"], str(self.wed))
+        self.plan.fx_skips.update(amount=None)
+        FxRate.objects.create(base="USD", quote="CNY", date=self.tue, rate=7)
+        run_day(self.tue)
+        self.assertEqual(self.plan.transactions.get().amount, 300)
+        self.assertFalse(self.row(self.tue)["show_last_skip"])
+
+    def test_product_application_calendar_and_cutoff(self) -> None:
+        """Deduct on the plan calendar, then resolve T on the product calendar at 09:00."""
+        self.plan = SIPPlan.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.bank,
+            amount=500,
+            start_date=self.mon,
+            frequency="weekly",
+            deduction_day=4,
+        )
+        closed = date(2026, 11, 26)
+        AssetRule.objects.create(
+            asset=self.asset,
+            effective_from=self.mon,
+            announcement="联合开放",
+            open_calendar="CN_US",
+            cutoff_time=time(15),
+            confirmation_days=1,
+        )
+        run_day(closed)
+        order = self.plan.transactions.get()
+        self.assertEqual(
+            (order.trade_date, order.effective_application_date), (closed, date(2026, 11, 27))
+        )
+        self.assertEqual(self.row(date(2026, 11, 30))["due_unconfirmed"], 0)
+        self.assertEqual(self.row(date(2026, 12, 1))["due_unconfirmed"], 1)
+        following = closed + timedelta(weeks=1)
+        AssetRule.objects.create(
+            asset=self.asset,
+            effective_from=following,
+            announcement="截止时刻提前",
+            open_calendar="CN",
+            cutoff_time=time(9),
+        )
+        run_day(following)
+        self.assertEqual(
+            self.plan.transactions.get(trade_date=following).effective_application_date,
+            following + timedelta(days=1),
+        )
 
     def test_end_date_and_postponement(self) -> None:
         """Both paused and active expire; an order on the inclusive cutoff can still confirm."""
@@ -746,10 +879,15 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         self.edit_terms(full, end_count=2)
         run_day(date(2026, 11, 9))
         self.assertEqual(full.transactions.count(), 1)
-        run_day(date(2026, 12, 14))
-        self.assertEqual(
-            full.transactions.get(status="pending", trade_date=date(2026, 12, 14)).amount, 500
-        )
+        # PostgreSQL timestamps the edit with its own clock. Check a trading
+        # Monday strictly after the actual change, not a hardcoded future date.
+        boundary = timezone.localdate(full.past_schedules.get().ended_at)
+        following = boundary + timedelta(days=7 - boundary.weekday())
+        calendar = Calendar()
+        while not calendar.is_open("CN", following):
+            following += timedelta(weeks=1)
+        run_day(following)
+        self.assertEqual(full.transactions.get(status="pending", trade_date=following).amount, 500)
 
         earlier = self.november_plan(3)
         self.asset.currency = "USD"

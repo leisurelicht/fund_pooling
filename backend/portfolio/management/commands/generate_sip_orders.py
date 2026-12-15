@@ -1,7 +1,7 @@
 """在上海业务日的实际执行日生成定投实扣，每次只处理一个日期。"""
 
 from collections import Counter
-from datetime import date
+from datetime import date, datetime, time
 from typing import Any
 
 from django.contrib.auth.models import User
@@ -10,12 +10,16 @@ from django.db import DatabaseError, transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from portfolio.domain.applications import effective_date_from_submission
 from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.sip_quota import HistoricalSlotTakenError, book_deduction
 from portfolio.domain.sips import PlanHistory, Schedule, sip_plan_rows
 from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import Asset, SIPPlan, Transaction
 from portfolio.models.fx import rate_on
+
+# Historical reruns have the same submission time as the Shanghai cron job.
+SIP_SUBMISSION_TIME = time(9)
 
 
 def expired_plans(day: date) -> QuerySet[SIPPlan]:
@@ -71,18 +75,34 @@ def generate(user_id: int, plan_id: int, day: date) -> str:
         return "skipped"
     if Transaction.objects.filter(sip_plan=plan, trade_date=day).exists():
         return "skipped"
-    if plan.amount <= 0:
+    # A missing rate can outlive a plan edit. Use that period's initial
+    # amount unless this is a legacy observation without an amount.
+    amount = next(
+        (
+            missed.amount
+            for missed in plan.fx_skips.all()
+            if missed.scheduled == due.period.scheduled
+            and missed.execution == day
+            and missed.amount is not None
+        ),
+        plan.amount,
+    )
+    if amount <= 0:
         raise CommandError("每期扣款金额必须大于零")
     rate = rate_on(plan.asset.currency, day)
     if rate is None:
-        plan.fx_skips.get_or_create(scheduled=due.period.scheduled, execution=day)
+        plan.fx_skips.get_or_create(
+            scheduled=due.period.scheduled, execution=day, defaults={"amount": amount}
+        )
         return "fx_unavailable"
     book_deduction(
         plan,
         automatic=due,
         trade_date=day,
-        effective_application_date=day,
-        amount=plan.amount,
+        effective_application_date=effective_date_from_submission(
+            plan.asset, datetime.combine(day, SIP_SUBMISSION_TIME, SHANGHAI), scheduled=True
+        ),
+        amount=amount,
         fx_rate=rate,
         type=Transaction.Type.BUY,
         venue=Transaction.Venue.OTC,

@@ -10,6 +10,7 @@ from typing import TypedDict
 
 from django.contrib.auth.models import User
 from django.db import DatabaseError
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from portfolio import quote_sources as sources
@@ -34,10 +35,13 @@ from portfolio.models import (
     AssetPrice,
     AssetRule,
     FxRate,
+    SIPPlan,
     SnapshotFxDependency,
     SnapshotPriceDependency,
+    Transaction,
     UserSettings,
 )
+from portfolio.models.sip import SIPMissingRate
 
 type HoldingIntervals = dict[int, list[tuple[date, date]]]
 
@@ -350,11 +354,35 @@ def _outstanding_price_days(
     return (required & target.required) | (extra - covered)
 
 
+def _sip_fx_days(user: User, today: date, latest: date) -> set[date]:
+    """Prepare the next USD debit and earlier executions still blocked by a missing rate."""
+    plans = SIPPlan.objects.filter(
+        user=user, channel__user=user, asset__currency=Asset.Currency.USD
+    )
+    # A first debit needs a quote before it can create any holdings. The next
+    # scheduled run is in the morning, before the new ECB release.
+    active = plans.filter(status=SIPPlan.Status.ACTIVE, asset__status=Asset.Status.NORMAL).exclude(
+        end_type=SIPPlan.EndType.BY_DATE, end_date__lt=today
+    )
+    days = {latest} if active.exists() else set()
+    booked = Transaction.objects.filter(
+        user=user, sip_plan_id=OuterRef("plan_id"), trade_date=OuterRef("execution")
+    )
+    missed = SIPMissingRate.objects.filter(plan__in=plans, execution__lte=today).exclude(
+        Exists(booked)
+    )
+    for execution in missed.order_by().values_list("execution", flat=True).distinct():
+        days.add(min(sources.ecb_reference_day(execution), latest))
+    return days
+
+
 def _fx_days(
     user: User, held: HoldingIntervals, as_of: datetime, legacy: QuoteGaps, *, manual: bool
 ) -> set[date]:
     latest = sources.latest_ecb_day(as_of)
-    days = {latest} if manual else set()
+    days = _sip_fx_days(user, timezone.localdate(as_of), latest)
+    if manual:
+        days.add(latest)
     for pk in Asset.objects.filter(pk__in=held, currency="USD").values_list("pk", flat=True):
         for start, end in held[pk]:
             first = sources.ecb_reference_day(start)
@@ -409,7 +437,7 @@ def _sync_fx(days: set[date]) -> Batch:
 def sync_quotes(
     user: User, *, as_of: datetime | None = None, manual: bool = True
 ) -> dict[str, object]:
-    """Sync enabled sources; the scheduled job requests FX only for foreign exposures."""
+    """Sync enabled sources, including FX for foreign positions and scheduled debits."""
     as_of = as_of or timezone.now()
     settings, _ = UserSettings.objects.get_or_create(user=user)
     day = timezone.localdate(as_of)
