@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ChannelManager from '@/components/settings/ChannelManager.vue'
+import DataActions from '@/components/settings/DataActions.vue'
 import DataSourceCard from '@/components/settings/DataSourceCard.vue'
 import RecalculateDialog from '@/components/settings/RecalculateDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const opened = ref(false)
+const sources = useTemplateRef('sources')
 const suggestedRange = computed(() => {
   const { from_date, to_date } = route.query
   if (typeof from_date === 'string' && typeof to_date === 'string') {
@@ -28,11 +30,8 @@ function closeDialog() {
     <h2>设置</h2>
     <div class="settings-grid">
       <ChannelManager />
-      <DataSourceCard />
-      <section class="panel">
-        <h3>数据管理</h3>
-        <button class="ghost-button" type="button" @click="opened = true">重算快照</button>
-      </section>
+      <DataSourceCard ref="sources" />
+      <DataActions :source-pending="!!sources?.busy" @recalculate="opened = true" />
     </div>
     <RecalculateDialog
       v-if="opened || suggestedRange"

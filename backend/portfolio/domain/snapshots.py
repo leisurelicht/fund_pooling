@@ -16,6 +16,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
+from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.position import PositionTotals, calculate_positions
 from portfolio.domain.price_changes import FxChange, PriceChange
 from portfolio.domain.valuation import (
@@ -720,9 +721,10 @@ def _refresh_affected(
                     heapq.heappush(pending, key)
 
 
-def _lock_settlement(user: User) -> None:
+def lock_snapshot_book(user: User) -> None:
+    """Serialize settlement and clearing against quote repairs, then against book writes."""
     _market_data_lock(writing=False)
-    User.objects.select_for_update().only("pk").get(pk=user.pk)
+    lock_book(user.pk)
 
 
 def _write_snapshot(
@@ -759,7 +761,7 @@ def _write_snapshot(
 @transaction.atomic
 def settle_day(user: User, day: dt.date, *, force: bool = False) -> bool:
     """Store valuation, frozen difference inputs and pending quotes in one transaction."""
-    _lock_settlement(user)
+    lock_snapshot_book(user)
     snapshots = DailySnapshot.objects.filter(user=user)
     existing = snapshots.filter(date=day).only("pending_close").first()
     if existing and not force:

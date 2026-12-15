@@ -82,6 +82,8 @@ async function perform(action: Source | 'sync' | 'load') {
 
 onMounted(() => perform('load'))
 onBeforeUnmount(() => { active = false })
+// 同步或保存之后会重读设置。清空账本前先等本轮结束，避免在删除后重新创建设置。
+defineExpose({ busy })
 </script>
 
 <template>

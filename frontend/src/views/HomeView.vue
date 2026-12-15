@@ -2,7 +2,8 @@
 import { onMounted, onBeforeUnmount, useTemplateRef, watch } from 'vue'
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
 import PositionTable from '@/components/overview/PositionTable.vue'
-import { ledgerRevision } from '@/stores/ledger'
+import DataCounts from '@/components/settings/DataCounts.vue'
+import { clearReceipt, ledgerRevision } from '@/stores/ledger'
 const summary = useTemplateRef('summaryStrip')
 const positions = useTemplateRef('positionTable')
 
@@ -15,17 +16,37 @@ function refresh(periodic = false) {
 watch(ledgerRevision, () => refresh())
 let timer: ReturnType<typeof setInterval>
 onMounted(() => { timer = setInterval(() => refresh(true), 60_000) })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  clearReceipt.value = null
+})
 </script>
 
 <template>
   <div class="home">
+    <div v-if="clearReceipt" class="cleared" role="status">
+      <strong>本账本已清空，实际删除</strong>
+      <DataCounts :counts="clearReceipt" />
+      <button type="button" class="ghost-button" @click="clearReceipt = null">关闭</button>
+    </div>
     <SummaryStrip ref="summaryStrip" />
     <PositionTable ref="positionTable" :summary-loading="summary?.loading ?? true" />
   </div>
 </template>
 
 <style scoped>
+.cleared {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--ok-soft);
+  font-size: 14px;
+}
+.cleared strong { color: var(--ok); }
 .home {
   max-width: 1240px;
   margin: 0 auto;

@@ -33,7 +33,7 @@ async function ensureCsrfToken(): Promise<string | null> {
 }
 
 /**
- * 统一的 JSON 请求封装：
+ * JSON 和文件下载共用请求及错误处理：
  * - 自动带上 X-CSRFToken（POST / PUT / PATCH / DELETE）
  * - 统一解析后端 {detail: "..."} 错误信息
  * - 开发环境由 Vite 代理到 Django（见 vite.config.ts）
@@ -41,10 +41,10 @@ async function ensureCsrfToken(): Promise<string | null> {
  * 路径拼在 `/api` 后面，**必须带 app 段**：
  * `/portfolio/assets/` → `/api/portfolio/assets/`。
  */
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function requestRaw(path: string, init: RequestInit = {}): Promise<Response> {
   const method = (init.method ?? 'GET').toUpperCase()
   const headers = new Headers(init.headers)
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
@@ -78,6 +78,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     throw new ApiError(response.status, message, data)
   }
 
+  return response
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await requestRaw(path, init)
   if (response.status === 204) {
     return undefined as T
   }

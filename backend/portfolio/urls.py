@@ -21,6 +21,9 @@ from portfolio.views import (
     AssetPriceRangeView,
     ChannelDetailView,
     ChannelListCreateView,
+    DataClearView,
+    DataStatsView,
+    ExportTransactionsView,
     FxRateView,
     PositionListView,
     SettingsView,
@@ -36,6 +39,9 @@ app_name = "portfolio"
 
 urlpatterns = [
     path("settings/", SettingsView.as_view(), name="settings"),
+    path("data/stats/", DataStatsView.as_view(), name="data-stats"),
+    path("data/clear/", DataClearView.as_view(), name="data-clear"),
+    path("export/transactions/", ExportTransactionsView.as_view(), name="export-transactions"),
     path("fx-rates/", FxRateView.as_view(), name="fx-rate-list"),
     path("summary/", SummaryView.as_view(), name="summary"),
     path("snapshots/", SnapshotListView.as_view(), name="snapshot-list"),

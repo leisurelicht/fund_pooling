@@ -13,6 +13,8 @@ from .assets import (
     SyncPricesView,
 )
 from .channels import ChannelDetailView, ChannelInUseError, ChannelListCreateView
+from .data import DataClearView, DataStatsView
+from .export import ExportTransactionsView
 from .fx_rates import FxRateView
 from .overview import (
     DEFAULT_ORDERING,
@@ -42,6 +44,9 @@ __all__ = [
     "ChannelInUseError",
     "ChannelListCreateView",
     "DEFAULT_ORDERING",
+    "DataClearView",
+    "DataStatsView",
+    "ExportTransactionsView",
     "FxRateView",
     "LedgerPagination",
     "ORDERING_FIELDS",

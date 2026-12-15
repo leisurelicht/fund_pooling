@@ -468,16 +468,18 @@ def sync_quotes(
                 d.isoformat() for d in _fx_days(user, held, as_of, remaining, manual=manual)
             }
             fx.failures = [f for f in fx.failures if f["date"] in needed_fx]
-    settings.last_sync_failures = price.failures + fx.failures
-    fields = ["last_sync_failures", "updated_at"]
     finished = timezone.now()
+    fields: dict[str, object] = {
+        "last_sync_failures": price.failures + fx.failures,
+        "updated_at": finished,
+    }
     if price.updated:
-        settings.price_synced_at = finished
-        fields.append("price_synced_at")
+        fields["price_synced_at"] = finished
     if fx.updated:
-        settings.fx_synced_at = finished
-        fields.append("fx_synced_at")
-    settings.save(update_fields=fields)
+        fields["fx_synced_at"] = finished
+    # The owner may have cleared the book during a network request. Never recreate
+    # those settings or attach an old job's result to the new settings row.
+    UserSettings.objects.filter(pk=settings.pk).update(**fields)
     return {
         "price": {**price.counts(), "failures": price.failures},
         "fx": fx.counts(),
