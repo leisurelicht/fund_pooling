@@ -9,6 +9,7 @@ const server = await createTestServer()
 const { default: List } = await server.ssrLoadModule('/src/components/overview/PositionList.vue')
 const { openEntryKey } = await server.ssrLoadModule('/src/composables/useRecordEntry.ts')
 const { usePositions } = await server.ssrLoadModule('/src/composables/usePositions.ts')
+const { useColumnSettings } = await server.ssrLoadModule('/src/composables/useColumnSettings.ts')
 
 const row = {
   asset_code: '510300', asset_name: '沪深300', asset_type: 'etf', currency: 'CNY',
@@ -22,13 +23,17 @@ const totals = {
 }
 
 function screen(t, data, path = '/') {
-  const media = Object.assign(new EventTarget(), { matches: true })
-  globalThis.window = { matchMedia: () => media }
-  t.after(() => { delete globalThis.window })
+  globalThis.window = { localStorage: { setItem() {} } }
+  t.after(() => {
+    useColumnSettings().reset()
+    delete globalThis.window
+  })
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(data))
   const enter = t.mock.fn()
 
   async function render(prepare = state => state.refresh()) {
+    const media = Object.assign(new EventTarget(), { matches: true })
+    window.matchMedia = () => media
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/', name: 'home', component: List },
       { path: '/assets/:code?', name: 'asset-detail', component: { render: () => null } },
@@ -129,4 +134,40 @@ test('卡片骨架、空状态、零收益及失败重试与列表数据一致',
   })
   assert.match(error, /持仓数据暂时无法加载.*重试.*沪深300.*0\.00%/)
   assert.doesNotMatch(error, /-0\.00%/)
+})
+
+test('卡片四项的 16 种显隐配置均同步到渠道小计和合计，全部关闭时显示引导', async t => {
+  const { render } = screen(t, {
+    count: 2, totals, results: [row],
+    channel_groups: [{ channel_id: 2, channel_name: '直销', subtotal: totals }],
+  }, '/?group=channel')
+  const { isVisible, toggle } = useColumnSettings(ref(true))
+  const fields = ['asset_name', 'venue', 'market_value', 'holding_gain_pct']
+  for (let mask = 0; mask < 16; mask++) {
+    fields.forEach((field, index) => {
+      if (isVisible(field) !== !!(mask & (1 << index))) toggle(field)
+    })
+    const html = await render()
+    assert.equal(html.includes('请选择要显示的列'), !mask)
+    assert.equal(html.includes('href="/assets/510300"'), !!mask)
+    assert.equal(html.includes('class="pc__name"'), !!(mask & 1))
+    assert.equal(html.includes('pc__capsule--exchange'), !!(mask & 2))
+    assert.equal(html.match(/class="pc__value"/g)?.length ?? 0, (mask & 4) ? 3 : 0)
+    assert.equal(html.match(/\bpc__pct\b/g)?.length ?? 0, (mask & 8) ? 3 : 0)
+    if (mask && !(mask & 1)) assert.match(html, /aria-label="查看沪深300详情"/)
+  }
+})
+
+test('关闭收益率后仍保留市值的缺价说明，不展示隐藏列的零成本提示', async t => {
+  const { render } = screen(t, {
+    count: 2, totals, results: [
+      { ...row, holding_gain_pct: null, remaining_cost: '0.00' },
+      { ...row, asset_code: '000001', latest_price: null, market_value: null, holding_gain_pct: null },
+    ],
+  })
+  const { toggle } = useColumnSettings(ref(true))
+  toggle('holding_gain_pct')
+  const html = await render()
+  assert.match(html, /暂无收盘价，点击填写/)
+  assert.doesNotMatch(html, /剩余持仓成本为零|pc__pct|持仓收益率/)
 })

@@ -1,14 +1,23 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import type { ColumnDef } from '@/composables/useColumnSettings'
 import type { PositionTotals } from '@/types/portfolio'
 import { assetDetailLocation } from '@/router/assetDetail'
 import { missingReason, totalOmissions, type PositionSection } from './positionDisplay'
 import PositionCardFigures from './PositionCardFigures.vue'
 
-defineProps<{
+const props = defineProps<{
+  columns: ColumnDef[]
   sections: PositionSection[]
   totals: PositionTotals | null
   showSkeleton: boolean
 }>()
+
+const visible = computed(() => new Set(props.columns.map(col => col.key)))
+const figures = computed(() => ({
+  showValue: visible.value.has('market_value'),
+  showRate: visible.value.has('holding_gain_pct'),
+}))
 </script>
 
 <template>
@@ -25,25 +34,29 @@ defineProps<{
           class="pc__card"
           :class="{ 'pc__card--closed': Number(row.shares) === 0 }"
           :to="assetDetailLocation(row.asset_code)"
+          :aria-label="visible.has('asset_name') ? undefined : `查看${row.asset_name}详情`"
         >
           <span>
-            <strong class="pc__name">{{ row.asset_name }}</strong>
-            <span class="pc__capsule" :class="`pc__capsule--${row.venue}`">
+            <strong v-if="visible.has('asset_name')" class="pc__name">{{ row.asset_name }}</strong>
+            <span v-if="visible.has('venue')" class="pc__capsule" :class="`pc__capsule--${row.venue}`">
               {{ row.venue === 'exchange' ? '场内' : '场外' }}
             </span>
             <span v-if="Number(row.shares) === 0" class="pc__note">已清仓</span>
-            <span v-else-if="row.holding_gain_pct === null" class="pc__note">
-              {{ missingReason(row, 'holding_gain_pct') }}
+            <span
+              v-else-if="(figures.showRate && row.holding_gain_pct === null) || (figures.showValue && row.market_value === null)"
+              class="pc__note"
+            >
+              {{ missingReason(row, figures.showRate ? 'holding_gain_pct' : 'market_value') }}
             </span>
           </span>
-          <PositionCardFigures :position="row" />
+          <PositionCardFigures v-bind="figures" :position="row" />
         </RouterLink>
         <div v-if="group" class="pc__card pc__subtotal">
           <strong>
             渠道小计 {{ group.subtotal.count }} 只
             <span v-for="note in totalOmissions(group.subtotal)" :key="note" class="pc__note">{{ note }}</span>
           </strong>
-          <PositionCardFigures :position="group.subtotal" />
+          <PositionCardFigures v-bind="figures" :position="group.subtotal" />
         </div>
       </template>
       <div v-if="totals" class="pc__card pc__total">
@@ -51,7 +64,7 @@ defineProps<{
           合计 {{ totals.count }} 只
           <span v-for="note in totalOmissions(totals)" :key="note" class="pc__note">{{ note }}</span>
         </strong>
-        <PositionCardFigures :position="totals" />
+        <PositionCardFigures v-bind="figures" :position="totals" />
       </div>
     </template>
   </section>
@@ -95,9 +108,9 @@ a.pc__card:focus-visible {
 }
 .pc__card--closed { opacity: .65; }
 .pc__name { font-weight: 600; }
+.pc__name + .pc__capsule { margin-left: 6px; }
 .pc__capsule {
   display: inline-block;
-  margin-left: 6px;
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;

@@ -3,7 +3,7 @@ import { computed, inject, ref, useTemplateRef } from 'vue'
 import { useMobile } from '@/composables/useMobile'
 import { openEntryKey } from '@/composables/useRecordEntry'
 import type { usePositions } from '@/composables/usePositions'
-import { useColumnSettings } from '@/composables/useColumnSettings'
+import { useColumnSettings, useColumnSync } from '@/composables/useColumnSettings'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import ErrorBanner from '@/components/shared/ErrorBanner.vue'
 import type { PositionEmptyReason } from '@/types/portfolio'
@@ -40,7 +40,8 @@ const {
   retry,
 } = props.state
 
-const { visibleColumns: selectedColumns } = useColumnSettings()
+useColumnSync()
+const { visibleColumns: selectedColumns } = useColumnSettings(mobile)
 const visibleColumns = computed(() => groupBy.value === 'channel'
   ? selectedColumns.value.filter(col => col.key !== 'channel_name')
   : selectedColumns.value)
@@ -148,14 +149,19 @@ async function changePage(page: number) {
     <!-- ================================================================ -->
     <!-- 断点切换只替换展示层，数据与筛选、分页及请求状态始终共用。 -->
     <!-- ================================================================ -->
-    <PositionCards
-      v-if="mobile && (showSkeleton || positions.length)"
-      :sections="sections"
-      :totals="totals"
-      :show-skeleton="showSkeleton"
-    />
-    <template v-else-if="!mobile && (showSkeleton || positions.length)">
-      <EmptyState v-if="!visibleColumns.length" title="请选择要显示的列" description="打开列设置后即可选择。" />
+    <template v-if="showSkeleton || positions.length">
+      <EmptyState
+        v-if="!visibleColumns.length"
+        title="请选择要显示的列"
+        :description="mobile ? '请在列设置中开启资产、场所、市值或收益率。' : '打开列设置后即可选择。'"
+      />
+      <PositionCards
+        v-else-if="mobile"
+        :sections="sections"
+        :totals="totals"
+        :columns="visibleColumns"
+        :show-skeleton="showSkeleton"
+      />
       <div v-else ref="tableScroller" class="pt__table-wrap">
         <PositionTable
           :sections="sections"
@@ -173,7 +179,7 @@ async function changePage(page: number) {
     <!-- ================================================================ -->
     <!-- 分页                                                             -->
     <!-- ================================================================ -->
-    <div v-if="totalPages > 1" class="pt__pagination">
+    <div v-if="totalPages > 1 && visibleColumns.length" class="pt__pagination">
       <button
         class="pt__page-btn"
         type="button"

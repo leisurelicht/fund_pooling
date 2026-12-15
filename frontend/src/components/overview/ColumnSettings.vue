@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { useColumnSettings } from '@/composables/useColumnSettings'
+import { useMobile } from '@/composables/useMobile'
 
-defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
-const { allColumns, settings, toggle, reorder, reset } = useColumnSettings()
+const mobile = useMobile()
+const { allColumns, isVisible, toggle, reorder, reset, saveFailed } = useColumnSettings(mobile)
 
 // ---------------------------------------------------------------------------
 // 拖拽状态
@@ -15,6 +17,7 @@ const dragKey = ref<string | null>(null)   // 正在被拖的列 key
 const dropTarget = ref<string | null>(null) // 鼠标悬停的插入位置 key（拖到该项前面）
 
 function onDragStart(e: DragEvent, key: string): void {
+  if (mobile.value) return
   dragKey.value = key
   if (e.dataTransfer) {
     e.dataTransfer.effectAllowed = 'move'
@@ -23,6 +26,7 @@ function onDragStart(e: DragEvent, key: string): void {
 }
 
 function onDragOver(e: DragEvent, key: string): void {
+  if (mobile.value || !dragKey.value) return
   e.preventDefault()
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
   dropTarget.value = key
@@ -33,18 +37,18 @@ function onDragLeave(): void {
 }
 
 function onDrop(e: DragEvent, key: string): void {
+  if (mobile.value || !dragKey.value) return
   e.preventDefault()
-  dropTarget.value = null
-  const fromKey = dragKey.value ?? (e.dataTransfer?.getData('text/plain') ?? null)
-  dragKey.value = null
-  if (!fromKey || fromKey === key) return
-  reorder(fromKey, key)
+  reorder(dragKey.value, key)
+  onDragEnd()
 }
 
 function onDragEnd(): void {
   dragKey.value = null
   dropTarget.value = null
 }
+
+watch([mobile, () => props.open], onDragEnd)
 
 // ---------------------------------------------------------------------------
 // 面板关闭：点击外部 / Escape
@@ -63,9 +67,6 @@ function onKeydown(e: KeyboardEvent): void {
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
-function isVisible(key: string): boolean {
-  return settings.value.find((s) => s.key === key)?.visible ?? false
-}
 </script>
 
 <template>
@@ -86,6 +87,7 @@ function isVisible(key: string): boolean {
           </button>
         </div>
 
+        <p v-if="mobile" class="cs__hint">卡片显示资产、场所、市值和收益率，其余开关仅影响桌面。</p>
         <ul class="cs__list">
           <li
             v-for="col in allColumns"
@@ -95,7 +97,7 @@ function isVisible(key: string): boolean {
               'cs__item--dragging': dragKey === col.key,
               'cs__item--drop-before': dropTarget === col.key,
             }"
-            draggable="true"
+            :draggable="!mobile"
             @dragstart="onDragStart($event, col.key)"
             @dragover="onDragOver($event, col.key)"
             @dragleave="onDragLeave"
@@ -103,7 +105,7 @@ function isVisible(key: string): boolean {
             @dragend="onDragEnd"
           >
             <!-- 拖拽手柄 -->
-            <span class="cs__handle" aria-hidden="true" title="拖拽排序">
+            <span v-if="!mobile" class="cs__handle" aria-hidden="true" title="拖拽排序">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <circle cx="9" cy="5" r="1.5" /><circle cx="15" cy="5" r="1.5" />
                 <circle cx="9" cy="12" r="1.5" /><circle cx="15" cy="12" r="1.5" />
@@ -129,6 +131,7 @@ function isVisible(key: string): boolean {
         </ul>
 
         <div class="cs__footer">
+          <p v-if="saveFailed" class="cs__warning" role="status">无法保存列设置，刷新后可能丢失本次调整。</p>
           <button class="cs__reset" type="button" @click="reset">
             重置为默认
           </button>
@@ -341,21 +344,59 @@ function isVisible(key: string): boolean {
   color: var(--text);
 }
 
+.cs__warning {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--warning);
+}
+
 /* ------------------------------------------------------------------ */
 /* 响应式：移动端全宽                                                 */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .cs__backdrop {
-    padding: 12px;
+    padding: 0;
     align-items: flex-end;
     justify-content: center;
+    background: rgb(0 0 0 / 20%);
   }
 
   .cs__panel {
     width: 100%;
-    max-height: 60vh;
+    max-height: min(100dvh, max(75dvh, 360px));
     border-radius: 16px 16px 0 0;
   }
+
+  .cs__header { padding-block: 4px; }
+  .cs__close { width: 44px; height: 44px; }
+  .cs__hint {
+    margin: 0;
+    padding: 8px 14px;
+    font-size: 12px;
+    color: var(--text-muted);
+    background: var(--surface-muted);
+  }
+  .cs__list { overscroll-behavior: contain; }
+  /* 触摸直接命中真实按钮，相邻开关留 4px 间隔，避免点到下一行。 */
+  .cs__item { cursor: default; padding: 2px 8px 2px 14px; }
+  .cs__toggle {
+    width: 50px;
+    height: 44px;
+    background: transparent;
+    border-radius: 0;
+  }
+  .cs__toggle::before {
+    content: '';
+    position: absolute;
+    inset: 11px 6px;
+    border-radius: 11px;
+    background: var(--border-strong);
+    transition: background 0.18s ease;
+  }
+  .cs__toggle--on::before { background: var(--accent); }
+  .cs__toggle-knob { top: 13px; left: 8px; }
+  .cs__footer { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .cs__reset { min-height: 44px; }
 }
 </style>
