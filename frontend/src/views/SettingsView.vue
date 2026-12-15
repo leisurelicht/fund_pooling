@@ -6,11 +6,14 @@ import ChannelManager from '@/components/settings/ChannelManager.vue'
 import DataActions from '@/components/settings/DataActions.vue'
 import DataSourceCard from '@/components/settings/DataSourceCard.vue'
 import RecalculateDialog from '@/components/settings/RecalculateDialog.vue'
+import { usePageScroll } from '@/composables/usePageScroll'
 
 const route = useRoute()
 const router = useRouter()
 const opened = ref(false)
+const channels = useTemplateRef('channels')
 const sources = useTemplateRef('sources')
+usePageScroll(() => !!channels.value?.loading || !!sources.value?.loading)
 const suggestedRange = computed(() => {
   const { from_date, to_date } = route.query
   if (typeof from_date === 'string' && typeof to_date === 'string') {
@@ -30,7 +33,7 @@ function closeDialog() {
   <div class="page settings">
     <h2>设置</h2>
     <div class="settings-grid">
-      <ChannelManager />
+      <ChannelManager ref="channels" />
       <DataSourceCard ref="sources" />
       <DataActions :source-pending="!!sources?.busy" @recalculate="opened = true" />
       <AppearanceCard />

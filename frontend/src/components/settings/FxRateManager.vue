@@ -131,7 +131,7 @@ async function submit() {
   await load(target)
 }
 
-defineExpose({ refresh, writing })
+defineExpose({ refresh, writing, loading })
 onMounted(() => load(1))
 onBeforeUnmount(() => { active = false })
 </script>

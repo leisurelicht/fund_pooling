@@ -7,6 +7,7 @@ import { isCalendarNoticeDismissed, setCalendarNoticeDismissed } from '@/compone
 import { pendingCreate, rememberCreate, type SIPCreateAttempt } from '@/components/sips/createRecovery'
 import { ledgerRevision } from '@/stores/ledger'
 import { useSIPPlans } from '@/composables/useSIPPlans'
+import { usePageScroll } from '@/composables/usePageScroll'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import SIPPlanCard from '@/components/sips/SIPPlanCard.vue'
 import SIPPlanForm from '@/components/sips/SIPPlanForm.vue'
@@ -14,6 +15,7 @@ import { statusLabel } from '@/components/sips/planDisplay'
 import type { SIPPlan } from '@/types/portfolio'
 
 const { result, page, loading, error, load, stayOnPage, retry } = useSIPPlans()
+usePageScroll(() => loading.value)
 const pageElement = ref<HTMLElement | null>(null)
 const showEmptyGuide = ref(true)
 const dueNoticeDismissed = ref(false)

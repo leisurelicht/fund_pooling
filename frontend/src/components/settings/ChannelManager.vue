@@ -165,6 +165,7 @@ watch(ledgerRevision, () => {
   if (!busy.value && !loading.value) changePage(page.value)
 })
 
+defineExpose({ loading })
 onMounted(() => load(1))
 onBeforeUnmount(() => { active = false })
 </script>
