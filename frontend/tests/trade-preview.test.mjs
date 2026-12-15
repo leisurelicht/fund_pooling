@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { tradePreview } from '../src/components/overview/tradePreview.ts'
+import { tradePreview } from '../src/utils/tradePreview.ts'
 
 const fields = { venue: 'exchange', shares: '', nav: '1', fee: '', amount: '' }
 test('成交金额以十进制四舍五入到分，买入含费、卖出取毛额', () => {

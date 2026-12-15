@@ -10,7 +10,8 @@ import ErrorBanner from '@/components/shared/ErrorBanner.vue'
 import ColumnSettings from '@/components/overview/ColumnSettings.vue'
 import type { Position, PositionEmptyReason } from '@/types/portfolio'
 import PositionTotalsRow from './PositionTotalsRow.vue'
-import { cellValue, gainClass, missingReason } from './positionDisplay'
+import { gainClass } from '@/utils/numberDisplay'
+import { cellValue, missingReason } from './positionDisplay'
 
 const router = useRouter()
 const tableScroller = useTemplateRef<HTMLElement>('tableScroller')

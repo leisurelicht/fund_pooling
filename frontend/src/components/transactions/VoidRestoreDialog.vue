@@ -2,8 +2,8 @@
 import { computed, ref } from 'vue'
 import { ApiError } from '@/api/client'
 import { restoreTransaction, voidTransaction } from '@/api/portfolio'
-import { createRequestId } from '@/components/overview/holdingAction'
-import { originalMoney, shareCount } from '@/components/shared/numberDisplay'
+import { createRequestId } from '@/utils/requestId'
+import { originalMoney, shareCount } from '@/utils/numberDisplay'
 import type { ReconciliationChoice, RestoreConflict, RestoreInput, Transaction, TransactionReceipt } from '@/types/portfolio'
 import { statusName } from './transactionDisplay'
 

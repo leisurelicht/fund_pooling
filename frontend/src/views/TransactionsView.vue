@@ -14,7 +14,7 @@ import type { LedgerReceipt, TransactionReceipt } from '@/types/portfolio'
 import { useRoute, useRouter } from 'vue-router'
 import TransferForm from '@/components/transactions/TransferForm.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
-import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/components/shared/numberDisplay'
+import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/utils/numberDisplay'
 import { missingShares, rowActions, statusName, typeNames } from '@/components/transactions/transactionDisplay'
 import { usePendingTransactions, useTransactions } from '@/composables/useTransactions'
 

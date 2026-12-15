@@ -2,25 +2,7 @@ import type { ColumnDef } from '@/composables/useColumnSettings'
 import type { Position } from '@/types/portfolio'
 
 import { assetTypeLabels } from '../shared/assetTypeLabels.ts'
-import { missingValue, money, originalMoney, shareCount, unitPrice } from '../shared/numberDisplay.ts'
-export { missingValue, money } from '../shared/numberDisplay.ts'
-
-export function gainClass(value: string | number | null): string {
-  const num = Number(value)
-  if (num > 0) return 'pt__gain--up'
-  if (num < 0) return 'pt__gain--down'
-  return ''
-}
-
-export function gainText(value: string | null, format: 'signedMoney' | 'pct'): string {
-  if (value === null) return missingValue
-  const num = Number(value)
-  if (num === 0) return format === 'pct' ? '0.00%' : money('0.00')
-  const amount = format === 'pct' ? `${value}%` : money(value)
-  if (num > 0) return `+${amount} ↑`
-  if (num < 0) return `${amount} ↓`
-  return amount
-}
+import { gainText, missingValue, money, originalMoney, shareCount, unitPrice } from '../../utils/numberDisplay.ts'
 
 export function cellValue(row: Position, col: ColumnDef): string {
   if (col.key === 'fee_total') {

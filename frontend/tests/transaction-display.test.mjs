@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { money, originalMoney, shareCount, unitPrice } from '../src/components/shared/numberDisplay.ts'
+import { money, originalMoney, shareCount, unitPrice } from '../src/utils/numberDisplay.ts'
 import { missingShares } from '../src/components/transactions/transactionDisplay.ts'
 
 test('流水保留原币、千分位和分位，大额金额及份额的小数不丢精度', () => {

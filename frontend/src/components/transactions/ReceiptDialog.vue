@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TransactionReceipt } from '@/types/portfolio'
-import { originalMoney, shareCount } from '@/components/shared/numberDisplay'
+import { originalMoney, shareCount } from '@/utils/numberDisplay'
 import TransactionHistory from './TransactionHistory.vue'
 import { statusName } from './transactionDisplay'
 const { row } = defineProps<{ row: TransactionReceipt; historyOnly?: boolean }>()

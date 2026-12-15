@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { shanghaiDate } from '@/utils/date'
 import { recalculateSnapshots } from '@/api/portfolio'
 import type { RecalculateResult, SnapshotRange } from '@/types/portfolio'
 
 const props = defineProps<{ initialRange?: SnapshotRange }>()
 const emit = defineEmits<{ close: [] }>()
 const dayMs = 86_400_000
-const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+const today = shanghaiDate()
 const range = reactive<SnapshotRange>(props.initialRange ? { ...props.initialRange } : {
   from_date: new Date(Date.parse(today) - 30 * dayMs).toISOString().slice(0, 10),
   to_date: today,

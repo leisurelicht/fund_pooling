@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { ColumnDef } from '@/composables/useColumnSettings'
 import type { PositionTotals } from '@/types/portfolio'
-import { gainClass, gainText, money } from './positionDisplay'
+import { gainClass, gainText, money } from '@/utils/numberDisplay'
 
 const props = defineProps<{ columns: ColumnDef[]; totals: PositionTotals; label: string }>()
 const hasNameColumn = computed(() => props.columns.some(col => col.key === 'asset_name'))

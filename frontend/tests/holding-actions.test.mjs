@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionPayload, createRequestId, suggestedRate } from '../src/components/overview/holdingAction.ts'
+import { createRequestId } from '../src/utils/requestId.ts'
+import { actionPayload, suggestedRate } from '../src/components/overview/holdingAction.ts'
 
 const otc = {
   asset_code: '160001', asset_name: 'LOF', channel_id: 17, channel_name: '证券账户',

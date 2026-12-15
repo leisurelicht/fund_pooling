@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { assetTypeLabels } from '@/components/shared/assetTypeLabels'
-import { missingValue, unitPrice } from '@/components/shared/numberDisplay'
+import { missingValue, unitPrice } from '@/utils/numberDisplay'
 import type { AssetDetail } from '@/types/portfolio'
 import { premiumPercent } from './premiumPercent'
 

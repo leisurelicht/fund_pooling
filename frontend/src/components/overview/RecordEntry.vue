@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { originalMoney } from '@/components/shared/numberDisplay'
+import { originalMoney } from '@/utils/numberDisplay'
 import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import SIPPlanSelect from '@/components/sips/SIPPlanSelect.vue'

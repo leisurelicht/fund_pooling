@@ -1,5 +1,5 @@
 import type { Currency, SIPPlan } from '@/types/portfolio'
-import { money, originalMoney } from '../shared/numberDisplay.ts'
+import { money, originalMoney } from '../../utils/numberDisplay.ts'
 
 export const statusLabel = { active: '进行中', paused: '已暂停', ended: '已结束' }
 const weekdays = ['', '一', '二', '三', '四', '五', '六', '日']

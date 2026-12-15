@@ -1,5 +1,5 @@
-import { fixedDecimal, roundHalfUp, scaled } from '../overview/tradePreview.ts'
-import { missingValue } from '../shared/numberDisplay.ts'
+import { fixedDecimal, roundHalfUp, scaled } from '../../utils/decimal.ts'
+import { missingValue } from '../../utils/numberDisplay.ts'
 
 export function premiumPercent(close: string | undefined, nav: string | undefined): string {
   // Both API prices have four decimal places. Work in ten-thousandths so a

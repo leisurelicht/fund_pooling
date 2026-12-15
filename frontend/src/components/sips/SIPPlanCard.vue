@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { missingValue } from '@/components/shared/numberDisplay'
+import { missingValue } from '@/utils/numberDisplay'
 import type { SIPPlan } from '@/types/portfolio'
 import { frequencyLabel, planMoney, postponementLabel, progressLabel, skipLabel, statusLabel } from './planDisplay'
 

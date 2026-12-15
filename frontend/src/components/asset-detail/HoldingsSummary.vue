@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { gainClass, gainText } from '@/components/overview/positionDisplay'
-import { annualizedPercent, missingValue, money, shareCount, unitPrice } from '@/components/shared/numberDisplay'
+import { annualizedPercent, gainClass, gainText, missingValue, money, shareCount, unitPrice } from '@/utils/numberDisplay'
 import type { AssetDetail } from '@/types/portfolio'
 
 const props = defineProps<{

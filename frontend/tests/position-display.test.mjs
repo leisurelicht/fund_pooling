@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { annualizedPercent } from '../src/components/shared/numberDisplay.ts'
-import { cellValue, gainText, missingReason } from '../src/components/overview/positionDisplay.ts'
+import { annualizedPercent, gainText } from '../src/utils/numberDisplay.ts'
+import { cellValue, missingReason } from '../src/components/overview/positionDisplay.ts'
 
 const foreign = {
   venue: 'otc', currency: 'USD', latest_price: '1.0040', price_date: '2026-12-09',

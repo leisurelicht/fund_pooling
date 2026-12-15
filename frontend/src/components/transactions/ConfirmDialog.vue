@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { shanghaiDate } from '@/utils/date'
 import { ApiError } from '@/api/client'
 import { confirmTransaction, estimateConfirmation } from '@/api/portfolio'
-import { createRequestId } from '@/components/overview/holdingAction'
-import { fixedDecimal, roundHalfUp, scaled, tradePreview } from '@/components/overview/tradePreview'
-import { originalMoney, shareCount } from '@/components/shared/numberDisplay'
+import { createRequestId } from '@/utils/requestId'
+import { fixedDecimal, roundHalfUp, scaled } from '@/utils/decimal'
+import { tradePreview } from '@/utils/tradePreview'
+import { originalMoney, shareCount } from '@/utils/numberDisplay'
 import type { ConfirmationInput, Transaction, TransactionReceipt } from '@/types/portfolio'
 
 const props = defineProps<{ row: TransactionReceipt }>()
@@ -12,7 +14,7 @@ const emit = defineEmits<{ close: []; saved: [row: Transaction]; reload: []; mis
 const row = props.row
 const buy = row.type === 'buy'
 const continued = row.receipts.length > 0
-const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+const today = shanghaiDate()
 const outcome = ref<'full' | 'partial' | 'failed' | 'cancel_remainder'>('full')
 const remaining = row.remaining_shares ?? row.shares ?? ''
 const lastDay = row.receipts.at(-1)?.confirm_date ?? row.trade_date

@@ -3,8 +3,9 @@ import { session } from '@/auth/session'
 import type { User } from '@/api/auth'
 import { ApiError } from '@/api/client'
 import { createTransaction, fetchEntryRate, fetchHoldingOptions } from '@/api/portfolio'
-import { tradePreview } from '@/components/overview/tradePreview'
-import { createRequestId } from '@/components/overview/holdingAction'
+import { shanghaiDate } from '@/utils/date'
+import { tradePreview } from '@/utils/tradePreview'
+import { createRequestId } from '@/utils/requestId'
 import type { Asset, Channel, HoldingAction, HoldingOption, LedgerReceipt, Transaction, TransactionInput, TransferInput, Venue } from '@/types/portfolio'
 
 type EntryKind = 'buy' | 'sell' | 'opening_balance' | HoldingAction | ''
@@ -20,8 +21,6 @@ export function publishLedgerReceipt(owner: User | null, row: LedgerReceipt) {
   ledgerReceipt.value = row
   ledgerRevision.value++
 }
-
-export const shanghaiDate = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 
 /** 回执丢失时，只能以原始参数和原键重试，避免将旧回执当作修改后的保存结果。 */
 export function useEntrySubmission<Input extends TransactionInput | TransferInput, Result>(

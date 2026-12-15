@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
+import { shanghaiDate } from '@/utils/date'
 import { fetchHoldingOptions } from '@/api/portfolio'
 import type { HoldingAction, HoldingOption, TransactionInput } from '@/types/portfolio'
 import { actionPayload, suggestedRate } from './holdingAction'
 
 const props = defineProps<{ kind: HoldingAction; requestId: string; busy: boolean; pending: boolean; error: string }>()
 const emit = defineEmits<{ save: [data: TransactionInput]; cancel: [] }>()
-const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+const today = shanghaiDate()
 const fields = reactive({ date: today, amount: '', shares: '', nav: '', rate: '', notes: '' })
 const rows = ref<HoldingOption[]>([])
 const selected = ref<HoldingOption | null>(null)
