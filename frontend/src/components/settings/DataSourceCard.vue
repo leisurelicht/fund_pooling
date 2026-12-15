@@ -149,18 +149,6 @@ span { margin-left: 8px; }
 ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 20rem; overflow-y: auto; }
 li { padding: 8px 0; font-size: 13px; }
 li + li { border-top: 1px solid var(--border); }
-[role="switch"] {
-  flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px;
-  background: transparent; cursor: pointer; position: relative;
-}
-[role="switch"]::before, [role="switch"]::after {
-  content: ''; position: absolute; border-radius: 12px;
-}
-[role="switch"]::before { inset: 10px 2px; background: var(--text-muted); }
-[role="switch"]::after { top: 12px; left: 4px; width: 20px; height: 20px; background: white; }
-[aria-checked="true"]::before { background: var(--accent); }
-[aria-checked="true"]::after { transform: translateX(16px); }
-[role="switch"]:disabled { cursor: wait; opacity: 0.6; }
 @media (max-width: 768px) {
   header, .source { padding-inline-end: 40px; }
 }

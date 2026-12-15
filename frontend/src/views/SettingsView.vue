@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import AppearanceCard from '@/components/settings/AppearanceCard.vue'
 import ChannelManager from '@/components/settings/ChannelManager.vue'
 import DataActions from '@/components/settings/DataActions.vue'
 import DataSourceCard from '@/components/settings/DataSourceCard.vue'
@@ -32,6 +33,7 @@ function closeDialog() {
       <ChannelManager />
       <DataSourceCard ref="sources" />
       <DataActions :source-pending="!!sources?.busy" @recalculate="opened = true" />
+      <AppearanceCard />
     </div>
     <RecalculateDialog
       v-if="opened || suggestedRange"
@@ -45,6 +47,18 @@ function closeDialog() {
 <style scoped>
 .settings h2 { margin: 0 0 18px; font-size: 24px; color: var(--text-strong); }
 .settings-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.settings :deep([role="switch"]) {
+  flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px;
+  background: transparent; cursor: pointer; position: relative;
+}
+.settings :deep([role="switch"])::before, .settings :deep([role="switch"])::after {
+  content: ''; position: absolute; border-radius: 12px;
+}
+.settings :deep([role="switch"])::before { inset: 10px 2px; background: var(--text-muted); }
+.settings :deep([role="switch"])::after { top: 12px; left: 4px; width: 20px; height: 20px; background: white; }
+.settings :deep([role="switch"][aria-checked="true"])::before { background: var(--accent); }
+.settings :deep([role="switch"][aria-checked="true"])::after { transform: translateX(16px); }
+.settings :deep([role="switch"]):disabled { cursor: wait; opacity: 0.6; }
 @media (max-width: 1080px) {
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
 }

@@ -90,5 +90,5 @@ input, select, textarea, button { padding: 8px 12px; border: 1px solid var(--bor
 button { flex: 1; cursor: pointer; }
 button[type=submit] { background: var(--accent); color: white; }
 button:disabled { opacity: .5; cursor: default; }
-[role=alert] { color: var(--down); margin: 0; }
+[role=alert] { color: var(--error); margin: 0; }
 </style>

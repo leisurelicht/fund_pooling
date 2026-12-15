@@ -2,6 +2,15 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // 在样式表与应用脚本加载前选定首屏底色，避免已选深色时先闪白。
+      (() => {
+        let theme
+        try { theme = JSON.parse(localStorage.getItem('preferes-ui'))?.theme } catch {}
+        document.documentElement.dataset.theme = theme === 'dark' || theme === 'light'
+          ? theme : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      })()
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="资产账本 · 个人基金与持仓管理" />
