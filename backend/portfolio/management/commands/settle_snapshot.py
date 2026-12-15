@@ -32,7 +32,7 @@ from django.utils import timezone
 
 from portfolio.domain.snapshots import settle_day
 from portfolio.domain.valuation import SHANGHAI, settlement_cutoff
-from portfolio.quote_sync import sync_quotes
+from portfolio.quotes.sync import sync_quotes
 
 
 class Command(BaseCommand):

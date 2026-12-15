@@ -8,7 +8,6 @@ from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
-from portfolio import quote_sources as sources
 from portfolio.domain import nyse_core_close
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.snapshots import settle_day, store_quotes
@@ -23,7 +22,8 @@ from portfolio.models import (
     Transaction,
     UserSettings,
 )
-from portfolio.quote_sync import sync_quotes
+from portfolio.quotes import sources
+from portfolio.quotes.sync import sync_quotes
 
 
 class SourceTests(SimpleTestCase):
@@ -207,7 +207,7 @@ class QuoteSyncTests(TestCase):
             return {d: Decimal("2.0081") for d in days}
 
         with (
-            patch("portfolio.quote_sync.timezone.now", return_value=self.now),
+            patch("portfolio.quotes.sync.timezone.now", return_value=self.now),
             patch.object(sources, "fund_prices", side_effect=prices),
             patch.object(sources, "usd_cny_rates", return_value={self.friday: Decimal("6.680591")}),
         ):
@@ -615,7 +615,7 @@ class SyncTargetTests(TestCase):
                 for clock in times:
                     with self.subTest(market=market, lag=lag, preloaded=preloaded, clock=clock):
                         with (
-                            patch("portfolio.quote_sync.timezone.now", return_value=clock),
+                            patch("portfolio.quotes.sync.timezone.now", return_value=clock),
                             patch.object(
                                 sources,
                                 "fund_prices",
@@ -658,7 +658,7 @@ class SyncTargetTests(TestCase):
         for hour, minute, expired in ((19, 0, False), (23, 50, True)):
             clock = datetime(2026, 12, 11, hour, minute, tzinfo=sources.SHANGHAI)
             with (
-                patch("portfolio.quote_sync.timezone.now", return_value=clock),
+                patch("portfolio.quotes.sync.timezone.now", return_value=clock),
                 patch.object(sources, "fund_prices", return_value={}),
             ):
                 settle_day(self.user, self.fri)

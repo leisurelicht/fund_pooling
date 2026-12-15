@@ -312,7 +312,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         )
         previous = self.mon - timedelta(days=3)
         with patch(
-            "portfolio.quote_sources.usd_cny_rates", return_value={previous: Decimal(7)}
+            "portfolio.quotes.sources.usd_cny_rates", return_value={previous: Decimal(7)}
         ) as rates:
             call_command("settle_snapshot", "--sync", "--date", str(previous), stdout=StringIO())
             rates.assert_called_once_with({previous})
@@ -332,7 +332,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.plan.fx_skips.get().amount, 500)
         settings = UserSettings.objects.create(user=self.user, fx_sync_enabled=False)
         with patch(
-            "portfolio.quote_sources.usd_cny_rates",
+            "portfolio.quotes.sources.usd_cny_rates",
             return_value={self.mon: Decimal(7), self.tue: Decimal(8)},
         ) as rates:
             call_command("settle_snapshot", "--sync", "--date", str(self.tue), stdout=StringIO())

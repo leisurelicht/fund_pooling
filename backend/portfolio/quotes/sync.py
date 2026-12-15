@@ -13,7 +13,6 @@ from django.db import DatabaseError
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from portfolio import quote_sources as sources
 from portfolio.domain.ledger import ZERO, load_ledger
 from portfolio.domain.snapshots import (
     HistoricalGaps,
@@ -42,6 +41,7 @@ from portfolio.models import (
     UserSettings,
 )
 from portfolio.models.sip import SIPMissingRate
+from portfolio.quotes import sources
 
 type HoldingIntervals = dict[int, list[tuple[date, date]]]
 
