@@ -122,12 +122,6 @@ class AssetListCreateView(generics.ListCreateAPIView[Asset]):
 
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """手工新建资产，code 重复返回 409。"""
-        code = cast(dict[str, Any], request.data).get("code")
-        if code and Asset.objects.filter(code=code).exists():
-            return Response(
-                {"detail": f"资产代码 {code} 已存在"},
-                status=status.HTTP_409_CONFLICT,
-            )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         fields = dict(serializer.validated_data)

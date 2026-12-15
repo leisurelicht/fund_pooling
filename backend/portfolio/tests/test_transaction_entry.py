@@ -51,6 +51,15 @@ class TransactionEntryTests(TestCase):
         data.update(fields)
         return self.client.post(self.url, data, content_type="application/json")
 
+    def test_asset_creation_requires_a_json_object(self) -> None:
+        """Bad payloads reach DRF validation before any lookup on the submitted code."""
+        url = reverse("portfolio:asset-list")
+        for payload in ([], [1], "text", 1):
+            with self.subTest(payload=payload):
+                response = self.client.post(url, payload, content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+        self.assertEqual(Asset.objects.count(), 1)
+
     def test_exact_asset_code_precedes_paginated_fuzzy_results(self) -> None:
         """An existing exact match stays selectable even when twenty earlier codes contain it."""
         url = reverse("portfolio:asset-list")
