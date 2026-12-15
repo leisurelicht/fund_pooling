@@ -23,7 +23,7 @@ from portfolio.domain.sip_quota import assign_slot
 from portfolio.domain.sips import DueDeduction
 from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import Asset, FxRate, SIPPlan, SIPStatusChange, Transaction
-from portfolio.test_transaction_confirm import ConfirmationBook
+from portfolio.tests.test_transaction_confirm import ConfirmationBook
 
 
 def run_day(day: date) -> str:
