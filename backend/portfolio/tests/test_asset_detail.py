@@ -246,6 +246,35 @@ class AssetDetailTests(TestCase):
             (tx.pk, "76.00", None, "voided"),
         )
 
+    def test_recent_partial_results_from_archived_channel(self) -> None:
+        """Keep the original application alongside the confirmed, deferred and cancelled units."""
+        self.entry(confirmed_amount=80, shares=8, nav=10)
+        for status, remainder in (("pending", "defer"), ("confirmed", "cancel")):
+            order = self.entry(
+                type="sell", status=status, trade_date=self.day, shares=4, amount=40, fee=5
+            )
+            RedemptionReceipt.objects.create(
+                transaction=order,
+                client_request_id=uuid4(),
+                shares=2,
+                nav=9,
+                amount=18,
+                fee="0.25",
+                fx_rate=6,
+                confirm_date=self.day,
+                remainder=remainder,
+            )
+        ended, deferred, buy = self.client.get(self.url).json()["recent_transactions"]
+        self.assertEqual((buy["confirmed_amount"], buy["refund_amount"]), ("80.00", "20.00"))
+        for row in (ended, deferred):
+            self.assertEqual(row["channel_name"], self.channel.name)
+            self.assertEqual((row["shares"], row["confirmed_shares"]), ("4.0000", "2.0000"))
+            self.assertEqual(
+                (row["amount"], row["fee"], row["net_proceeds"]), ("18.00", "0.25", "17.75")
+            )
+        self.assertEqual((ended["status"], ended["cancelled_shares"]), ("confirmed", "2.0000"))
+        self.assertEqual((deferred["status"], deferred["remaining_shares"]), ("pending", "2.0000"))
+
     def test_catalog_codes_at_action_and_encoded_path(self) -> None:
         """Accepted catalog codes remain readable at the sync action and across path segments."""
         for code in ("sync", "A/B", "A\nB", "A/\nB"):

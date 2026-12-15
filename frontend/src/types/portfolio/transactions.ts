@@ -87,13 +87,16 @@ export interface Transaction {
   notes?: string | null
 }
 
-export interface TransactionListRow extends Transaction {
-  transfer_cost?: string | null
-  version: string
+export interface RecentTransaction extends Transaction {
   confirmed_shares: string | null
   remaining_shares: string | null
   cancelled_shares: string | null
   refund_amount: string | null
+}
+
+export interface TransactionListRow extends RecentTransaction {
+  transfer_cost?: string | null
+  version: string
   restorable_void_id: number | null
 }
 

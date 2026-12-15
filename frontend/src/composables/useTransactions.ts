@@ -34,6 +34,9 @@ export function useTransactions() {
       const raw = route.query[key]
       if (typeof raw === 'string' && raw) values[key] = raw
     }
+    // Asset detail links use ?asset=… while saved filters and the API use asset_code.
+    const asset = route.query.asset
+    if (!values.asset_code && typeof asset === 'string' && asset) values.asset_code = asset
     return values
   })
   const pageSize = computed(() => Number(params.value.page_size) || 20)
@@ -49,6 +52,7 @@ export function useTransactions() {
 
   function setParam(key: QueryKey, value: string) {
     const query = { ...route.query }
+    if (key === 'asset_code') delete query.asset
     if (key !== 'page') delete query.page
     if (!value || (key === 'page' && value === '1') || (key === 'ordering' && value === '-trade_date')) {
       delete query[key]
@@ -60,6 +64,7 @@ export function useTransactions() {
 
   function reset() {
     const query = { ...route.query }
+    delete query.asset
     for (const key of Object.keys(params.value)) delete query[key]
     return router.push({ query })
   }

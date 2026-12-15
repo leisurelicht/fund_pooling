@@ -15,12 +15,18 @@ from portfolio.transactions.queries import TransactionListRowSerializer
 
 
 class RecentTransactionSerializer(TransactionListRowSerializer):
-    """Keep the detail row's original fields and use the ledger's settled amounts and NAV."""
+    """Show the same settlement amounts, units and partial outcomes as the ledger."""
 
     class Meta(TransactionListRowSerializer.Meta):
         """Exclude list-specific actions and the additional transfer-cost replay."""
 
-        fields = TransactionRowSerializer.Meta.fields
+        fields = [
+            *TransactionRowSerializer.Meta.fields,
+            "confirmed_shares",
+            "remaining_shares",
+            "cancelled_shares",
+            "refund_amount",
+        ]
 
 
 class AssetPriceGroupsSerializer(serializers.Serializer[Any]):

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchTransaction } from '@/api/portfolio'
 import EditDialog from '@/components/transactions/EditDialog.vue'
@@ -26,6 +26,8 @@ function closeTransfer() {
   void router.replace({ query, hash: route.hash })
 }
 const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
+// A single-line input silently strips line breaks from legacy asset codes.
+const assetCodeLines = computed(() => (params.value.asset_code ?? '').split(/\r\n?|\n/).length)
 const {
   result: pending, page: pendingPage, remaining: remainingPending, loading: pendingLoading,
   error: pendingError, load: loadPending,
@@ -78,7 +80,7 @@ function confirmed(row: LedgerReceipt) {
 }
 const types = ['buy', 'sell', 'cash_dividend', 'reinvest_dividend', 'share_adjustment', 'transfer', 'opening_balance', 'transfer_out', 'transfer_in'] as const
 function inputValue(event: Event) {
-  return (event.target as HTMLInputElement | HTMLSelectElement).value
+  return (event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value
 }
 function sort(field: 'trade_date' | 'amount') {
   void setParam('ordering', ordering.value === '-' + field ? field : '-' + field)
@@ -160,7 +162,11 @@ function sortState(field: string) {
               <option value="">全部场所</option><option value="exchange">场内</option><option value="otc">场外</option>
             </select>
           </label>
-          <label>资产代码<input :value="params.asset_code || ''" @change="setParam('asset_code', inputValue($event))" /></label>
+          <label>资产代码
+            <textarea v-if="assetCodeLines > 1" :rows="Math.min(assetCodeLines, 8)" :value="params.asset_code"
+                      @change="setParam('asset_code', inputValue($event))" />
+            <input v-else :value="params.asset_code || ''" @change="setParam('asset_code', inputValue($event))" />
+          </label>
           <label>渠道 ID<input type="number" min="1" :value="params.channel_id || ''" @change="setParam('channel_id', inputValue($event))" /></label>
         </div>
       </details>
@@ -233,8 +239,8 @@ h2 { margin: 0 0 16px; font-size: 24px; color: var(--text-strong); }
 .filters, .more, nav { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
 .filters { margin-bottom: 16px; }
 .filters label { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }
-.filters input, .filters select, nav button { padding: 6px 9px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
-input { max-width: 10rem; }
+.filters input, .filters textarea, .filters select, nav button { padding: 6px 9px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
+input, textarea { max-width: 10rem; }
 summary { font-size: 13px; cursor: pointer; }
 .more { margin-top: 8px; }
 .table-wrap { max-height: max(240px, calc(100vh - 285px)); overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }

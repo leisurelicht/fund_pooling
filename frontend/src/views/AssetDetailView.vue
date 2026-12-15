@@ -4,6 +4,7 @@ import AssetHeader from '@/components/asset-detail/AssetHeader.vue'
 import HoldingsSummary from '@/components/asset-detail/HoldingsSummary.vue'
 import PriceChart from '@/components/asset-detail/PriceChart.vue'
 import PriceList from '@/components/asset-detail/PriceList.vue'
+import RecentTransactions from '@/components/asset-detail/RecentTransactions.vue'
 import { useAssetDetail } from '@/composables/useAssetDetail'
 
 const route = useRoute()
@@ -36,20 +37,14 @@ function goBack() {
       />
       <PriceChart :key="asset.code" :asset="asset" />
       <PriceList :key="'prices-' + asset.code" :asset="asset" />
-      <section aria-labelledby="asset-transactions">
-        <h2 id="asset-transactions">最近交易</h2>
-        <p>{{ recentTransactions.length ? `最近 ${recentTransactions.length} 笔交易 · 最新交易日 ${recentTransactions[0]?.trade_date}` : '暂无交易记录' }}</p>
-      </section>
+      <RecentTransactions :code="asset.code" :transactions="recentTransactions" />
     </template>
   </article>
 </template>
 
 <style scoped>
-.detail { display: grid; gap: 16px; }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .detail__back { justify-self: start; }
 section { padding: 16px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-h2, p, dl, dd { margin: 0; }
-h2 { color: var(--text-strong); font-size: 18px; }
-dl { display: flex; align-items: baseline; gap: 12px; }
-dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+p { margin: 0; }
 </style>

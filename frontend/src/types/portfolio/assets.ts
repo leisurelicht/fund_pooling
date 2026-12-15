@@ -1,6 +1,6 @@
 import type { AssetType, Currency, Market, PriceKind } from './common'
 import type { Position } from './positions'
-import type { Transaction } from './transactions'
+import type { RecentTransaction } from './transactions'
 
 export interface Asset {
   code: string
@@ -44,7 +44,7 @@ export interface AssetDetail extends Asset {
   prices: Record<PriceKind, AssetPrice[]>
   holdings: (Position & { channel_id: number; channel_name: string })[] | null
   totals: AssetTotals | null
-  recent_transactions: Transaction[]
+  recent_transactions: RecentTransaction[]
   annualized_return: string | null
 }
 
