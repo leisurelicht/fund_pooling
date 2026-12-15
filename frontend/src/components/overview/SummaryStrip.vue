@@ -2,10 +2,16 @@
 import { computed, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSummary } from '@/composables/useSummary'
+import { useMobile } from '@/composables/useMobile'
+import { annualizedPercent, money } from '@/utils/numberDisplay'
 
 const router = useRouter()
 const { summary, loading, error, refresh } = useSummary()
 defineExpose({ refresh, loading })
+const mobile = useMobile()
+const showMore = ref(false)
+const extraId = useId()
+const collapsed = computed(() => mobile.value && !showMore.value)
 const showReturnBasis = ref(false)
 const returnBasisId = useId()
 
@@ -20,43 +26,26 @@ watch(summary, (val) => {
 // 格式化工具
 // ---------------------------------------------------------------------------
 
-const currencyFormatter = new Intl.NumberFormat('zh-CN', {
-  style: 'currency',
-  currency: 'CNY',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-})
-
-/** 金额字符串 → 带 ¥ 的本地化格式。 */
-function fmtMoney(val: string | null | undefined): string {
-  if (val == null || val === '') return '--'
-  const num = Number(val)
-  if (Number.isNaN(num)) return '--'
-  return currencyFormatter.format(num)
+/** 金额和涨跌率各按两位小数显示。归零后符号与颜色同为中性，其他值保留原始十进制精度。 */
+function displayedDecimal(val: string): string {
+  return Math.abs(Number(val)) < 0.005 ? '0' : val
 }
 
-/** 百分比字符串 → 带 ± 的两位小数。 */
-function fmtPct(val: string | null | undefined): string {
-  if (val == null || val === '') return '--'
-  const num = Number(val)
-  if (Number.isNaN(num)) return '--'
-  const prefix = num > 0 ? '+' : ''
-  return `${prefix}${num.toFixed(2)}%`
+function fmtMoney(val: string | null | undefined, signed = false): string {
+  if (!val || !Number.isFinite(Number(val))) return '--'
+  const value = displayedDecimal(val)
+  return (signed && Number(value) > 0 ? '+' : '') + money(value)
 }
 
-/** 金额 → 带正负号的本地化格式（用于涨跌额）。 */
-function fmtSignedMoney(val: string | null | undefined): string {
-  if (val == null || val === '') return '--'
-  const num = Number(val)
-  if (Number.isNaN(num)) return '--'
-  const prefix = num > 0 ? '+' : ''
-  return `${prefix}${currencyFormatter.format(num)}`
+function fmtPct(val: string): string {
+  const value = displayedDecimal(val)
+  return (Number(value) > 0 ? '+' : '') + annualizedPercent(value)
 }
 
 /** 判断涨跌颜色：正 → var(--up)，负 → var(--down)。 */
 function gainColorClass(val: string | null | undefined): string {
   if (val == null || val === '') return ''
-  const num = Number(val)
+  const num = Number(displayedDecimal(val))
   if (Number.isNaN(num)) return ''
   if (num > 0) return 'strip__gain--up'
   if (num < 0) return 'strip__gain--down'
@@ -68,6 +57,7 @@ function fmtDate(val: string | null | undefined): string {
   if (val == null || val === '') return '--'
   const d = new Date(val)
   if (Number.isNaN(d.getTime())) return '--'
+  if (mobile.value) return d.toISOString().slice(5, 10)
   return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`
 }
 
@@ -100,7 +90,7 @@ const metrics = computed<MetricDef[]>(() => {
     { label: '总资产', value: fmtMoney(s?.total_market_value), size: 'lg' },
     {
       label: '今日涨跌',
-      value: fmtSignedMoney(s?.daily_gain),
+      value: fmtMoney(s?.daily_gain, true),
       valueColor: gainColorClass(s?.daily_gain),
       pct: s?.daily_gain != null && s.daily_gain_pct != null ? fmtPct(s.daily_gain_pct) : undefined,
       pctColor: gainColorClass(s?.daily_gain_pct),
@@ -108,7 +98,7 @@ const metrics = computed<MetricDef[]>(() => {
     },
     {
       label: '累计收益',
-      value: fmtSignedMoney(s?.total_gain),
+      value: fmtMoney(s?.total_gain, true),
       valueColor: gainColorClass(s?.total_gain),
       pct: s?.total_gain_pct != null ? fmtPct(s.total_gain_pct) : undefined,
       pctColor: gainColorClass(s?.total_gain_pct),
@@ -116,9 +106,11 @@ const metrics = computed<MetricDef[]>(() => {
     },
     { label: '剩余持仓成本', value: fmtMoney(s?.cost_basis) },
     { label: '在途资金', value: fmtMoney(s?.in_transit) },
-    { label: '持仓天数', value: s ? `${s.holding_days} 天` : '--' },
+    { label: '持仓天数', value: s?.holding_days != null ? `${s.holding_days} 天` : '--' },
   ]
 })
+
+const groups = computed(() => [metrics.value.slice(0, 3), metrics.value.slice(3)])
 
 /** 价格 / 汇率更新时间文本。 */
 const priceAsOf = computed(() => fmtDate(summary.value?.price_as_of))
@@ -140,58 +132,72 @@ function goSettings(): void {
 
 <template>
   <div class="strip">
-    <!-- 六格指标卡片 -->
     <div class="strip__card">
-      <!-- 加载态 -->
-      <template v-if="loading && !summary">
-        <div
-          v-for="n in 6"
-          :key="n"
-          class="strip__metric"
-          :class="n === 1 ? 'strip__metric--lg' : ''"
+      <template v-for="(group, index) in groups" :key="index">
+        <button
+          v-if="index === 1 && mobile"
+          type="button"
+          class="strip__more"
+          :aria-expanded="showMore"
+          :aria-controls="extraId"
+          @click="showMore = !showMore"
         >
-          <span class="strip__label strip__label--skeleton" />
-          <span class="strip__figures">
-            <span class="strip__value strip__value--skeleton" />
-          </span>
-        </div>
-      </template>
-
-      <!-- 指标 -->
-      <template v-else>
+          {{ showMore ? '收起' : '更多' }}
+          <span aria-hidden="true">{{ showMore ? '▲' : '▼' }}</span>
+        </button>
         <div
-          v-for="m in metrics"
-          :key="m.label"
-          class="strip__metric"
-          :class="{ 'strip__metric--lg': m.size === 'lg' }"
+          :id="index === 1 ? extraId : undefined"
+          :class="index === 1 ? 'strip__extras' : 'strip__primary'"
+          :aria-hidden="index === 1 ? collapsed : undefined"
         >
-          <span class="strip__label">{{ m.label }}</span>
-          <div class="strip__figures">
-            <span class="strip__value" :class="m.valueColor">{{ m.value }}</span>
-            <button
-              v-if="m.explainRate && m.pct"
-              type="button"
-              class="strip__rate-toggle"
-              :aria-controls="returnBasisId"
-              :aria-expanded="showReturnBasis"
-              @click="showReturnBasis = !showReturnBasis"
+          <div class="strip__metrics">
+            <div
+              v-for="m in group"
+              :key="m.label"
+              class="strip__metric"
+              :class="{ 'strip__metric--lg': m.size === 'lg' }"
             >
-              <span>收益率</span>
-              <span class="strip__pct" :class="m.pctColor">{{ m.pct }}</span>
-              <span class="strip__chevron" aria-hidden="true" />
-            </button>
-            <span v-else-if="m.pct" class="strip__pct" :class="m.pctColor">{{ m.pct }}</span>
-            <span v-if="m.hint" class="strip__hint">{{ m.hint }}</span>
+              <template v-if="loading && !summary">
+                <span class="strip__label strip__label--skeleton" />
+                <span class="strip__figures">
+                  <span class="strip__value strip__value--skeleton" />
+                </span>
+              </template>
+              <template v-else>
+                <span class="strip__label">{{ m.label }}</span>
+                <div class="strip__figures">
+                  <span class="strip__value" :class="m.valueColor">
+                    <span v-for="(part, i) in m.value.match(/[^,]+,?/g)" :key="i" class="strip__part">{{ part }}</span>
+                  </span>
+                  <button
+                    v-if="m.explainRate && m.pct"
+                    type="button"
+                    class="strip__rate-toggle"
+                    :aria-controls="returnBasisId"
+                    :aria-expanded="showReturnBasis"
+                    @click="showReturnBasis = !showReturnBasis"
+                  >
+                    <span>收益率</span>
+                    <span class="strip__rate-number">
+                      <span class="strip__pct" :class="m.pctColor">{{ m.pct }}</span>
+                      <span class="strip__chevron" aria-hidden="true" />
+                    </span>
+                  </button>
+                  <span v-else-if="m.pct" class="strip__pct" :class="m.pctColor">{{ m.pct }}</span>
+                  <span v-if="m.hint" class="strip__hint">{{ m.hint }}</span>
+                </div>
+              </template>
+            </div>
           </div>
         </div>
-        <p
-          v-show="showReturnBasis && summary?.total_gain_pct != null"
-          :id="returnBasisId"
-          class="strip__basis"
-        >
-          累计收益包含建账前已实现的收益。计算收益率时，先扣除这部分收益，再除以累计投入成本。
-        </p>
       </template>
+      <p
+        v-show="showReturnBasis && summary?.total_gain_pct != null"
+        :id="returnBasisId"
+        class="strip__basis"
+      >
+        累计收益包含建账前已实现的收益。计算收益率时，先扣除这部分收益，再除以累计投入成本。
+      </p>
     </div>
 
     <!-- 数据新鲜度 -->
@@ -239,13 +245,20 @@ function goSettings(): void {
 /* ------------------------------------------------------------------ */
 
 .strip__card {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1px;
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
   background: var(--border);
+}
+
+.strip__metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+}
+
+.strip__extras, .strip__basis {
+  border-top: 1px solid var(--border);
 }
 
 .strip__metric {
@@ -276,19 +289,28 @@ function goSettings(): void {
   flex-direction: column;
   align-items: flex-end;
   gap: 2px;
-  max-width: 100%;
+  width: 100%;
   color: var(--text-strong);
 }
 
 .strip__pct {
+  max-width: 100%;
+  line-break: anywhere;
+  text-wrap: balance;
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 
+.strip__figures > .strip__pct {
+  line-height: 24px;
+}
+
 .strip__rate-toggle {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 5px;
   min-height: 24px;
@@ -300,8 +322,15 @@ function goSettings(): void {
   color: var(--text-muted);
   font: inherit;
   font-size: 12px;
-  white-space: nowrap;
+  max-width: 100%;
   cursor: pointer;
+}
+
+.strip__rate-number {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 .strip__rate-toggle:hover,
@@ -315,6 +344,7 @@ function goSettings(): void {
 }
 
 .strip__chevron {
+  flex-shrink: 0;
   width: 5px;
   height: 5px;
   border: solid currentColor;
@@ -354,10 +384,15 @@ function goSettings(): void {
   color: inherit;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
-  /* 放得下不换行；放不下就换行，避免在中等宽度被格子裁掉 */
-  white-space: normal;
-  overflow-wrap: anywhere;
+  text-wrap: balance;
   max-width: 100%;
+}
+
+/* 极大金额按千分位换行，保留首组符号和末组小数。 */
+.strip__part {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .strip__metric--lg .strip__value {
@@ -499,9 +534,15 @@ function goSettings(): void {
 /* 响应式：窄屏折两行 */
 /* ------------------------------------------------------------------ */
 
-@media (max-width: 640px) {
-  .strip__card {
-    grid-template-columns: repeat(2, 1fr);
+@media (min-width: 769px) and (max-width: 900px) {
+  .strip__metric {
+    padding-inline: 10px;
+  }
+}
+
+@media (max-width: 768px) {
+  .strip__primary .strip__metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .strip__metric {
@@ -509,8 +550,16 @@ function goSettings(): void {
     min-height: 78px;
   }
 
+  .strip__metric--lg {
+    grid-column: 1 / -1;
+  }
+
+  .strip__metric--lg .strip__figures {
+    align-items: flex-start;
+  }
+
   .strip__metric--lg .strip__value {
-    font-size: 28px;
+    font-size: 30px;
   }
 
   .strip__value {
@@ -518,17 +567,87 @@ function goSettings(): void {
   }
 
   .strip__hint {
-    font-size: 10.5px;
+    font-size: 11px;
+  }
+
+  .strip__more {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 40px;
+    border: 0;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--accent);
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .strip__more:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+  }
+
+  .strip__more span {
+    font-size: 9px;
+  }
+
+  .strip__extras {
+    display: grid;
+    grid-template-rows: 1fr;
+    border: 0;
+    transition: grid-template-rows 200ms ease, visibility 200ms;
+  }
+
+  .strip__extras[aria-hidden="true"] {
+    grid-template-rows: 0fr;
+    visibility: hidden;
+  }
+
+  .strip__extras .strip__metrics {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .strip__extras .strip__metric {
+    border-top: 1px solid var(--border);
+    padding-inline: 8px;
+  }
+
+  .strip__extras .strip__label {
+    font-size: 12px;
+  }
+
+  .strip__extras .strip__value {
+    font-size: 14px;
+  }
+
+  .strip__footer {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    overflow-x: auto;
+    padding-inline: 0;
+    font-size: 11px;
+  }
+
+  .strip__dot {
+    margin-inline: 3px;
+  }
+
+  .strip__warning, .strip__warning-link {
+    font-size: 12px;
+  }
+
+  .strip__warning span, .strip__error span {
+    overflow-wrap: anywhere;
   }
 }
 
 @media (max-width: 400px) {
   .strip__metric {
     padding-inline: 10px;
-  }
-
-  .strip__metric--lg .strip__value {
-    font-size: clamp(20px, 6vw, 24px);
   }
 
   .strip__value {

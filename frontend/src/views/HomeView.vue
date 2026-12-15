@@ -53,7 +53,7 @@ onBeforeUnmount(() => {
   padding: 32px 32px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   /* 窄屏由 .home 统一留白，让持仓指标有足够的列宽。 */
   :global(.app-main:has(> .home)) {
     padding-inline: 0;
