@@ -243,7 +243,11 @@ class AssetDetailView(APIView):
         as_of = timezone.now()
         day = timezone.localdate(as_of, timezone=SHANGHAI)
         ledger = load_ledger(user, day, asset=asset)
-        rows, _ = calculate_positions(user, day, ledger=ledger, as_of=as_of)
+        rows, totals = calculate_positions(user, day, ledger=ledger, as_of=as_of)
+        # The visible rows exclude closed channels. Their invested costs and realized
+        # gains still contribute to asset-wide returns through the ledger totals.
+        valued = any(row.market_value is not None for row in rows)
+        complete = not (totals.missing_price or totals.missing_fx)
         prices: dict[str, list[AssetPrice]] = {kind: [] for kind in AssetPrice.Kind.values}
         for price in asset.prices.filter(date__range=(day - timedelta(days=29), day)).order_by(
             "-date"
@@ -253,6 +257,21 @@ class AssetDetailView(APIView):
             **AssetSerializer(asset).data,
             "prices": prices,
             "holdings": rows or None,
+            "totals": {
+                "shares": sum(row.shares for row in rows),
+                "remaining_cost": totals.remaining_cost if valued else None,
+                "market_value": totals.market_value if valued else None,
+                "holding_gain": totals.holding_gain if valued else None,
+                "holding_gain_pct": totals.holding_gain_pct,
+                "total_gain": totals.holding_gain + totals.realized_gain if complete else None,
+                "cumulative_gain_pct": percentage(totals.gain_since_open, totals.invested_cost)
+                if complete
+                else None,
+                "missing_price": totals.missing_price,
+                "missing_fx": totals.missing_fx,
+            }
+            if rows
+            else None,
             "recent_transactions": transaction_rows(user, asset=asset)[:10],
             "annualized_return": ledger_return(ledger, rows),
         }

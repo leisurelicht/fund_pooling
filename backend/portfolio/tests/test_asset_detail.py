@@ -77,6 +77,7 @@ class AssetDetailTests(TestCase):
             (detail["holdings"], detail["recent_transactions"], detail["annualized_return"]),
             (None, [], None),
         )
+        self.assertIsNone(detail["totals"])
         self.assertEqual(set(detail["prices"]), set(AssetPrice.Kind.values))
         for kind in AssetPrice.Kind.values:
             self.assertEqual(
@@ -104,7 +105,11 @@ class AssetDetailTests(TestCase):
         self.entry(asset=Asset.objects.create(code="OTHER", name="其他", type="mix"))
         for kind, price in (("close", 14), ("nav", 11), ("iopv", 30)):
             AssetPrice.objects.create(asset=self.asset, date=self.day, kind=kind, price=price)
-        self.assertIsNone(self.client.get(self.url).json()["annualized_return"])
+        missing = self.client.get(self.url).json()
+        self.assertIsNone(missing["annualized_return"])
+        self.assertEqual(missing["totals"]["missing_fx"], 3)
+        for field in ("market_value", "holding_gain", "total_gain", "cumulative_gain_pct"):
+            self.assertIsNone(missing["totals"][field])
         FxRate.objects.create(date=self.day, base="USD", quote="CNY", rate=7)
         detail = self.client.get(self.url).json()
         holdings = {(r["channel_id"], r["venue"]): r for r in detail["holdings"]}
@@ -123,6 +128,8 @@ class AssetDetailTests(TestCase):
                 ("10.0000", 365, str(self.day)),
             )
         self.assertEqual(detail["annualized_return"], "40.0000")
+        self.assertEqual(detail["totals"]["market_value"], "2520.00")
+        self.assertEqual(detail["totals"]["cumulative_gain_pct"], "40.00")
         self.assertEqual(len(detail["recent_transactions"]), 3)
         self.client.force_login(other)
         own = self.client.get(self.url).json()
@@ -130,6 +137,57 @@ class AssetDetailTests(TestCase):
         self.assertEqual([r["channel_name"] for r in own["holdings"]], [outsider.name])
         self.assertEqual([r["amount"] for r in own["recent_transactions"]], ["10000.00"])
         self.assertEqual(own["annualized_return"], "-98.7167")
+        self.assertEqual(own["totals"]["market_value"], "770.00")
+
+    def test_totals_round_once_and_use_unrounded_percentage(self) -> None:
+        """Two channels at 1.0040 CNY agree with the unrounded portfolio calculation."""
+        self.asset.currency = "CNY"
+        self.asset.save()
+        for channel in (self.channel, Channel.objects.create(user=self.user, name="直销")):
+            self.entry(channel=channel, amount=1, shares=1, fx_rate=1)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.day, price="1.0040")
+        detail = self.client.get(self.url).json()
+        self.assertEqual([row["market_value"] for row in detail["holdings"]], ["1.00", "1.00"])
+        self.assertEqual(
+            detail["totals"],
+            {
+                "shares": "2.0000",
+                "remaining_cost": "2.00",
+                "market_value": "2.01",
+                "holding_gain": "0.01",
+                "holding_gain_pct": "0.40",
+                "total_gain": "0.01",
+                "cumulative_gain_pct": "0.40",
+                "missing_price": 0,
+                "missing_fx": 0,
+            },
+        )
+
+    def test_cumulative_gains_include_history_and_closed_channels(self) -> None:
+        """Only returns since opening enter the ratio, even after another channel exits."""
+        self.asset.currency = "CNY"
+        self.asset.save()
+        self.entry(type="opening_balance", amount=1000, shares=100, fx_rate=1, realized_gain=200)
+        self.entry(type="cash_dividend", amount=50, shares=0, fx_rate=1, trade_date=self.day)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.day, price=10)
+        totals = self.client.get(self.url).json()["totals"]
+        self.assertEqual((totals["total_gain"], totals["cumulative_gain_pct"]), ("250.00", "5.00"))
+        closed = Channel.objects.create(user=self.user, name="已清仓")
+        self.entry(channel=closed, amount=500, shares=50, fx_rate=1)
+        self.entry(
+            channel=closed,
+            type="sell",
+            amount=650,
+            shares=50,
+            fee=0,
+            fx_rate=1,
+            trade_date=self.day,
+        )
+        detail = self.client.get(self.url).json()
+        self.assertEqual(len(detail["holdings"]), 1)
+        self.assertEqual(detail["totals"]["total_gain"], "400.00")
+        self.assertEqual(detail["totals"]["cumulative_gain_pct"], "13.33")
+        self.assertEqual(detail["holdings"][0]["cumulative_gain_pct"], "5.00")
 
     def test_expired_nav_keeps_quote_and_close_position(self) -> None:
         """At the Shanghai NAV deadline only the overdue venue loses its usable mark."""
@@ -151,6 +209,11 @@ class AssetDetailTests(TestCase):
             )
             self.assertEqual(rows["otc"]["price_date"], "2026-11-20" if expected else None)
             self.assertEqual(detail["annualized_return"], "28.3333" if expected else None)
+            totals = detail["totals"]
+            self.assertEqual(totals["missing_price"], 0 if expected else 1)
+            self.assertEqual(totals["market_value"], "1540.00" if expected else "840.00")
+            self.assertEqual(totals["total_gain"], "340.00" if expected else None)
+            self.assertEqual(totals["cumulative_gain_pct"], "28.33" if expected else None)
             self.assertEqual([p["date"] for p in detail["prices"]["nav"]], ["2026-11-20"])
 
     def test_recent_limit_order_and_legacy_split_receipts(self) -> None:

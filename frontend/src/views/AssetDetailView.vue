@@ -32,6 +32,7 @@ function goBack() {
       <AssetHeader :asset="asset" />
       <HoldingsSummary
         :holdings="asset.holdings"
+        :totals="asset.totals"
         :annualizedReturn="asset.annualized_return"
       />
       <section aria-labelledby="asset-prices">

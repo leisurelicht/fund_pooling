@@ -1,108 +1,55 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import {
-  money,
-  originalMoney,
-  shareCount,
-  annualizedPercent,
-  missingValue,
-} from '@/components/shared/numberDisplay'
-import type { Position } from '@/types/portfolio'
+import { gainClass, gainText } from '@/components/overview/positionDisplay'
+import { annualizedPercent, missingValue, money, shareCount, unitPrice } from '@/components/shared/numberDisplay'
+import type { AssetDetail } from '@/types/portfolio'
 
 const props = defineProps<{
-  holdings: (Position & { channel_id: number; channel_name: string })[] | null
+  holdings: AssetDetail['holdings']
+  totals: AssetDetail['totals']
   annualizedReturn: string | null
 }>()
 
-// ---------------------------------------------------------------------------
-// 涨跌格式化：颜色 + 正负号 + 箭头三重编码
-// ---------------------------------------------------------------------------
-
-interface GainPart {
-  text: string
-  cls: 'gain-up' | 'gain-down' | ''
-  arrow: string
-}
-
-function gainParts(val: string | null | undefined): GainPart {
-  if (val == null || val === '') return { text: missingValue, cls: '', arrow: '' }
-  const n = Number(val)
-  if (Number.isNaN(n)) return { text: missingValue, cls: '', arrow: '' }
-  if (n > 0) return { text: `+${val}`, cls: 'gain-up', arrow: ' ↑' }
-  if (n < 0) return { text: val, cls: 'gain-down', arrow: ' ↓' }
-  return { text: val, cls: '', arrow: '' }
-}
-
-function gainMoney(val: string | null | undefined): string {
-  if (val == null || val === '') return missingValue
-  const n = Number(val)
-  if (Number.isNaN(n)) return missingValue
-  return n > 0 ? `+${money(val)}` : money(val)
-}
-
-/** 同 gainParts，但 text 追加 % 后缀（用于百分比列）。 */
-function gainPctParts(val: string | null | undefined): GainPart {
-  const base = gainParts(val)
-  if (base.text !== missingValue && base.text !== '') {
-    return { ...base, text: `${base.text}%` }
-  }
-  return base
-}
-
-// ---------------------------------------------------------------------------
-// 场所胶囊
-// ---------------------------------------------------------------------------
-
-function venueLabel(v: string): string {
-  return v === 'exchange' ? '场内' : '场外'
-}
-
-// ---------------------------------------------------------------------------
-// 合计行
-// ---------------------------------------------------------------------------
-
-const totals = computed(() => {
-  if (!props.holdings || props.holdings.length === 0) return null
-  let shares = 0
-  let cost = 0
-  let mv = 0
-  let gain = 0
-  for (const h of props.holdings) {
-    shares += Number(h.shares)
-    cost += Number(h.remaining_cost)
-    mv += Number(h.market_value ?? 0)
-    gain += Number(h.holding_gain ?? 0)
-  }
-  return { shares, cost, mv, gain }
+const gaps = computed(() => {
+  const totals = props.totals
+  if (!totals) return ''
+  return [
+    totals.missing_price && `${totals.missing_price} 行缺价`,
+    totals.missing_fx && `${totals.missing_fx} 行缺汇率`,
+  ].filter(Boolean).join('、')
 })
 </script>
 
 <template>
   <section aria-labelledby="hs-title" class="hs">
     <h2 id="hs-title" class="hs__title">我的持仓</h2>
-
-    <!-- 无持仓 -->
-    <p v-if="!holdings || holdings.length === 0" class="hs__empty">
-      暂无该资产的持仓记录
-    </p>
-
+    <p v-if="!holdings?.length || !totals" class="hs__empty">暂无该资产的持仓记录</p>
     <template v-else>
-      <!-- 三种收益率 -->
       <dl class="hs__rates">
         <div>
+          <dt>累计收益</dt>
+          <dd :class="gainClass(totals.total_gain)">{{ gainText(totals.total_gain, 'signedMoney') }}</dd>
+        </div>
+        <div>
+          <dt>自建账起累计收益率</dt>
+          <dd :class="gainClass(totals.cumulative_gain_pct)"
+            :title="totals.cumulative_gain_pct === null ? gaps || '累计投入为零' : undefined">
+            {{ gainText(totals.cumulative_gain_pct, 'pct') }}
+          </dd>
+        </div>
+        <div>
           <dt>年化收益率（XIRR）</dt>
-          <dd>
-            <span v-if="annualizedReturn !== null" class="hs__rate-value">{{
-              annualizedPercent(annualizedReturn)
-            }}</span>
-            <span v-else class="hs__rate-missing" title="现金流样本不足">{{
-              missingValue
-            }}</span>
+          <dd :class="gainClass(annualizedReturn)">
+            <span v-if="annualizedReturn === null" class="hs__rate-missing"
+              :title="gaps || '现金流样本不足'">{{ missingValue }}</span>
+            <template v-else>{{ annualizedPercent(annualizedReturn) }}</template>
           </dd>
         </div>
       </dl>
+      <p v-if="gaps" class="hs__gaps">
+        {{ gaps }}。持仓成本、市值和持仓收益只合计可估值的行，累计收益和年化收益率暂不可用。
+      </p>
 
-      <!-- 持仓表格 -->
       <div class="hs__table-wrap">
         <table class="hs__table">
           <thead class="hs__thead">
@@ -111,75 +58,55 @@ const totals = computed(() => {
               <th class="hs__num">持有份额</th>
               <th class="hs__num">成本价</th>
               <th class="hs__num">市值</th>
-              <th class="hs__num">收益</th>
+              <th class="hs__num">持仓收益</th>
               <th class="hs__num">持仓收益率</th>
               <th class="hs__num">累计收益率</th>
             </tr>
           </thead>
           <tbody>
-            <tr
-              v-for="h in holdings"
-              :key="`${h.channel_id ?? 'x'}-${h.venue}`"
-            >
-              <!-- 渠道 / 场所 -->
+            <tr v-for="h in holdings" :key="`${h.channel_id}-${h.venue}`">
               <td>
-                <span>{{ h.channel_name ?? '—' }}</span>
+                <span>{{ h.channel_name }}</span>
                 <span class="hs__capsule" :class="`hs__capsule--${h.venue}`">
-                  {{ venueLabel(h.venue) }}
+                  {{ h.venue === 'exchange' ? '场内' : '场外' }}
                 </span>
               </td>
-              <!-- 份额 -->
               <td class="hs__num">{{ shareCount(h.shares) }}</td>
-              <!-- 成本价（原币） -->
               <td class="hs__num">
-                {{
-                  h.cost_per_share != null
-                    ? originalMoney(h.cost_per_share, h.currency)
-                    : missingValue
-                }}
+                {{ h.cost_per_share !== null ? unitPrice(h.cost_per_share, h.currency) : missingValue }}
               </td>
-              <!-- 市值 -->
-              <td class="hs__num">
-                {{ h.market_value != null ? money(h.market_value) : missingValue }}
+              <td class="hs__num">{{ h.market_value !== null ? money(h.market_value) : missingValue }}</td>
+              <td class="hs__num" :class="gainClass(h.holding_gain)">
+                {{ gainText(h.holding_gain, 'signedMoney') }}
               </td>
-              <!-- 收益 -->
-              <td class="hs__num" :class="gainParts(h.holding_gain).cls">
-                {{ gainMoney(h.holding_gain)
-                }}{{ gainParts(h.holding_gain).arrow }}
+              <td class="hs__num" :class="gainClass(h.holding_gain_pct)">
+                {{ gainText(h.holding_gain_pct, 'pct') }}
               </td>
-              <!-- 持仓收益率 -->
-              <td class="hs__num" :class="gainPctParts(h.holding_gain_pct).cls">
-                {{ gainPctParts(h.holding_gain_pct).text
-                }}{{ gainPctParts(h.holding_gain_pct).arrow }}
-              </td>
-              <!-- 累计收益率 -->
-              <td class="hs__num" :class="gainPctParts(h.cumulative_gain_pct).cls">
-                {{ gainPctParts(h.cumulative_gain_pct).text
-                }}{{ gainPctParts(h.cumulative_gain_pct).arrow }}
+              <td class="hs__num" :class="gainClass(h.cumulative_gain_pct)">
+                {{ gainText(h.cumulative_gain_pct, 'pct') }}
               </td>
             </tr>
           </tbody>
-          <tfoot v-if="totals" class="hs__tfoot">
+          <tfoot class="hs__tfoot">
             <tr>
               <td class="hs__totals-label">合计</td>
+              <td class="hs__num hs__totals-val">{{ shareCount(totals.shares) }}</td>
               <td class="hs__num hs__totals-val">
-                {{ shareCount(String(totals.shares)) }}
+                <span class="hs__totals-hint">持仓成本</span>
+                {{ totals.remaining_cost !== null ? money(totals.remaining_cost) : missingValue }}
               </td>
               <td class="hs__num hs__totals-val">
-                <span class="hs__totals-hint">持仓成本</span>{{ money(String(totals.cost)) }}
+                {{ totals.market_value !== null ? money(totals.market_value) : missingValue }}
               </td>
-              <td class="hs__num hs__totals-val">
-                {{ money(String(totals.mv)) }}
+              <td class="hs__num hs__totals-val" :class="gainClass(totals.holding_gain)">
+                {{ gainText(totals.holding_gain, 'signedMoney') }}
               </td>
-              <td
-                class="hs__num hs__totals-val"
-                :class="gainParts(String(totals.gain)).cls"
-              >
-                {{ gainMoney(String(totals.gain))
-                }}{{ gainParts(String(totals.gain)).arrow }}
+              <td class="hs__num hs__totals-val" :class="gainClass(totals.holding_gain_pct)">
+                {{ gainText(totals.holding_gain_pct, 'pct') }}
               </td>
-              <td class="hs__num hs__totals-val" />
-              <td class="hs__num hs__totals-val" />
+              <td class="hs__num hs__totals-val" :class="gainClass(totals.cumulative_gain_pct)">
+                {{ gainText(totals.cumulative_gain_pct, 'pct') }}
+              </td>
             </tr>
           </tfoot>
         </table>
@@ -224,7 +151,10 @@ const totals = computed(() => {
 
 .hs__rates {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  overflow-wrap: anywhere;
+  color: var(--text-strong);
   margin: 0 0 14px;
   padding: 10px 14px;
   background: var(--surface-muted);
@@ -243,13 +173,19 @@ const totals = computed(() => {
   font-size: 18px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--text-strong);
+  text-align: right;
 }
 
 .hs__rate-missing {
   color: var(--text-muted);
   font-weight: 400;
   cursor: help;
+}
+
+.hs__gaps {
+  margin: 0 0 14px;
+  color: var(--warning);
+  font-size: 13px;
 }
 
 /* ------------------------------------------------------------------ */
@@ -266,6 +202,7 @@ const totals = computed(() => {
   width: 100%;
   border-collapse: collapse;
   font-size: 14px;
+  color: var(--text);
 }
 
 /* ------------------------------------------------------------------ */
@@ -294,7 +231,6 @@ const totals = computed(() => {
 
 .hs__table tbody td {
   padding: 10px 12px;
-  color: var(--text);
   white-space: nowrap;
   border-bottom: 1px solid var(--border);
 }
@@ -303,10 +239,6 @@ const totals = computed(() => {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-
-/* 涨跌色 */
-.gain-up { color: var(--up); }
-.gain-down { color: var(--down); }
 
 /* ------------------------------------------------------------------ */
 /* 场所胶囊 */
@@ -367,7 +299,7 @@ const totals = computed(() => {
   color: var(--text-muted);
 }
 
-/* 合计行涨跌色保留 */
-.hs__totals-val.gain-up { color: var(--up); }
-.hs__totals-val.gain-down { color: var(--down); }
+/* 与总览持仓的涨跌格式一致 */
+.pt__gain--up { color: var(--up); }
+.pt__gain--down { color: var(--down); }
 </style>

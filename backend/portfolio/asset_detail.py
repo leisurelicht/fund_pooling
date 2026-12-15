@@ -5,6 +5,7 @@ from typing import Any
 from rest_framework import serializers
 
 from portfolio.serializers import (
+    TWO_DECIMAL_PERCENT_PATTERN,
     AssetSerializer,
     PositionSerializer,
     PriceSerializer,
@@ -30,11 +31,26 @@ class AssetPriceGroupsSerializer(serializers.Serializer[Any]):
     iopv = PriceSerializer(many=True)
 
 
+class AssetTotalsSerializer(serializers.Serializer[Any]):
+    """Combine channel balances before rounding, retaining gaps in the valuation."""
+
+    shares = serializers.DecimalField(max_digits=24, decimal_places=4)
+    remaining_cost = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
+    market_value = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
+    holding_gain = serializers.DecimalField(max_digits=20, decimal_places=2, allow_null=True)
+    holding_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
+    total_gain = serializers.DecimalField(max_digits=21, decimal_places=2, allow_null=True)
+    cumulative_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
+    missing_price = serializers.IntegerField(min_value=0)
+    missing_fx = serializers.IntegerField(min_value=0)
+
+
 class AssetDetailSerializer(serializers.Serializer[dict[str, Any]]):
     """Asset catalog fields plus this owner's positions, investor return and recent entries."""
 
     prices = AssetPriceGroupsSerializer()
     holdings = PositionSerializer(many=True, allow_null=True)
+    totals = AssetTotalsSerializer(allow_null=True)
     recent_transactions = RecentTransactionSerializer(many=True)
     annualized_return = serializers.RegexField(r"^-?[0-9]+\.[0-9]{4}$", allow_null=True)
 
