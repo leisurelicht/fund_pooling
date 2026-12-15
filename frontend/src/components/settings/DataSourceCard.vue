@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchSettings, syncPrices, updateSettings } from '@/api/portfolio'
 import type { SyncResult, UserSettings } from '@/types/portfolio'
+import FxRateManager from './FxRateManager.vue'
 
 const sources = [
   { key: 'price', label: '价格同步' },
@@ -20,6 +21,7 @@ const result = ref<SyncResult | null>(null)
 const busy = ref<Source | 'sync' | 'load' | null>(null)
 const actionError = ref('')
 const loadError = ref(false)
+const rates = useTemplateRef('rates')
 let active = true
 
 const failures = computed(() => settings.value?.last_sync_failures ?? [])
@@ -54,7 +56,7 @@ async function load() {
 }
 
 async function perform(action: Source | 'sync' | 'load') {
-  if (busy.value) return
+  if (busy.value || (action !== 'load' && rates.value?.writing)) return
   busy.value = action
   try {
     const current = settings.value
@@ -63,7 +65,7 @@ async function perform(action: Source | 'sync' | 'load') {
     result.value = null
     if (action === 'sync') {
       result.value = await syncPrices()
-      await load()
+      await Promise.all([load(), rates.value?.refresh()])
     } else {
       settings.value = await updateSettings(action === 'price'
         ? { price_sync_enabled: !current.price_sync_enabled }
@@ -72,7 +74,7 @@ async function perform(action: Source | 'sync' | 'load') {
   } catch (error) {
     actionError.value = error instanceof ApiError && error.status < 500
       ? error.message : action === 'sync' ? '未收到同步结果，请核对数据源状态。' : '未收到保存结果，请核对开关状态。'
-    await load()
+    await Promise.all([load(), action === 'sync' && rates.value?.refresh()])
   } finally {
     busy.value = null
   }
@@ -86,7 +88,7 @@ onBeforeUnmount(() => { active = false })
   <section class="panel sources" aria-labelledby="source-title">
     <header>
       <h3 id="source-title">数据源</h3>
-      <button type="button" class="ghost-button" :disabled="!!busy || !settings" @click="perform('sync')">
+      <button type="button" class="ghost-button" :disabled="!!busy || !settings || rates?.writing" @click="perform('sync')">
         {{ busy === 'sync' ? '同步中…' : '立即同步' }}
       </button>
     </header>
@@ -101,10 +103,10 @@ onBeforeUnmount(() => { active = false })
         <span v-if="busy === row.key" role="status">保存中…</span>
         <p v-if="row.failedOn" class="warning">同步失败（{{ row.failedOn }}）</p>
         <p>{{ row.updated ? '更新至 ' + row.updated : '从未同步' }}</p>
-        <p v-if="row.key === 'fx' && !row.updated" class="warning">外币资产无法折算</p>
+        <p v-if="row.key === 'fx' && !row.updated" class="warning">缺少可用汇率时，外币资产无法折算</p>
       </div>
       <button type="button" role="switch" :aria-label="row.label" :aria-checked="row.enabled"
-              :disabled="!!busy" @click="perform(row.key)"></button>
+              :disabled="!!busy || rates?.writing" @click="perform(row.key)"></button>
     </div>
     <p v-if="settings && !settings.price_sync_enabled && !settings.fx_sync_enabled" class="note">
       同步已关闭，仅使用已有数据和手工录入的数据。
@@ -122,6 +124,7 @@ onBeforeUnmount(() => { active = false })
         </li>
       </ul>
     </div>
+    <FxRateManager ref="rates" :disabled="!!busy" @changed="perform('load')" />
   </section>
 </template>
 

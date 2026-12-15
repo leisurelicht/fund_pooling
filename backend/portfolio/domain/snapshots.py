@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
 from portfolio.domain.position import PositionTotals, calculate_positions
-from portfolio.domain.price_changes import PriceChange
+from portfolio.domain.price_changes import FxChange, PriceChange
 from portfolio.domain.valuation import (
     FxKey,
     OpeningMark,
@@ -49,6 +49,7 @@ REASON_NO_PREVIOUS = "缺少前一日快照"
 REASON_PREV_INCOMPLETE = "前一日快照缺数据"
 REASON_LEGACY_UNKNOWN = "旧快照缺少逐日资金记录，请重算区间"
 LEGACY_RETURN_GAPS = (REASON_PREV_INCOMPLETE, REASON_OPENING)
+type QuoteChange = PriceChange | FxChange
 
 
 class DayInputs(TypedDict):
@@ -525,7 +526,10 @@ def _recover_quote_dependencies(
     if not prices and not rates:
         return
     price_keys = {(p.asset_id, p.kind, p.date) for p in prices}
-    revisions = [PriceChange(p) for p in prices if p.source == AssetPrice.Source.MANUAL]
+    revisions: list[QuoteChange] = [
+        PriceChange(p) for p in prices if p.source == AssetPrice.Source.MANUAL
+    ]
+    revisions.extend(FxChange(r) for r in rates if r.source == FxRate.Source.MANUAL)
     fx_keys = {(r.base, r.quote, r.date) for r in rates}
     # Narrow the candidate set by ledger owner and the earliest source date. A
     # recovered dependency must still match the precise asset/kind/day or FX pair.
@@ -609,7 +613,7 @@ def _contribution(mark: ValuationMark) -> tuple[Decimal, Decimal, Decimal, int, 
     return value.quantize(CENT), cost.quantize(CENT), (value - cost).quantize(CENT), 0, 0
 
 
-def _repair_valuation(snapshot: DailySnapshot, changes: Iterable[PriceChange]) -> None:
+def _repair_valuation(snapshot: DailySnapshot, changes: Iterable[QuoteChange]) -> None:
     """Apply only outstanding quotes to the units and costs recorded at settlement."""
     pending = []
     gaps = QuoteGaps()
@@ -659,7 +663,7 @@ def _dependent_returns(user_id: int, day: dt.date) -> Iterator[tuple[int, dt.dat
 
 
 def _revise_openings(
-    snap: DailySnapshot, previous: DailySnapshot | None, changes: Iterable[PriceChange]
+    snap: DailySnapshot, previous: DailySnapshot | None, changes: Iterable[QuoteChange]
 ) -> None:
     inputs = snap.return_inputs
     if not inputs or "legacy" in inputs:
@@ -674,7 +678,7 @@ def _revise_openings(
 
 
 def _refresh_affected(
-    affected: dict[tuple[int, dt.date], bool], changes: tuple[PriceChange, ...] = ()
+    affected: dict[tuple[int, dt.date], bool], changes: tuple[QuoteChange, ...] = ()
 ) -> None:
     """Refresh in date order, passing a changed valuation or dependency to its next return."""
     for change in changes:
@@ -875,7 +879,7 @@ def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] =
     _market_data_lock(writing=True)
     price_batch, rate_batch = list(prices), list(rates)
     affected: dict[tuple[int, dt.date], bool] = {}
-    revisions = []
+    revisions: list[QuoteChange] = []
     _recover_quote_dependencies(price_batch, rate_batch, affected)
 
     def add(user_id: int, day: dt.date, scope: str) -> None:
@@ -911,6 +915,9 @@ def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] =
         if not created and not _update_quote(record_fx, rate, "rate"):
             continue
         changed += 1
+        if rate.source == FxRate.Source.MANUAL:
+            revisions.append(FxChange(rate))
+            continue
         for user_id, day, scope in _fx_dependents(rate):
             add(user_id, day, scope)
 
@@ -933,3 +940,20 @@ def delete_manual_price(*, asset: Asset, kind: str, date: dt.date) -> None:
     _recover_quote_dependencies([price], [], affected)
     price.delete()
     _refresh_affected(affected, (PriceChange(price),))
+
+
+class AutomaticRateError(Exception):
+    """Only manual rates can be deleted from the shared currency history."""
+
+
+@transaction.atomic
+def delete_manual_rate(*, base: str, quote: str, date: dt.date) -> None:
+    """Remove a manual rate under the quote lock and reselect provisional valuations."""
+    _market_data_lock(writing=True)
+    rate = FxRate.objects.select_for_update().get(base=base, quote=quote, date=date)
+    if rate.source != FxRate.Source.MANUAL:
+        raise AutomaticRateError
+    affected: dict[tuple[int, dt.date], bool] = {}
+    _recover_quote_dependencies([], [rate], affected)
+    rate.delete()
+    _refresh_affected(affected, (FxChange(rate),))

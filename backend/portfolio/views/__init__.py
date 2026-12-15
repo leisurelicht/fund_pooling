@@ -13,6 +13,7 @@ from .assets import (
     SyncPricesView,
 )
 from .channels import ChannelDetailView, ChannelInUseError, ChannelListCreateView
+from .fx_rates import FxRateView
 from .overview import (
     DEFAULT_ORDERING,
     ORDERING_FIELDS,
@@ -41,6 +42,7 @@ __all__ = [
     "ChannelInUseError",
     "ChannelListCreateView",
     "DEFAULT_ORDERING",
+    "FxRateView",
     "LedgerPagination",
     "ORDERING_FIELDS",
     "PositionListView",

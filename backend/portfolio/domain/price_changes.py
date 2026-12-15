@@ -1,5 +1,6 @@
-"""Locate provisional valuations affected by a manual price revision or removal."""
+"""Locate provisional valuations affected by a manual price or rate revision."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from functools import cached_property
@@ -17,6 +18,7 @@ from portfolio.models import (
     AssetPrice,
     AssetRule,
     DailySnapshot,
+    FxRate,
     SnapshotFxDependency,
     SnapshotPriceDependency,
 )
@@ -106,19 +108,93 @@ class PriceChange:
         if self._next_date:
             prices = prices.filter(date__lt=self._next_date)
             rates = rates.filter(date__lt=self._next_date)
-        candidates = DailySnapshot.objects.filter(
-            Q(pk__in=prices.values("snapshot_id")) | Q(pk__in=rates.values("snapshot_id"))
-        ).values_list("user_id", "date", "valuation_inputs", "return_inputs")
-        for user_id, day, valuation, inputs in candidates.iterator():
-            if any(self._changes(day, mark) for mark in valuation or ()):
-                affected[user_id, day] = True
-            elif (
-                inputs
-                and "legacy" not in inputs
-                and any(
-                    self._changes(date.fromisoformat(target), mark)
-                    for target, part in inputs.items()
-                    for mark in part["openings"]
-                )
-            ):
-                affected.setdefault((user_id, day), False)
+        candidates = Q(pk__in=prices.values("snapshot_id")) | Q(pk__in=rates.values("snapshot_id"))
+        _collect(candidates, self._changes, affected)
+
+
+@dataclass
+class FxChange:
+    """A rate can be provisional even when only the price is missing."""
+
+    quote: FxRate
+
+    @cached_property
+    def _next_date(self) -> date | None:
+        return (
+            FxRate.objects.filter(
+                base=self.quote.base, quote=self.quote.quote, date__gt=self.quote.date
+            )
+            .order_by("date")
+            .values_list("date", flat=True)
+            .first()
+        )
+
+    @cached_property
+    def _replacement(self) -> FxRate | None:
+        return (
+            FxRate.objects.filter(
+                base=self.quote.base, quote=self.quote.quote, date__lte=self.quote.date
+            )
+            .order_by("-date")
+            .first()
+        )
+
+    def covers(self, day: date, mark: OpeningMark) -> bool:
+        """Only provisional positions using this currency and source interval can change."""
+        return (
+            (bool(mark["price_days"]) or mark["needs_fx"])
+            and self.quote.quote == "CNY"
+            and mark["currency"] == self.quote.base
+            and day >= self.quote.date
+            and (self._next_date is None or day < self._next_date)
+        )
+
+    def revise(self, day: date, mark: OpeningMark) -> None:
+        """Replace the frozen fallback or reopen a hole after deletion."""
+        if self.covers(day, mark):
+            rate = self._replacement
+            mark["rate"] = str(rate.rate) if rate else None
+            mark["rate_date"] = str(rate.date) if rate else None
+            mark["needs_fx"] = rate is None or rate.date < day
+
+    def _changes(self, day: date, mark: OpeningMark) -> bool:
+        candidate = mark.copy()
+        self.revise(day, candidate)
+        return candidate != mark
+
+    def collect(self, affected: dict[tuple[int, date], bool]) -> None:
+        """Also check opening-day marks frozen on a later settlement."""
+        rates = SnapshotFxDependency.objects.filter(
+            base=self.quote.base, quote=self.quote.quote, date__gte=self.quote.date
+        )
+        if self._next_date:
+            rates = rates.filter(date__lt=self._next_date)
+        prices = SnapshotPriceDependency.objects.filter(
+            asset__currency=self.quote.base, snapshot__date__gte=self.quote.date
+        )
+        candidates = Q(pk__in=prices.values("snapshot_id")) | Q(pk__in=rates.values("snapshot_id"))
+        _collect(candidates, self._changes, affected)
+
+
+def _collect(
+    candidates: Q,
+    changes: Callable[[date, OpeningMark], bool],
+    affected: dict[tuple[int, date], bool],
+) -> None:
+    """Revalue closing marks before dependent returns, preserving unrelated snapshots."""
+    snapshots = DailySnapshot.objects.filter(candidates).values_list(
+        "user_id", "date", "valuation_inputs", "return_inputs"
+    )
+    for user_id, day, valuation, inputs in snapshots.iterator():
+        if any(changes(day, mark) for mark in valuation or ()):
+            affected[user_id, day] = True
+        elif (
+            inputs
+            and "legacy" not in inputs
+            and any(
+                changes(date.fromisoformat(target), mark)
+                for target, part in inputs.items()
+                for mark in part["openings"]
+            )
+        ):
+            affected.setdefault((user_id, day), False)
