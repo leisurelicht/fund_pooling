@@ -425,12 +425,14 @@ function saved(row: Transaction) {
     max-height: 85vh;
     border-radius: 16px 16px 0 0;
   }
+}
 
+@media (max-width: 768px) {
   .re__fab {
     right: 16px;
-    bottom: 76px; /* 避开移动端底部导航 */
-    width: 48px;
-    height: 48px;
+    bottom: var(--entry-bottom);
+    width: var(--entry-size);
+    height: var(--entry-size);
   }
 }
 
@@ -442,5 +444,5 @@ function saved(row: Transaction) {
 .re__footer { padding: 12px 0 0; }
 .re__receipt { position: fixed; z-index: 201; bottom: 96px; right: 20px; max-width: min(92vw, 400px); padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
 .re__receipt button { margin-left: 8px; }
-@media (max-width: 640px) { .re__receipt { bottom: 132px; } }
+@media (max-width: 768px) { .re__receipt { bottom: var(--mobile-footer-space); } }
 </style>

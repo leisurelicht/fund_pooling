@@ -4,11 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 
 import RecordEntry from '@/components/entry/RecordEntry.vue'
 import AppTopbar from '@/components/app/AppTopbar.vue'
+import BottomTabBar from '@/components/app/BottomTabBar.vue'
 import ErrorBanner from '@/components/shared/ErrorBanner.vue'
 import { logout, session } from '@/auth/session'
 import { setupAppearance } from '@/composables/useAppearance'
+import { useMobile } from '@/composables/useMobile'
 
 onBeforeMount(setupAppearance)
+const mobile = useMobile()
 const route = useRoute()
 const router = useRouter()
 const showChrome = computed(() => !route.meta.public && route.meta.bare !== true)
@@ -34,7 +37,7 @@ async function handleLogout() {
 
 <template>
   <div v-if="showChrome && session.user" :key="session.user.id" class="app-layout">
-    <AppTopbar :logging-out="loggingOut" @logout="handleLogout" />
+    <AppTopbar :mobile="mobile" :logging-out="loggingOut" @logout="handleLogout" />
     <RecordEntry />
     <main class="app-main">
       <ErrorBanner class="logout-error" :message="logoutError" @dismiss="logoutError = ''">
@@ -42,6 +45,7 @@ async function handleLogout() {
       </ErrorBanner>
       <router-view />
     </main>
+    <BottomTabBar v-if="mobile" />
   </div>
   <div v-else-if="isBare" class="app-bare">
     <router-view />

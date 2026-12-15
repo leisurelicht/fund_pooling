@@ -69,7 +69,7 @@ function closeDialog() {
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .settings { margin-inline: -24px; padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
+  .settings { margin-inline: -24px; }
   .panel { padding: 16px 12px; }
 }
 </style>

@@ -111,6 +111,20 @@ code {
   min-width: 0;
 }
 
+@media (max-width: 768px) {
+  /* 记账按钮挂在 body 下，和底栏、内容区共用留白，避免挡住末行操作。 */
+  :root {
+    --bottom-tabs-height: calc(56px + env(safe-area-inset-bottom, 0px));
+    --entry-bottom: calc(var(--bottom-tabs-height) + 20px);
+    --entry-size: 48px;
+    --mobile-footer-space: calc(var(--entry-bottom) + var(--entry-size) + 8px);
+  }
+
+  .app-main {
+    padding-bottom: var(--mobile-footer-space);
+  }
+}
+
 .page {
   max-width: 1280px;
   margin: 0 auto;

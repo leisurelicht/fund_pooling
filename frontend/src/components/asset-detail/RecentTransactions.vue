@@ -71,8 +71,8 @@ a { display: block; width: fit-content; margin: 4px 0 0 auto; padding: 8px 0; co
   .number { text-align: left; }
   .number::before { content: attr(data-label); display: block; color: var(--text-muted); font-size: 12px; }
 }
-@media (max-width: 640px) {
-  .recent { margin-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+@media (max-width: 768px) {
+  .recent { margin-bottom: 0; }
 }
 @media (max-width: 440px) {
   tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }

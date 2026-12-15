@@ -267,8 +267,4 @@ h2 { margin: 0; color: var(--text-strong); font-size: 24px; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
 .sip-error { margin-bottom: 12px; color: var(--error); }
-@media (max-width: 640px) {
-  /* 与主内容已有的 40px 底部留白合并，末张卡片和分页可滚到记一笔按钮上方。 */
-  .page { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
-}
 </style>
