@@ -1,0 +1,54 @@
+import type { AssetType, Currency, Market, PriceKind } from './common'
+import type { Position } from './positions'
+import type { Transaction } from './transactions'
+
+export interface Asset {
+  code: string
+  name: string
+  type: AssetType
+  currency: Currency
+  market: Market
+  is_listed: boolean
+  manager?: string | null
+  risk_level?: string | null
+  status: 'normal' | 'liquidated' | 'suspended'
+}
+
+export interface AssetPrice {
+  date: string
+  kind: PriceKind
+  price: string
+  source: 'auto' | 'manual'
+}
+
+export interface AssetTotals {
+  shares: string
+  remaining_cost: string | null
+  market_value: string | null
+  holding_gain: string | null
+  holding_gain_pct: string | null
+  total_gain: string | null
+  cumulative_gain_pct: string | null
+  missing_price: number
+  missing_fx: number
+}
+
+export interface AssetDetail extends Asset {
+  manager: string
+  risk_level: string
+  prices: Record<PriceKind, AssetPrice[]>
+  holdings: (Position & { channel_id: number; channel_name: string })[] | null
+  totals: AssetTotals | null
+  recent_transactions: Transaction[]
+  annualized_return: string | null
+}
+
+export interface SyncResult {
+  price: {
+    success: number
+    failed: number
+    failures: { code: string; kind: string; date: string; reason: string }[]
+  }
+  fx: { success: number; failed: number }
+  as_of: string
+}
