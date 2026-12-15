@@ -32,7 +32,7 @@ from portfolio.models import (
     Transaction,
     UserSettings,
 )
-from portfolio.tests.test_transaction_confirm import ConfirmationBook
+from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
 def run_day(day: date) -> str:

@@ -16,7 +16,7 @@ from rest_framework.test import APIClient
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.snapshots import settle_day
 from portfolio.models import AssetPrice, DailySnapshot, SIPPlan, Transaction
-from portfolio.tests.test_transaction_confirm import ConfirmationBook
+from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
 class TransactionDetailTests(ConfirmationBook, TransactionTestCase):

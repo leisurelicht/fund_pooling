@@ -24,7 +24,7 @@ from portfolio.models import (
     SIPStatusChange,
     Transaction,
 )
-from portfolio.tests.test_transaction_confirm import ConfirmationBook
+from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
 class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
