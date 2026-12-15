@@ -17,13 +17,13 @@ from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
 from portfolio.domain.position import replay_balances
 from portfolio.models import RedemptionReceipt, SIPStatusChange, Transaction
 from portfolio.serializers import (
-    SIPPlanFilterSerializer,
+    AssetChannelFilterSerializer,
     SnapshotRangeDateField,
     TransactionRowSerializer,
 )
 
 
-class TransactionFilters(SIPPlanFilterSerializer):
+class TransactionFilters(AssetChannelFilterSerializer):
     """Inclusive trade dates, exact book dimensions and a two-leg transfer filter."""
 
     type = serializers.ChoiceField(choices=[*Transaction.Type.values, "transfer"], required=False)
@@ -38,7 +38,9 @@ class TransactionFilters(SIPPlanFilterSerializer):
     )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        """Reject a reversed interval before applying it to the ledger."""
+        """Reject unsupported plan lookups and reversed date intervals."""
+        if "create_request_id" in self.initial_data:
+            raise serializers.ValidationError({"create_request_id": "该筛选仅用于定投计划"})
         if attrs.get("date_from", date.min) > attrs.get("date_to", date.max):
             raise serializers.ValidationError({"date_to": "结束日期不能早于开始日期"})
         return attrs

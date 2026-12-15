@@ -312,11 +312,16 @@ class SnapshotSerializer(serializers.ModelSerializer[DailySnapshot]):
         )
 
 
-class SIPPlanFilterSerializer(serializers.Serializer[Any]):
-    """补记录入按资产和渠道筛选。保存后可按 ID 打开卡片所在页。"""
+class AssetChannelFilterSerializer(serializers.Serializer[Any]):
+    """交易和定投计划共同支持的资产与渠道筛选。"""
 
     asset_code = serializers.CharField(required=False, max_length=8)
     channel_id = serializers.IntegerField(required=False, min_value=1)
+
+
+class SIPPlanFilterSerializer(AssetChannelFilterSerializer):
+    """定投计划还可以按创建请求键核对回执。"""
+
     create_request_id = serializers.UUIDField(required=False)
 
 

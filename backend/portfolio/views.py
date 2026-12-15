@@ -640,6 +640,14 @@ class SIPPlanPagination(LedgerPagination):
         return result
 
 
+@extend_schema_view(
+    get=extend_schema(
+        parameters=[
+            SIPPlanFilterSerializer,
+            OpenApiParameter("locate", int, description="定位计划所在页"),
+        ]
+    )
+)
 class SIPPlanListView(generics.ListAPIView[Any]):
     """定投计划列表，包括可补记历史扣款的已暂停和已结束计划。"""
 
@@ -661,12 +669,6 @@ class SIPPlanListView(generics.ListAPIView[Any]):
             plans = plans.filter(create_request_id=key)
         return plans
 
-    @extend_schema(
-        parameters=[
-            SIPPlanFilterSerializer,
-            OpenApiParameter("locate", int, description="定位计划所在页"),
-        ]
-    )
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """对全部匹配计划按状态、实际下次扣款日和 ID 稳定排序后分页。"""
         today = timezone.localdate(timezone=SHANGHAI)
