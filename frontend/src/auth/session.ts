@@ -46,12 +46,9 @@ export async function login(identifier: string, password: string): Promise<void>
 }
 
 export async function logout(): Promise<void> {
-  try {
-    await logoutApi()
-  } finally {
-    session.user = null
-    session.loaded = true
-  }
+  await logoutApi()
+  session.user = null
+  session.loaded = true
 }
 
 export async function loginWithApple(
