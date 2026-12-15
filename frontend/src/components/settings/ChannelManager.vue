@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/api/client'
-import { createChannel, fetchChannels } from '@/api/portfolio'
+import { createChannel, fetchChannels, updateChannel } from '@/api/portfolio'
 import type { Channel, Paginated } from '@/types/portfolio'
 
 const types: Record<Channel['type'], string> = {
@@ -12,7 +12,9 @@ const page = ref(1)
 const loading = ref(false)
 const loadError = ref('')
 const notice = ref('')
+const actionError = ref('')
 const savedId = ref<number | null>(null)
+const editing = ref<Channel | null>(null)
 const modal = useTemplateRef('modal')
 const name = ref('')
 const type = ref<Channel['type']>('third_party')
@@ -27,7 +29,7 @@ async function load(target: number) {
   loadError.value = ''
   page.value = target
   try {
-    // 新建后按服务端排序找回该行，同名渠道通过 ID 区分。
+    // 新建、改名、默认变更都可能跨页，同名渠道通过 ID 区分。
     while (active) {
       const data = await fetchChannels({
         page: String(page.value), page_size: '10', include_archived: '1',
@@ -54,14 +56,24 @@ async function load(target: number) {
 
 function changePage(target: number) {
   savedId.value = null
-  notice.value = ''
+  notice.value = actionError.value = ''
   void load(target)
 }
 
-function open() {
-  name.value = formError.value = ''
+async function open(channel: Channel | null = null) {
+  editing.value = channel
+  name.value = channel?.name ?? ''
+  formError.value = ''
   type.value = 'third_party'
+  await nextTick()
   modal.value?.showModal()
+}
+
+async function refresh(channel: Channel, message: string) {
+  actionError.value = ''
+  notice.value = message
+  savedId.value = channel.id
+  await load(1)
 }
 
 async function save() {
@@ -69,20 +81,43 @@ async function save() {
   busy.value = true
   formError.value = ''
   try {
-    const channel = await createChannel({ name: name.value.trim(), type: type.value })
+    const channel = editing.value
+      ? await updateChannel(editing.value.id, { name: name.value.trim() })
+      : await createChannel({ name: name.value.trim(), type: type.value })
     if (!active) return
     modal.value?.close()
-    notice.value = `已新建「${channel.name}」`
-    savedId.value = channel.id
-    await load(1)
+    await refresh(channel, `${editing.value ? '已改名为' : '已新建'}「${channel.name}」`)
   } catch (error) {
     if (error instanceof ApiError && error.status < 500) {
       formError.value = error.message
+      if (error.status === 404) changePage(1)
     } else {
       // 同名渠道允许重复新建，连接中断时不能自动重发。
-      formError.value = '未收到新建结果，请先关闭窗口核对渠道列表，避免重复新建。'
+      formError.value = editing.value ? '未收到改名结果，请先关闭窗口核对渠道列表。'
+        : '未收到新建结果，请先关闭窗口核对渠道列表，避免重复新建。'
       changePage(1)
     }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function changeStatus(channel: Channel, action: 'default' | 'archive') {
+  if (busy.value || loading.value) return
+  const makeDefault = action === 'default'
+  if (makeDefault && (channel.is_archived || channel.is_default)) return
+  busy.value = true
+  actionError.value = notice.value = ''
+  try {
+    const changed = await updateChannel(channel.id, makeDefault
+      ? { is_default: true } : { is_archived: !channel.is_archived })
+    const state = makeDefault ? '已设为默认' : changed.is_archived ? '已归档' : '已取消归档'
+    await refresh(changed, `「${changed.name}」${state}`)
+  } catch (error) {
+    actionError.value = error instanceof ApiError && error.status < 500
+      ? error.message : '未收到操作结果，请先核对渠道列表。'
+    savedId.value = null
+    await load(page.value)
   } finally {
     busy.value = false
   }
@@ -99,9 +134,10 @@ onBeforeUnmount(() => { active = false })
         <h3 id="channel-title">渠道管理</h3>
         <span v-if="result && !loadError && !loading">{{ result.count }} 个渠道</span>
       </div>
-      <button type="button" class="primary-button" :disabled="loading || busy" @click="open">+ 新建渠道</button>
+      <button type="button" class="primary-button" :disabled="loading || busy" @click="open()">+ 新建渠道</button>
     </header>
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <p v-if="actionError" role="alert">{{ actionError }}</p>
     <p v-if="loading" role="status">正在加载渠道…</p>
     <p v-else-if="loadError" role="alert">
       {{ loadError }} <button type="button" class="ghost-button" @click="load(page)">重试</button>
@@ -120,24 +156,33 @@ onBeforeUnmount(() => { active = false })
               <td>{{ types[channel.type] }}</td>
               <td><span v-if="channel.is_default" class="badge">默认</span></td>
               <td>{{ channel.is_archived ? '已归档' : '使用中' }}</td>
-              <td>—</td>
+              <td class="operations">
+                <div>
+                  <button type="button" :disabled="busy" @click="open(channel)">改名</button>
+                  <button v-if="!channel.is_default && !channel.is_archived" type="button" :disabled="busy"
+                          @click="changeStatus(channel, 'default')">设为默认</button>
+                  <button type="button" :disabled="busy" @click="changeStatus(channel, 'archive')">
+                    {{ channel.is_archived ? '取消归档' : '归档' }}
+                  </button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
         <nav v-if="result.next || result.previous" aria-label="渠道分页">
-          <button type="button" class="ghost-button" :disabled="!result.previous" @click="changePage(page - 1)">上一页</button>
+          <button type="button" class="ghost-button" :disabled="busy || !result.previous" @click="changePage(page - 1)">上一页</button>
           <span>第 {{ page }} 页</span>
-          <button type="button" class="ghost-button" :disabled="!result.next" @click="changePage(page + 1)">下一页</button>
+          <button type="button" class="ghost-button" :disabled="busy || !result.next" @click="changePage(page + 1)">下一页</button>
         </nav>
       </template>
     </template>
     <dialog ref="modal" aria-labelledby="channel-create" @cancel="busy && $event.preventDefault()">
       <form @submit.prevent="save">
-        <h3 id="channel-create">新建渠道</h3>
+        <h3 id="channel-create">{{ editing ? '修改渠道名称' : '新建渠道' }}</h3>
         <label class="field">渠道名称
           <input v-model="name" class="field__input" required autofocus :disabled="busy" placeholder="例如支付宝" />
         </label>
-        <label class="field">渠道类型
+        <label v-if="!editing" class="field">渠道类型
           <select v-model="type" class="field__input" :disabled="busy">
             <option v-for="(label, value) in types" :key="value" :value="value">{{ label }}</option>
           </select>
@@ -170,6 +215,14 @@ table { width: 100%; border-spacing: 0; font-size: 13px; color: var(--text-stron
 th, td { padding: 10px 6px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
 th { color: var(--text-muted); background: var(--surface-muted); font-weight: 500; }
 .name { width: 100%; white-space: normal; }
+.operations { padding-block: 4px; }
+.operations div { display: flex; gap: 8px; align-items: center; }
+.operations button {
+  padding: 7px 2px; font: inherit; color: var(--accent); cursor: pointer;
+  border: 0; border-radius: 6px; background: none;
+}
+.operations button:hover { background: var(--accent-soft); }
+.operations button:disabled { opacity: 0.6; cursor: not-allowed; }
 .saved { background: var(--accent-soft); }
 .badge { padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
 nav { justify-content: center; margin-top: 14px; }
@@ -182,9 +235,15 @@ dialog::backdrop { background: rgb(15 23 42 / 45%); }
 .field { margin-top: 12px; }
 .field__input { min-width: 0; }
 footer { justify-content: flex-end; margin-top: 20px; }
-@media (max-width: 480px) {
-  table { font-size: 12px; }
-  th, td { padding: 10px 3px; }
+@media (max-width: 520px) {
+  table, thead, tbody { display: block; }
+  tr { display: grid; grid-template-columns: minmax(0, 1fr) 6em 3.5em 4em; }
+  th:last-child { display: none; }
+  th, td { padding: 8px 3px; }
+  td:not(.operations) { border: 0; }
+  .operations { grid-column: 1 / -1; padding-top: 0; }
+  .operations div { justify-content: flex-end; gap: 14px; }
+  .operations button { padding: 9px 4px; }
   .ghost-button, .primary-button { padding: 9px 10px; }
 }
 </style>

@@ -174,6 +174,49 @@ class ChannelApiTests(TestCase):
         self.assertFalse(Channel.objects.get(pk=first["id"]).is_default)
         self.assertTrue(Channel.objects.get(pk=second["id"]).is_default)
 
+    def test_rename_archive_and_restore_keep_ledger_reference(self) -> None:
+        """改名不改变渠道 ID，归档后流水仍能显示，恢复后不会抢走已有默认。"""
+        first = self.create_channel("支付宝")
+        second = self.create_channel("天天基金")
+        order = Transaction.objects.create(
+            user=self.user,
+            channel_id=first["id"],
+            asset=Asset.objects.create(code="A", name="测试基金", type="mix"),
+            type="buy",
+            venue="otc",
+            trade_date=dt.date(2026, 12, 1),
+            amount=Decimal("100"),
+        )
+        renamed = self.patch_channel(first["id"], {"name": "支付宝基金"})
+        self.assertEqual(renamed.json(), {**first, "name": "支付宝基金"})
+        self.assertEqual(self.patch_channel(first["id"], {"name": " "}).status_code, 400)
+        self.assertEqual(self.patch_channel(second["id"], {"is_default": True}).status_code, 200)
+        archived = self.patch_channel(first["id"], {"is_archived": True})
+        self.assertTrue(archived.json()["is_archived"])
+        active = self.client.get(self.list_url, {"include_archived": "0"}).json()["results"]
+        self.assertEqual(active, [{**second, "is_default": True}])
+        history = self.client.get(reverse("portfolio:transaction-create")).json()["results"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["id"], order.id)
+        self.assertEqual(history[0]["channel_id"], first["id"])
+        self.assertEqual(history[0]["channel_name"], "支付宝基金")
+        restored = self.patch_channel(first["id"], {"is_archived": False})
+        self.assertEqual(restored.json(), {**renamed.json(), "is_default": False})
+        self.assertTrue(Channel.objects.get(pk=second["id"]).is_default)
+
+    def test_channel_patch_cannot_modify_another_book(self) -> None:
+        """拒绝跨账本改名、设默认和归档，两个账本的默认渠道都保持不变。"""
+        first = self.create_channel("支付宝")
+        other = User.objects.create_user("other", email="other@example.com")
+        outside = Channel.objects.create(user=other, name="支付宝", type="bank", is_default=True)
+        for change in ({"name": "其他"}, {"is_default": True}, {"is_archived": True}):
+            self.assertEqual(self.patch_channel(outside.pk, change).status_code, 404)
+        outside.refresh_from_db()
+        self.assertEqual(outside.name, "支付宝")
+        self.assertFalse(outside.is_archived)
+        self.assertTrue(outside.is_default)
+        self.assertTrue(Channel.objects.get(pk=first["id"]).is_default)
+
     def test_archive_via_patch(self) -> None:
         """归档可以通过 PATCH 切换。"""
         channel = self.create_channel("支付宝")

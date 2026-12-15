@@ -15,10 +15,10 @@ export async function createChannel(
 }
 
 export async function updateChannel(
-  _id: number,
-  _payload: Record<string, unknown>,
+  id: number,
+  data: Partial<Pick<Channel, 'name' | 'is_default' | 'is_archived'>>,
 ): Promise<Channel> {
-  return request(`/portfolio/channels/${_id}/`, { method: 'PATCH', body: JSON.stringify(_payload) })
+  return request(`/portfolio/channels/${id}/`, { method: 'PATCH', body: JSON.stringify(data) })
 }
 
 export async function deleteChannel(_id: number): Promise<void> {

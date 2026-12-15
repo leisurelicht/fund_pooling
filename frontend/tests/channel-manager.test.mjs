@@ -106,3 +106,96 @@ test('新建拒绝时显示字段错误，结果不明时提示先核对并仅�
   assert.deepEqual(calls, ['POST', 'POST', 'GET'])
   assert.deepEqual(form.result.value.results, [first])
 })
+
+test('默认与归档操作互斥，已归档只能改名或取消归档', async t => {
+  const { html } = await setup(t, null, page([first, second, archived]))
+  const [a, b, c] = html.match(/<tr[^>]*>.*?<\/tr>/gs).slice(1)
+  assert.match(a, /改名.*归档/s)
+  assert.doesNotMatch(a, /设为默认|取消归档/)
+  assert.match(b, /改名.*设为默认.*归档/s)
+  assert.match(c, /改名.*取消归档/s)
+  assert.doesNotMatch(c, /设为默认/)
+})
+
+test('改名只提交名称并定位新页，设默认后回首页，归档顺延以重新读取的列表为准', async t => {
+  const renamed = { ...second, name: '证券' }
+  const current = { ...renamed, is_default: true }
+  const old = { ...first, is_default: false }
+  const inactive = { ...renamed, is_archived: true }
+  const changes = []
+  const reads = []
+  const responses = [renamed, current, inactive, renamed]
+  const pages = [page([first], '/?page=2'), page([renamed]), page([current, old]),
+    page([first, inactive]), page([first, renamed])]
+  const { form } = await setup(t, (url, { method, body, headers }) => {
+    if (method === 'PATCH') {
+      assert.match(url.pathname, /\/channels\/2\/$/)
+      assert.equal(headers.get('X-CSRFToken'), 'test')
+      changes.push(JSON.parse(body))
+      return Response.json(responses.shift())
+    }
+    reads.push(url.searchParams.get('page'))
+    return Response.json(pages.shift())
+  }, page([first, second]))
+  await form.open(second)
+  assert.equal(form.name.value, second.name)
+  form.name.value = ' 证券 '
+  await form.save()
+  assert.equal(form.page.value, 2)
+  assert.deepEqual(form.result.value.results, [renamed])
+  await Promise.all([form.changeStatus(renamed, 'default'), form.changeStatus(renamed, 'archive')])
+  assert.equal(form.page.value, 1)
+  assert.deepEqual(form.result.value.results, [current, old])
+  await form.changeStatus(current, 'archive')
+  assert.deepEqual(form.result.value.results, [first, inactive])
+  await form.changeStatus(inactive, 'default')
+  await form.changeStatus(inactive, 'archive')
+  assert.deepEqual(form.result.value.results, [first, renamed])
+  assert.deepEqual(changes, [
+    { name: '证券' }, { is_default: true }, { is_archived: true }, { is_archived: false },
+  ])
+  assert.deepEqual(reads, ['1', '2', '1', '1', '1'])
+})
+
+test('状态变更被拒后显示原因，网络中断后重新读取实际状态', async t => {
+  const inactive = { ...second, is_archived: true }
+  let writes = 0
+  const { form } = await setup(t, (_, { method }) => {
+    if (method === 'PATCH') {
+      if (++writes === 1) return Response.json({ is_default: ['请先取消归档'] }, { status: 400 })
+      throw new Error('连接中断')
+    }
+    return Response.json(page([first, writes === 1 ? inactive : second]))
+  })
+  await form.changeStatus(second, 'default')
+  assert.equal(form.actionError.value, '请先取消归档')
+  assert.deepEqual(form.result.value.results, [first, inactive])
+  await form.changeStatus(inactive, 'archive')
+  assert.match(form.actionError.value, /核对/)
+  assert.deepEqual(form.result.value.results, [first, second])
+  assert.equal(writes, 2)
+})
+
+test('普通录入只显示未归档项，补记入口只显示归档项，均读取全部分页', async t => {
+  const { default: Dropdown } = await server.ssrLoadModule('/src/components/shared/ChannelDropdown.vue')
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    const params = new URL(path, 'http://local').searchParams
+    requests.push([params.get('include_archived'), params.get('page')])
+    return Response.json(params.get('page') === '1'
+      ? page([first], '/?page=2') : page([second, archived]))
+  })
+  for (const archivedOnly of [false, true]) {
+    const html = await renderToString(h({
+      ...Dropdown,
+      async setup(props, ctx) {
+        const state = Dropdown.setup(props, ctx)
+        await state.load()
+        return state
+      },
+    }, { archivedOnly }))
+    assert.deepEqual(html.match(/<option value="\d+"/g), archivedOnly
+      ? ['<option value="3"'] : ['<option value="1"', '<option value="2"'])
+  }
+  assert.deepEqual(requests, [['0', '1'], ['0', '2'], ['1', '1'], ['1', '2']])
+})

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createSSRApp } from 'vue'
+import { createSSRApp, effectScope } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter, routerKey } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
@@ -79,6 +79,48 @@ test('买入回执丢失后不能用修改后的金额提交，原样重试复�
   assert.deepEqual(ledgerReceipt.value, { id: 1, amount: '500' })
   assert.equal(entry.pending.value, null)
   assert.equal(entry.show.value, false)
+})
+
+test('已归档渠道仅能显式补记原计划，切回普通录入及切换场所同步清除旧渠道和计划', async t => {
+  const { useRecordEntry } = await server.ssrLoadModule('/src/composables/useRecordEntry.ts')
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const posts = []
+  mockPost(t, async (_, options) => {
+    posts.push(JSON.parse(options.body))
+    return Response.json({ id: 3 })
+  })
+  const entry = scope.run(() => useRecordEntry(() => {}))
+  entry.open()
+  entry.type.value = 'buy'
+  const form = entry.form
+  const archived = { id: 2, is_archived: true }
+  form.asset = { code: 'F', is_listed: true, currency: 'CNY' }
+  form.amount = '300'
+  form.channel = archived
+  form.sip_plan_id = 22
+  await entry.submit()
+  form.archivedDeduction = true
+  assert.equal(form.channel, null)
+  assert.equal(form.sip_plan_id, null)
+  form.channel = archived
+  await entry.submit()
+  assert.deepEqual(posts, [])
+  form.sip_plan_id = 22
+  await entry.submit()
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].channel_id, 2)
+  assert.equal(posts[0].sip_plan_id, 22)
+  form.archivedDeduction = false
+  assert.equal(form.channel, null)
+  assert.equal(form.sip_plan_id, null)
+  form.archivedDeduction = true
+  form.channel = archived
+  form.sip_plan_id = 22
+  form.venue = 'exchange'
+  assert.equal(form.archivedDeduction, false)
+  assert.equal(form.channel, null)
+  assert.equal(form.sip_plan_id, null)
 })
 
 test('分红及转移遇到 503 保留原请求，重试被限流后仍不能修改原内容', async () => {

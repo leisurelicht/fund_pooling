@@ -4,7 +4,7 @@ import { useSIPPlans } from '@/composables/useSIPPlans'
 import type { SIPPlan } from '@/types/portfolio'
 import { frequencyLabel, statusLabel } from './planDisplay'
 
-const props = defineProps<{ assetCode: string; channelId: number }>()
+const props = defineProps<{ assetCode: string; channelId: number; required?: boolean }>()
 const planId = defineModel<number | null>({ required: true })
 const { result, page, loading, error, load, retry } = useSIPPlans(() => ({
   asset_code: props.assetCode, channel_id: props.channelId,
@@ -25,9 +25,9 @@ function choose(event: Event) {
 
 <template>
   <div class="sip-picker">
-    <label for="re-plan">关联定投计划（选填）</label>
-    <select id="re-plan" name="sip_plan_id" :value="planId ?? ''" :disabled="loading" @change="choose">
-      <option value="">不关联定投计划</option>
+    <label for="re-plan">关联定投计划（{{ required ? '必填' : '选填' }}）</label>
+    <select id="re-plan" name="sip_plan_id" :value="planId ?? ''" :required="required" :disabled="loading" @change="choose">
+      <option value="">{{ required ? '选择原定投计划' : '不关联定投计划' }}</option>
       <option v-for="p in options" :key="p.id" :value="p.id">
         #{{ p.id }} · {{ statusLabel[p.status] }} · {{ frequencyLabel(p) }} {{ p.amount }} {{ p.currency }} · {{ p.start_date }} 起
       </option>

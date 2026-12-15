@@ -6,10 +6,10 @@ import { fetchChannels } from '@/api/portfolio'
 const props = withDefaults(defineProps<{
   inputId?: string
   modelValue?: number | null
-  includeArchived?: boolean
+  archivedOnly?: boolean
 }>(), {
   modelValue: null,
-  includeArchived: false,
+  archivedOnly: false,
 })
 
 const emit = defineEmits<{
@@ -38,14 +38,14 @@ async function load() {
     let page = 1
     while (true) {
       const data = await fetchChannels({
-        include_archived: props.includeArchived ? '1' : '0', page: String(page),
+        include_archived: props.archivedOnly ? '1' : '0', page: String(page),
       })
+      if (!active) return
       choices.push(...data.results)
       if (!data.next) break
       page++
     }
-    if (!active) return
-    channels.value = choices.filter(ch => props.includeArchived || !ch.is_archived)
+    channels.value = choices.filter(ch => ch.is_archived === props.archivedOnly)
     if (props.modelValue != null) select(props.modelValue)
   } catch {
     error.value = '渠道加载失败。'
@@ -64,12 +64,13 @@ onMounted(load)
     :disabled="loading"
     @change="select(Number(($event.target as HTMLSelectElement).value))"
   >
-    <option value="" disabled>选择渠道</option>
+    <option value="" disabled>{{ archivedOnly ? '选择已归档渠道' : '选择渠道' }}</option>
     <option v-for="ch in channels" :key="ch.id" :value="ch.id">
       {{ ch.name }}{{ ch.is_default ? '（默认）' : '' }}{{ ch.is_archived ? '（已归档）' : '' }}
     </option>
   </select>
   <p v-if="error" role="alert">{{ error }} <button type="button" @click="load">重试</button></p>
+  <p v-else-if="archivedOnly && !loading && !channels.length" role="status">暂无已归档渠道。</p>
 </template>
 
 <style scoped>

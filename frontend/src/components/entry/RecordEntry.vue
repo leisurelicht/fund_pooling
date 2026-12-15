@@ -100,13 +100,18 @@ function saved(row: Transaction) {
               </div>
               <div class="re__field">
                 <label for="re-channel">渠道</label>
-                <ChannelDropdown :key="String(otcBuy)" :model-value="form.channel?.id" @select="form.channel = $event" input-id="re-channel" :include-archived="otcBuy" />
+                <ChannelDropdown :key="String(form.archivedDeduction)" :model-value="form.channel?.id"
+                  @select="form.channel = $event" input-id="re-channel" :archived-only="form.archivedDeduction" />
+                <label v-if="otcBuy" class="re__radio">
+                  <input v-model="form.archivedDeduction" type="checkbox" />补记已归档渠道的定投实扣
+                </label>
               </div>
               <label>{{ otcBuy ? '实际扣款日' : otcSell ? '申请日期' : '交易日期' }}
                 <input v-model="form.trade_date" class="re__input" type="date" :max="today" required />
               </label>
               <SIPPlanSelect v-if="otcBuy && form.asset && form.channel?.id" :key="`${form.asset.code}-${form.channel?.id}`"
-                v-model="form.sip_plan_id" :asset-code="form.asset.code" :channel-id="form.channel?.id" />
+                v-model="form.sip_plan_id" :asset-code="form.asset.code" :channel-id="form.channel?.id"
+                :required="form.archivedDeduction" />
               <label>{{ isOpening ? '累计成本' : otcBuy ? '实付金额（含申购费）' : type === 'buy' ? '实付金额（含手续费）' : '成交毛额' }}（{{ currency || '原币' }}）
                 <input v-model="form.amount" class="re__input" inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?"
                   :required="isOpening || otcBuy || (form.venue === 'exchange' && !form.shares)" />

@@ -11,6 +11,7 @@ type EntryKind = 'buy' | 'sell' | 'opening_balance' | HoldingAction | ''
 function emptyForm() {
   return {
     asset: null as Asset | null, channel: null as Channel | null, sip_plan_id: null as number | null,
+    archivedDeduction: false,
     venue: 'otc' as Venue, trade_date: shanghaiDate(), amount: '', shares: '', nav: '', fee: '',
     fx_rate: '', realized_gain: '', effective_application_date: '', submitted_at: '', notes: '',
   }
@@ -34,13 +35,23 @@ export function useRecordEntry(onSaved: (row: Transaction) => void) {
   const isOpening = computed(() => type.value === 'opening_balance')
   const otcBuy = computed(() => type.value === 'buy' && form.venue === 'otc')
   const otcSell = computed(() => type.value === 'sell' && form.venue === 'otc')
-  const channelRestriction = computed(() => form.channel?.is_archived && !(otcBuy.value && form.sip_plan_id)
-    ? '归档渠道只可补记原计划的实扣。请选择匹配的定投计划，或更换渠道。' : '')
+  const channelRestriction = computed(() => {
+    if (!form.channel) return ''
+    if (form.archivedDeduction || form.channel.is_archived) {
+      if (!otcBuy.value || !form.archivedDeduction || !form.channel.is_archived || !form.sip_plan_id) {
+        return '归档渠道只可补记原计划的实扣。请选择匹配的定投计划，或更换渠道。'
+      }
+    }
+    return ''
+  })
   const available = computed(() => holdings.value.find(row =>
     row.asset_code === form.asset?.code && row.channel_id === form.channel?.id && row.venue === form.venue,
   )?.available_shares ?? '0.0000')
 
   watch(type, () => { Object.assign(form, emptyForm()); error.value = '' }, { flush: 'sync' })
+  // 退出历史补记时同步清除旧渠道和计划，不能等切换后的渠道列表返回。
+  watch(otcBuy, enabled => { if (!enabled) form.archivedDeduction = false }, { flush: 'sync' })
+  watch(() => form.archivedDeduction, () => { form.channel = null }, { flush: 'sync' })
   watch(() => [form.asset?.code, form.channel?.id, form.venue], () => { form.sip_plan_id = null }, { flush: 'sync' })
   watch(() => form.asset, asset => { if (!asset?.is_listed) form.venue = 'otc' })
   function editRate(value: string) {
