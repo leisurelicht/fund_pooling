@@ -104,6 +104,43 @@ test('总览按渠道翻页，返回时等摘要和持仓渲染后恢复筛选�
   assert.equal(window.scrollY, 123)
 })
 
+for (const disabled of [false, true]) {
+  test(`总览先还原指标条展开状态再定位，独立历史项与用户不串用（存储${disabled ? '禁用' : '可用'}）`, async t => {
+    const { state, router, enterDetail } = await mountList(t, '/', { disabled })
+    const panels = () => [state.home.showMore.value, state.home.showReturnBasis.value]
+    assert.deepEqual(panels(), [false, false])
+    state.home.showMore.value = true
+    state.home.showReturnBasis.value = true
+    window.scrollY = 950
+    await enterDetail()
+    state.summaryReady.value = false
+    router.back()
+    await settle()
+    assert.deepEqual(panels(), [true, true])
+    assert.equal(window.scrollY, 0)
+    state.summaryReady.value = true
+    await nextTick()
+    assert.equal(window.scrollY, 950)
+    state.home.showMore.value = false
+    await enterDetail()
+    await router.push('/')
+    await settle()
+    assert.deepEqual(panels(), [false, false])
+    router.back()
+    await settle()
+    router.back()
+    await settle()
+    // 禁用存储时仅保留最近离开的页面。
+    if (!disabled) assert.deepEqual(panels(), [false, true])
+    state.home.showMore.value = true
+    await enterDetail()
+    session.user = { id: 12 }
+    router.back()
+    await settle()
+    assert.deepEqual(panels(), [false, false])
+  })
+}
+
 test('交易浏览器后退保留特殊代码与组合筛选，待确认和流水分页、表格滚动互相独立', async t => {
   let delayed
   const { state, router, enterDetail } = await mountList(t, '/transactions?asset=A%2FB%0A%2B&source=sip&type=buy&status=confirmed&venue=otc&channel_id=12&date_from=2026-01-01&date_to=2026-12-15&ordering=-amount&page=3', {

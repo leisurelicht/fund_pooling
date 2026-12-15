@@ -9,10 +9,10 @@ const router = useRouter()
 const { summary, loading, error, refresh } = useSummary()
 defineExpose({ refresh, loading })
 const mobile = useMobile()
-const showMore = ref(false)
+const showMore = defineModel<boolean>('showMore', { default: false })
 const extraId = useId()
 const collapsed = computed(() => mobile.value && !showMore.value)
-const showReturnBasis = ref(false)
+const showReturnBasis = defineModel<boolean>('showReturnBasis', { default: false })
 const returnBasisId = useId()
 
 /** 上次成功刷新的时刻，用于展示「上次刷新 HH:MM」。 */
@@ -191,8 +191,9 @@ function goSettings(): void {
           </div>
         </div>
       </template>
+      <!-- 原生 hidden 随正文同步更新，使慢到的指标说明在恢复滚动前就占据正确高度。 -->
       <p
-        v-show="showReturnBasis && summary?.total_gain_pct != null"
+        :hidden="!showReturnBasis || summary?.total_gain_pct == null"
         :id="returnBasisId"
         class="strip__basis"
       >

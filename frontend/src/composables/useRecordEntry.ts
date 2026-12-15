@@ -1,10 +1,13 @@
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch, type InjectionKey } from 'vue'
 import { createTransaction, fetchEntryRate, fetchHoldingOptions } from '@/api/portfolio'
 import type { Asset, Channel, HoldingAction, HoldingOption, Transaction, Venue } from '@/types/portfolio'
 import { shanghaiDate } from '@/utils/date'
 import { createRequestId } from '@/utils/requestId'
 import { tradePreview } from '@/utils/tradePreview'
 import { useEntrySubmission } from './useEntrySubmission'
+
+/** 页面工具栏与全局浮动按钮打开同一个录入窗口。 */
+export const openEntryKey: InjectionKey<() => void> = Symbol('openRecordEntry')
 
 type EntryKind = 'buy' | 'sell' | 'opening_balance' | HoldingAction | ''
 

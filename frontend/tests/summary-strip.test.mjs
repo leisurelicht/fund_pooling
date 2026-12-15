@@ -59,6 +59,21 @@ test('窄屏首行总资产和第二行涨跌、收益始终可见，更多按�
   assert.match(expanded, /strip__extras"[^>]*aria-hidden="false".*200\.15.*100 天/)
 })
 
+test('从详情返回时，迟到的累计收益率说明随指标同步占位', async t => {
+  const render = screen(t)
+  const pending = await render(state => { state.showReturnBasis.value = true })
+  assert.match(pending, /<p\b[^>]*\bhidden\b[^>]*class="strip__basis"/)
+  const restored = await render(async state => {
+    state.showMore.value = true
+    state.showReturnBasis.value = true
+    await state.refresh()
+  })
+  assert.match(restored, /strip__more"[^>]*aria-expanded="true"/)
+  assert.match(restored, /strip__rate-toggle"[^>]*aria-expanded="true"/)
+  assert.match(restored, /<p\b[^>]*class="strip__basis"[^>]*>\s*累计收益包含/)
+  assert.doesNotMatch(restored, /<p\b[^>]*\bhidden\b/)
+})
+
 test('指标跨断点切回桌面显示全部六项，金额不丢分，百分比按十进制显示两位', async t => {
   const render = screen(t)
   const mobile = await render()

@@ -3,13 +3,11 @@ import { computed } from 'vue'
 import type { ColumnDef } from '@/composables/useColumnSettings'
 import type { PositionTotals } from '@/types/portfolio'
 import { gainClass, gainText, money } from '@/utils/numberDisplay'
+import { totalOmissions } from './positionDisplay'
 
 const props = defineProps<{ columns: ColumnDef[]; totals: PositionTotals; label: string }>()
 const hasNameColumn = computed(() => props.columns.some(col => col.key === 'asset_name'))
-const omissionLabels = computed(() => [
-  props.totals.missing_price && `${props.totals.missing_price} 行缺价未计入`,
-  props.totals.missing_fx && `${props.totals.missing_fx} 行缺汇率未计入`,
-].filter(Boolean))
+const omissionLabels = computed(() => totalOmissions(props.totals))
 const missingPctReason = computed(() => props.totals.holding_gain_pct === null
   ? '可估值持仓的剩余成本为零，无法计算持仓收益率'
   : undefined)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeMount, ref } from 'vue'
+import { computed, onBeforeMount, provide, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import RecordEntry from '@/components/entry/RecordEntry.vue'
@@ -9,8 +9,11 @@ import ErrorBanner from '@/components/shared/ErrorBanner.vue'
 import { logout, session } from '@/auth/session'
 import { setupAppearance } from '@/composables/useAppearance'
 import { useMobile } from '@/composables/useMobile'
+import { openEntryKey } from '@/composables/useRecordEntry'
 
 onBeforeMount(setupAppearance)
+const entry = useTemplateRef('entry')
+provide(openEntryKey, () => entry.value?.openEntry())
 const mobile = useMobile()
 const route = useRoute()
 const router = useRouter()
@@ -38,7 +41,7 @@ async function handleLogout() {
 <template>
   <div v-if="showChrome && session.user" :key="session.user.id" class="app-layout">
     <AppTopbar :mobile="mobile" :logging-out="loggingOut" @logout="handleLogout" />
-    <RecordEntry />
+    <RecordEntry ref="entry" />
     <main class="app-main">
       <ErrorBanner class="logout-error" :message="logoutError" @dismiss="logoutError = ''">
         <button class="ghost-button" type="button" @click="handleLogout">重试退出</button>

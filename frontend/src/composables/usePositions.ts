@@ -67,7 +67,12 @@ function sameView(a: PositionQuery, b: PositionQuery) {
 export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>, summaryReady: () => boolean) {
   const route = useRoute()
   const router = useRouter()
-  const { saved, restoreWhenReady } = useListReturn('positions', tableScroller, () => parameters(state))
+  const { saved, restoreWhenReady } = useListReturn('positions', tableScroller, () => ({
+    ...parameters(state), showMore: showMore.value, showReturnBasis: showReturnBasis.value,
+  }))
+  // 两个展开项都会改变首张持仓卡片的位置。首次渲染就恢复，避免定位后再播放展开动画。
+  const showMore = ref(saved?.showMore === true)
+  const showReturnBasis = ref(saved?.showReturnBasis === true)
   const urlFilters = ['group', 'ordering', 'include_zero', 'page'].some(key => key in route.query)
   const initial = parseQuery(urlFilters ? route.query : saved ?? {})
   const state = reactive<PositionQuery>({ ...initial })
@@ -185,6 +190,6 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>, s
 
   return {
     ...toRefs(state), positions, channelGroups, pageSize, totals, loading, error, totalCount, emptyReason,
-    hasMore, setSort, setPage, setIncludeZero, setGroupBy, retry, refresh,
+    hasMore, setSort, setPage, setIncludeZero, setGroupBy, retry, refresh, showMore, showReturnBasis,
   }
 }

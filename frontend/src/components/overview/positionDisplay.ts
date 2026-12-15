@@ -1,8 +1,20 @@
 import type { ColumnDef } from '@/composables/useColumnSettings'
-import type { Position } from '@/types/portfolio'
+import type { ChannelSubtotal, Position, PositionTotals } from '@/types/portfolio'
 
 import { assetTypeLabels } from '../shared/assetTypeLabels.ts'
 import { gainText, missingValue, money, originalMoney, shareCount, unitPrice } from '../../utils/numberDisplay.ts'
+
+export interface PositionSection {
+  group: ChannelSubtotal | null
+  rows: Position[]
+}
+
+export function totalOmissions(totals: PositionTotals) {
+  return [
+    totals.missing_price && `${totals.missing_price} 行缺价未计入`,
+    totals.missing_fx && `${totals.missing_fx} 行缺汇率未计入`,
+  ].filter(Boolean)
+}
 
 export function cellValue(row: Position, col: ColumnDef): string {
   if (col.key === 'fee_total') {

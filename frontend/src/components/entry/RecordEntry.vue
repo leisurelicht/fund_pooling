@@ -36,10 +36,13 @@ function selectType(event: Event) {
 
 let ownerAtOpen: User | null = null
 function openEntry() {
+  if (show.value) return
   ownerAtOpen = session.user
   receipt.value = null
   open()
 }
+defineExpose({ openEntry })
+
 function saved(row: Transaction) {
   reset()
   publishLedgerReceipt(ownerAtOpen, row)

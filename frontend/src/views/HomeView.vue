@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, useTemplateRef, watch } from 'vue'
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
-import PositionTable from '@/components/overview/PositionTable.vue'
+import PositionList from '@/components/overview/PositionList.vue'
 import DataCounts from '@/components/settings/DataCounts.vue'
+import { usePositions } from '@/composables/usePositions'
 import { clearReceipt, ledgerRevision } from '@/stores/ledger'
 const summary = useTemplateRef('summaryStrip')
-const positions = useTemplateRef('positionTable')
+const list = useTemplateRef<{ tableScroller: HTMLElement | null }>('positionList')
+const tableScroller = computed(() => list.value?.tableScroller ?? null)
+const positions = usePositions(tableScroller, () => summary.value?.loading === false)
+const { showMore, showReturnBasis } = positions
 
 function refresh(periodic = false) {
   void summary.value?.refresh(periodic)
-  void positions.value?.refresh(periodic)
+  void positions.refresh(periodic)
 }
 
 // 指标和持仓共用同一轮刷新，保留持仓的分组、页码与排序。
@@ -29,8 +33,8 @@ onBeforeUnmount(() => {
       <DataCounts :counts="clearReceipt" />
       <button type="button" class="ghost-button" @click="clearReceipt = null">关闭</button>
     </div>
-    <SummaryStrip ref="summaryStrip" />
-    <PositionTable ref="positionTable" :summary-loading="summary?.loading ?? true" />
+    <SummaryStrip ref="summaryStrip" v-model:show-more="showMore" v-model:show-return-basis="showReturnBasis" />
+    <PositionList ref="positionList" :state="positions" />
   </div>
 </template>
 
