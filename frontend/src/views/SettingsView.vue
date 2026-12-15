@@ -34,6 +34,10 @@ function closeDialog() {
       <DataSourceCard ref="sources" />
       <DataActions :source-pending="!!sources?.busy" @recalculate="opened = true" />
       <AppearanceCard />
+      <section class="panel reminder" aria-labelledby="reminder-title">
+        <h3 id="reminder-title">提醒</h3>
+        <p>定投扣款提醒将在后续版本上线，暂不提供入口</p>
+      </section>
     </div>
     <RecalculateDialog
       v-if="opened || suggestedRange"
@@ -47,6 +51,8 @@ function closeDialog() {
 <style scoped>
 .settings h2 { margin: 0 0 18px; font-size: 24px; color: var(--text-strong); }
 .settings-grid { display: grid; gap: 16px; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reminder { grid-column: 1 / -1; }
+.reminder p { margin: 0; font-size: 14px; }
 .settings :deep([role="switch"]) {
   flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px;
   background: transparent; cursor: pointer; position: relative;
