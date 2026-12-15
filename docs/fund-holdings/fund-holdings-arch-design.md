@@ -26,7 +26,7 @@
 | 领域计算（纯函数） | 份额重放、摊薄成本、收益与收益率 |
 | PostgreSQL | Asset、AssetPrice、Channel、Transaction、SIPPlan、DailySnapshot |
 
-全部业务模型放在一个 app `apps/portfolio` 下。
+全部业务模型放在一个 app `portfolio` 下。
 
 | 模型 | 职责 | 带用户外键 |
 |---|---|---|

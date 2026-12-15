@@ -19,10 +19,16 @@ fund_pooling/
 │   ├── config/          # settings / urls / wsgi / asgi
 │   ├── core/            # 核心 app（健康检查、系统信息、SPA 入口；无模型、无迁移）
 │   ├── accounts/        # 账号域（登录会话、第三方绑定、邮箱约束、用户档案）
+│   ├── portfolio/       # 资产账本（domain/、models/、quotes/、transactions/、views/、serializers/）
 │   └── pyproject.toml   # uv 依赖 + ruff 规则
 ├── frontend/src/
 │   ├── api/             # fetch 封装、CSRF、错误处理
 │   ├── auth/            # 登录状态管理
+│   ├── components/      # entry/ 全局记账、shared/ 共享组件及各页面组件
+│   ├── composables/     # 表单、提交重试与页面状态
+│   ├── stores/          # 跨页面共享的账本回执和刷新状态
+│   ├── types/           # 接口类型
+│   ├── utils/           # 日期、数字、十进制计算和请求 ID
 │   ├── router/          # vue-router + 登录守卫
 │   └── views/           # 页面组件
 ├── docker/              # entrypoint.sh、wait_for_db.py
@@ -102,8 +108,10 @@ docs/<domain>/
 
 ## 日常任务
 
-- **新增接口**：对应 app 的 `views.py` 加 `APIView` 子类 → `urls.py` 加路由 → 需鉴权设
-  `permission_classes = [IsAuthenticated]`（全局默认 AllowAny）。账号相关放 `accounts`，
-  其余放 `core`
+- **新增接口**时在对应 app 的 `urls.py` 注册路由。账号和系统接口分别放在 `accounts` 和 `core`。
+  账本接口按业务放在 `portfolio/views/` 或 `portfolio/transactions/`，通用序列化器放在
+  `portfolio/serializers/`。DRF 全局默认要求登录，公开接口需显式声明权限。
+- **前端账本接口**与类型按业务分别放在 `api/portfolio/` 和 `types/portfolio/`，
+  通过各自的 `portfolio.ts` 统一导出。
 - **新增页面**：`views/` 下新建组件 → `router/index.ts` 加路由（需登录则不加 `meta: { public: true }`）
 - **新增模型**：在对应 app 的 `models.py`（或 `models/` 包内按域分文件）定义 → `makemigrations` → `migrate` → 序列化器 + 视图 + 路由

@@ -23,6 +23,8 @@ Django + Vue 3 + PostgreSQL 的全栈项目骨架，使用 **uv** 管理 Python 
 │ Gunicorn（config.wsgi:application）                                                      │
 │  ├── /            → Vue SPA（构建产物在 staticfiles，由 WhiteNoise 提供 /static/ 资源）    │
 │  ├── /api/core/   → 核心接口（/api/core/health/、/api/core/system/）                     │
+│  ├── /api/auth/   → 登录与会话                                                         │
+│  ├── /api/portfolio/ → 资产、持仓、交易、定投与快照                                     │
 │  ├── /admin/      → Django Admin                                                         │
 │  └── /static/     → WhiteNoise（Vue 资源 + admin 静态文件）                               │
 └───────────────────────────────────────┬──────────────────────────────────────────────────┘
@@ -58,7 +60,17 @@ fund_pooling/
 │   └── wait_for_db.py
 ├── backend/
 │   ├── config/                # Django 配置：settings / urls / wsgi / asgi
-│   ├── apps/core/             # 业务 app：健康检查、系统信息、SPA 兜底
+│   ├── core/                  # 健康检查、系统信息、SPA 兜底
+│   ├── accounts/              # 登录与会话
+│   ├── portfolio/             # 资产账本
+│   │   ├── models/            # 数据模型
+│   │   ├── domain/            # 交易日历、估值、持仓、定投和快照计算
+│   │   ├── quotes/            # 行情来源与同步
+│   │   ├── transactions/      # 流水查询、录入、确认、转移和撤销
+│   │   ├── views/             # 按业务拆分的接口
+│   │   ├── serializers/       # 参数校验和响应结构
+│   │   ├── tests/             # 测试与共享辅助类
+│   │   └── urls.py            # /api/portfolio/ 路由
 │   ├── gunicorn.conf.py
 │   ├── manage.py
 │   ├── pyproject.toml         # Python 依赖（uv）+ ruff / mypy 配置
@@ -68,9 +80,13 @@ fund_pooling/
 │   ├── src/
 │   │   ├── api/               # 接口封装（fetch + CSRF + 统一错误处理）
 │   │   ├── auth/              # 登录状态（session）
-│   │   ├── components/        # StatusCard 等组件
+│   │   ├── components/        # 按功能分组，entry/ 为全局记账入口
+│   │   ├── composables/       # 页面状态、表单和提交重试
+│   │   ├── stores/            # 跨页面共享的账本回执与刷新状态
+│   │   ├── types/             # 业务类型
+│   │   ├── utils/             # 精度计算、数字显示、日期、请求 ID
 │   │   ├── router/            # 路由与登录守卫
-│   │   ├── views/             # 页面：登录页 / 首页看板
+│   │   ├── views/             # 路由页面
 │   │   ├── App.vue            # 布局（顶栏、用户信息、退出登录）
 │   │   ├── main.ts
 │   │   └── style.css

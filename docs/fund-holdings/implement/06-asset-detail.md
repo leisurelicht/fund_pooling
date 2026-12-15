@@ -17,7 +17,7 @@
 ## 步 1：资产详情接口
 
 **后端**：
-1. `views.py` 加 `AssetDetailView`（`GET /api/portfolio/assets/{code}/`），一次返回四段：
+1. `views/assets.py` 加 `AssetDetailView`（`GET /api/portfolio/assets/{code}/`），一次返回四段：
    - **资产本体**：`code`、`name`、`type`、`currency`、`market`、`is_listed`、`manager`、`risk_level`、`status`
    - **价格分组**：`prices: { nav: [{date, price, source}], close: [...], iopv: [...] }`，每个 kind 取最近 30 天，倒序
    - **我的持仓**：当前用户在该资产下所有 `(channel, venue)` 分组的持仓行，字段含 `channel_id`、`channel_name`、`venue`、`shares`、`cost_per_share`、`remaining_cost`、`remaining_cost_original`、`cost_fx_rate`、`market_value`、`market_value_original`、`holding_gain`、`holding_gain_pct`、`cumulative_gain_pct`、`realized_gain`、`holding_days`，以及该资产的年化收益率 `annualized_return`（IRR 样本不足时 null）；无持仓时 `holdings` 为 null
@@ -27,8 +27,8 @@
 4. 资产字典与价格全局共享，代码不存在时返回 404。持仓、交易和年化收益按登录用户过滤。
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchAssetDetail(code: string): Promise<AssetDetail>`
-2. `types/portfolio.ts` 补充 `AssetDetail` 接口（四段类型）
+1. `api/portfolio/assets.ts` 加 `fetchAssetDetail(code: string): Promise<AssetDetail>`
+2. `types/portfolio/assets.ts` 补充 `AssetDetail` 接口（四段类型）
 3. `views/AssetDetailView.vue` 改为完整页面壳：左上返回按钮 + 资产名称标题，下方四个区块占位（头部数据、我的持仓、价格走势、最近交易），数据由 `useAssetDetail` 提供
 4. `composables/useAssetDetail.ts` 封装：接收 `code`，调用 `fetchAssetDetail`，返回 `asset`、`prices`、`holdings`、`recentTransactions` 及 loading/error 状态
 
@@ -107,13 +107,13 @@
 ## 步 4：价格区间接口与走势图
 
 **后端**：
-1. `views.py` 加 `AssetPriceRangeView`（`GET /api/portfolio/assets/{code}/prices/`）
+1. `views/assets.py` 加 `AssetPriceRangeView`（`GET /api/portfolio/assets/{code}/prices/`）
 2. 参数：`kind`（nav / close，不传默认 nav）、`from`、`to`（`YYYY-MM-DD`，必填）
 3. 返回按日期升序的数组：`[{date, price, source}]`，不分页（时间序列翻页拼不起来）
 4. `from` 早于最早数据时从最早数据开始返回；`to` 晚于最晚数据时以最晚数据结束
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchAssetPrices(code: string, params: {kind, from, to}): Promise<PricePoint[]>`
+1. `api/portfolio/assets.ts` 加 `fetchAssetPrices(code: string, params: {kind, from, to}): Promise<PricePoint[]>`
 2. 创建 `components/asset-detail/PriceChart.vue`：
    - 工具栏：时间范围切换 `[近1月] [近3月] [近1年] [全部]`
    - **场外资产**：只画净值一条线，不显示 kind 切换
@@ -130,12 +130,12 @@
 ## 步 5：手工填价格与价格列表
 
 **后端**：
-1. `views.py` 加 `AssetPriceWriteView`（`POST /api/portfolio/assets/{code}/prices/`）
+1. `views/assets.py` 加 `AssetPriceWriteView`（`POST /api/portfolio/assets/{code}/prices/`）
    - 请求体：`date`（`YYYY-MM-DD`）、`kind`（nav / close / iopv）、`price`（正 Decimal）
    - 逻辑：同一 `(asset, date, kind)` 已有 `source=auto` 的行时，将该行 `source` 改为 `manual` 并更新 `price`；无行时新建 `source=manual`
    - 保存后调用 02.5 步 5 的回补流程，按资产、价格类型和所属日找到使用该价格的暂估及缺数快照，同时更新依赖其估值的下一张快照的收益。两项缺口计数为零的暂估日也在范围内。
    - 返回更新后的价格行：`{date, kind, price, source}`
-2. `views.py` 加 `AssetPriceDeleteView`（`DELETE /api/portfolio/assets/{code}/prices/`）
+2. `views/assets.py` 加 `AssetPriceDeleteView`（`DELETE /api/portfolio/assets/{code}/prices/`）
    - 参数：`date`、`kind`（Query 参数，必填）
    - 仅 `source=manual` 的行可删除；auto 行返回 409 `{"detail": "自动同步的价格不可删除"}`
    - 删除后同步任务会把它当缺失重新拉取
@@ -143,7 +143,7 @@
    - 返回 204
 
 **前端**：
-1. `api/portfolio.ts` 加 `createAssetPrice(code, body)` 和 `deleteAssetPrice(code, params)`
+1. `api/portfolio/assets.ts` 加 `createAssetPrice(code, body)` 和 `deleteAssetPrice(code, params)`
 2. 创建 `components/asset-detail/PriceList.vue`：
    - 上方「填写价格」按钮，点击弹出浮层：日期选择器 + kind 下拉（场外默认 nav 且不可切换；上市资产可选 nav/close/iopv）+ 价格输入框 → 提交
    - **价格列表**：取 `prices` 中所有 kind 合并，按日期倒序，每行：日期 | kind 标签 | 价格 | 来源标记（`auto` → 灰色「自动」胶囊，`manual` → 蓝色「手工」胶囊）

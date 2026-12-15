@@ -19,7 +19,7 @@
 ## 步 1：总览接口
 
 **后端**：
-1. `views.py` 加 `SummaryView`，序列化返回：`total_market_value`、`daily_gain`、`daily_gain_pct`、`total_gain`、`total_gain_pct`、`cost_basis`、`in_transit`、`holding_days`、`annualized_return`（可 null）、`price_as_of`、`fx_as_of`、`price_missing`、`fx_missing`
+1. `views/overview.py` 加 `SummaryView`，序列化返回：`total_market_value`、`daily_gain`、`daily_gain_pct`、`total_gain`、`total_gain_pct`、`cost_basis`、`in_transit`、`holding_days`、`annualized_return`（可 null）、`price_as_of`、`fx_as_of`、`price_missing`、`fx_missing`
 2. 今日涨跌读取快照差分。按架构 §3.8 取最近的前序快照作基准，缺少基准或前序估值缺数据时，`daily_gain` 与 `daily_gain_pct` 返回 null 并给出原因。
 3. 总资产 = 各持仓 CNY 市值合计；已清仓不计入
    - 总览与持仓行共用 02.5 步 5 的价格到期规则。沿用旧价的持仓显示实际价格日期；达到缺价条件时进入缺价计数。
@@ -27,7 +27,7 @@
 4. 路由：`/api/portfolio/summary/`
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchSummary(): Promise<Summary>`
+1. `api/portfolio/positions.ts` 加 `fetchSummary(): Promise<Summary>`
 2. `composables/useSummary.ts` 封装请求。总览页每 60 秒一起刷新指标与当前视图的持仓。
 
 **验证**：用 curl 调用接口，返回字段齐全；无持仓时总资产为 `"0.00"`。
@@ -58,7 +58,7 @@
 ## 步 2：持仓接口（分页、排序、totals）
 
 **后端**：
-1. `views.py` 加 `PositionListView`：分页、排序、按 `group=asset|channel` 分组
+1. `views/overview.py` 加 `PositionListView`：分页、排序、按 `group=asset|channel` 分组
 2. 返回 `Paginated` 结构，额外附 `totals`（全量合计，不受分页影响，含 `missing_price`/`missing_fx`）
 3. 排序白名单：`market_value`、`holding_gain`、`holding_gain_pct`、`asset_name`、`shares`、`channel_name`；默认 `-market_value`
 4. `include_zero` 参数：false 时过滤 0 份额
@@ -68,7 +68,7 @@
 7. 路由：`/api/portfolio/positions/`
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchPositions(params): Promise<PositionsResponse>`
+1. `api/portfolio/positions.ts` 加 `fetchPositions(params): Promise<PositionsResponse>`
 2. `composables/usePositions.ts` 封装：排序与分页全部走服务端；暴露 `setSort(column)` 按列名映射到 `ordering` 参数（资产→asset_name、份额→shares、市值→market_value、收益→holding_gain、收益率→holding_gain_pct、渠道→channel_name；类型、场所、成本价不可排序）；空列表走空状态
 3. 返回时从 sessionStorage 恢复筛选、排序与滚动位置（写入逻辑见 06-asset-detail 步 7，本步只做读取）
 
@@ -162,7 +162,7 @@
 **后端**：端点已由 02.5-shared-infra 提供；RecordEntry 具体表单逻辑在 04-transactions 步 1 补全，本步仅做骨架。
 
 **前端**：
-1. 创建 `components/overview/RecordEntry.vue`：Teleport to body，遮罩 + 白色面板；类型下拉驱动后续字段变化
+1. 创建 `components/entry/RecordEntry.vue`：Teleport to body，遮罩 + 白色面板；类型下拉驱动后续字段变化
 2. 先只做类型选择与表单骨架，具体字段逻辑在「交易」文档补
 3. 右下角 FAB 按钮触发；浮层关闭时重置表单
 

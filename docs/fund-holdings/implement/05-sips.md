@@ -18,7 +18,7 @@
 ## 步 1：定投列表接口
 
 **后端**：
-1. `views.py` 加 `SIPPlanListView`（GET），序列化返回分页列表，含推导字段
+1. `views/sips.py` 加 `SIPPlanListView`（GET），序列化返回分页列表，含推导字段
 2. 每行字段按架构 §5.5：`id`、`asset_code` / `asset_name`、`channel_id` / `channel_name`、`amount`、`frequency`、`deduction_day`、`on_non_trading`、`start_date`、`end_type` / `end_count` / `end_date`、`status`
 3. 推导字段（不落库）：
    - `next_deduction_date`：沿原周期并结合最近恢复日和交易日历推导。计划已暂停或结束、按次数计划名额已占满，或按日期计划的下一实际扣款日晚于截止日时，返回 null
@@ -30,7 +30,7 @@
 5. 路由：`/api/portfolio/sip-plans/`（GET）。为补记入口支持按资产、渠道筛选当前用户的计划，筛选在分页前执行，包括匹配的已暂停及已结束计划，以便补录真实的历史扣款。
 
 **前端**：
-1. `api/portfolio.ts` 复用 `fetchSipPlans`，支持筛选和分页，返回 `Paginated<SIPPlan>`。计划选择器读取 `results` 并可翻页。
+1. `api/portfolio/sips.ts` 复用 `fetchSipPlans`，支持筛选和分页，返回 `Paginated<SIPPlan>`。计划选择器读取 `results` 并可翻页。
 2. `composables/useSIPPlans.ts` 封装，进入页面时拉取
 3. 布局：卡片网格（minmax 自适应），每张卡片固定四行（见步 2）
 
@@ -88,7 +88,7 @@
 ## 步 3：新建/编辑计划的请求体与浮层
 
 **后端**：
-1. `views.py` 加 `SIPPlanCreateView`（POST），校验规则：
+1. 在 `views/sips.py` 的 `SIPPlanListView.post` 中创建计划，按以下规则校验。
    - `asset_code`：必须存在且 status != liquidated
    - `channel_id`：必须属于当前用户且未归档
    - `amount > 0`
@@ -99,7 +99,7 @@
    - `end_type` in `[unlimited, by_count, by_date]`
    - `end_count`：`end_type=by_count` 时必填、正整数
    - `end_date`：`end_type=by_date` 时必填、不早于 start_date
-2. `views.py` 加 `SIPPlanUpdateView`（PATCH），允许修改：`amount`、`frequency`、`deduction_day`、`on_non_trading`、`end_type` / `end_count` / `end_date`；`asset_code` 与 `channel_id` 不可改（修改需删了重建）
+2. `views/sips.py` 加 `SIPPlanUpdateView`（PATCH），允许修改：`amount`、`frequency`、`deduction_day`、`on_non_trading`、`end_type` / `end_count` / `end_date`；`asset_code` 与 `channel_id` 不可改（修改需删了重建）
 3. 路由：`/api/portfolio/sip-plans/`（POST）、`/api/portfolio/sip-plans/{id}/`（PATCH）
 4. 请求体格式按架构 §5.4.1：`asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`、`on_non_trading`、`start_date`、`end_type`、`end_count` / `end_date`
 

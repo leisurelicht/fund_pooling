@@ -21,7 +21,7 @@
 ## 步 1：创建交易接口
 
 **后端**：
-1. `views.py` 加 `TransactionCreateView`（`POST /api/portfolio/transactions/`）：接收 `asset_code`、`channel_id`、`venue`（exchange/otc）、`type`、`trade_date`；`amount`、`shares` 和 `nav` 按下列类型校验。可选字段包括 `fee`（场外赎回默认 null，其他类型默认 0）、`fx_rate`、`notes`、`sip_plan_id`、`client_request_id`；仅 `opening_balance` 额外接收 `realized_gain`（CNY，可空）
+1. `transactions/entry.py` 加 `TransactionCreateView`（`POST /api/portfolio/transactions/`）：接收 `asset_code`、`channel_id`、`venue`（exchange/otc）、`type`、`trade_date`；`amount`、`shares` 和 `nav` 按下列类型校验。可选字段包括 `fee`（场外赎回默认 null，其他类型默认 0）、`fx_rate`、`notes`、`sip_plan_id`、`client_request_id`；仅 `opening_balance` 额外接收 `realized_gain`（CNY，可空）
 2. 各类型字段校验：
    - `opening_balance`：amount、shares 必填；nav 禁止；同一 `(user, asset, channel, venue)` 仅一条未撤销，重复返回 409
    - 场外买入按实付金额创建，见下文第 4 项。场外赎回按正的申请份额创建，金额与净值未知时可空。两者初始状态均为 `pending`。场内买卖按成交价由金额或份额换算另一项，初始状态为 `confirmed`。
@@ -39,9 +39,9 @@
 6. 返回新建的交易行对象（含 `id`、`venue`、`currency`、`fx_rate`、`status`、`source`、`transfer_group`）
 
 **前端**：
-1. `api/portfolio.ts` 加 `createTransaction(data): Promise<Transaction>`
+1. `api/portfolio/transactions.ts` 加 `createTransaction(data): Promise<Transaction>`
 2. `composables/useRecordEntry.ts` 封装记一笔浮层状态：`show`、`type`、表单数据、`submit`、`reset`
-3. 改造 `components/overview/RecordEntry.vue`（03 步 6 的骨架）：类型下拉切换时动态显示/隐藏字段
+3. 改造 `components/entry/RecordEntry.vue`（03 步 6 的骨架）：类型下拉切换时动态显示/隐藏字段
 4. 类型 `buy` / `sell`：显示资产、场所、渠道、金额、份额、价格、手续费、日期和备注，外币资产显示成交汇率。场外买入可在确认时补份额和价格；场外赎回必填申请份额，显示该持仓行的可用份额；场内买卖用成交价换算金额或份额。
    - 场外买入将 `amount` 标为「实付金额（含申购费）」，`fee` 标为「其中申购费」。份额预览按 `(amount − fee) ÷ nav` 计算，确认时以平台实际份额为准。
    - 场外买入可选关联定投计划，用于补记平台实扣。按所选资产和渠道显示匹配的计划，提交时携带计划 ID、实际扣款日和实付金额。保存后刷新计划进度及待确认列表。
@@ -82,7 +82,7 @@
 ## 步 2：交易列表接口
 
 **后端**：
-1. `views.py` 加 `TransactionListView`（`GET /api/portfolio/transactions/`）：分页、筛选、排序
+1. `transactions/listing.py` 加 `TransactionListView`（`GET /api/portfolio/transactions/`）：分页、筛选、排序
 2. 筛选参数：`status`（pending/confirmed/failed/voided）、`asset_code`、`channel_id`、`type`、`source`（manual/sip）、`venue`、`date_from` / `date_to`（trade_date 区间）
 3. 排序白名单：`trade_date`、`amount`；默认 `-trade_date`
 4. 返回标准 `Paginated` 结构（`count`、`next`、`previous`、`results`），每页默认 20 条，上限 100
@@ -91,7 +91,7 @@
 7. 按 `user` 强制过滤；`voided` 也返回（保留审计）
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchTransactions(params): Promise<TransactionsResponse>`
+1. `api/portfolio/transactions.ts` 加 `fetchTransactions(params): Promise<TransactionsResponse>`
 2. `composables/useTransactions.ts` 封装：分页、筛选、排序状态，`watch` 筛选变化自动重新请求
 3. `views/TransactionsView.vue` 实现完整交易页：
    - 上方待确认区（步 5 实现，本步先留 `v-if="false"` 占位）
@@ -124,7 +124,7 @@
 ## 步 3：确认接口
 
 **后端**：
-1. `views.py` 加 `TransactionConfirmView`（`POST /api/portfolio/transactions/{id}/confirm/`）
+1. `transactions/confirm.py` 加 `TransactionConfirmView`（`POST /api/portfolio/transactions/{id}/confirm/`）
 2. `shares`、`nav`、`fee` 均可选。场外赎回显式提交 `fee: null` 表示本次回单未提供手续费。首次全额确认省略该字段时可沿用原申请已填写的费用，分次确认时省略则视为本次费用未知。其余交易沿用原有的缺省规则。
    - 对场外买入，省略 `confirmed_amount` 时取当前实扣金额，兼容原有全额确认请求。部分确认时提交平台回单的含费确认金额，要求大于零且不超过实扣金额，实际申购费按这笔已确认金额校验。保留原 `amount`，在同一事务保存确认金额、实际份额、成交净值、费用和确认日。重试返回首次确认结果。流水列表与详情同时返回确认金额及应退金额。
    - 显式提交 `outcome=failed` 时先校验交易归属和 `trade_date <= failed_on <= 今天`，按场外交易类型处理失败结果。本分支只需失败日期，保留原交易 ID，`confirm_date` 为空。
@@ -143,7 +143,7 @@
    - 确认场外赎回时，校验可用份额须排除本申请尚在占用的份额，保留其他申请的占用。重试同一张回单沿用已保存结果，后续回单只处理剩余份额。
 
 **前端**：
-1. `api/portfolio.ts` 加 `confirmTransaction(id, data?): Promise<Transaction>`
+1. `api/portfolio/transactions.ts` 加 `confirmTransaction(id, data?): Promise<Transaction>`
 2. 创建 `components/transactions/ConfirmDialog.vue`：Teleport to body、遮罩 + 白色面板
 3. 弹窗显示交易摘要，预填已有的份额、净值和手续费。场外买入用 `expected_confirm_date` 预填可编辑的「份额确认日」；场外赎回填平台的「赎回确认日」，核对毛额、手续费和净赎回款。灰色参考区显示定投计划估算值或用户上次填写值。
    - 赎回默认全额确认当前待办理份额。「部分确认」展开本次成交份额和剩余份额的处理选项。延期后在待确认区显示剩余份额，可继续登记回单，下一次的净值和费用按新回单填写。有成交明细的申请关闭普通待确认交易的修改和删除入口，后端同样校验，保留已入账历史。
@@ -200,7 +200,7 @@
 ## 步 4：撤销与恢复原笔
 
 **后端**：
-1. `views.py` 加 `TransactionVoidView`（`POST /api/portfolio/transactions/{id}/void/`）
+1. `transactions/void.py` 加 `TransactionVoidView`（`POST /api/portfolio/transactions/{id}/void/`）
 2. 幂等：已撤销的交易重复调用返回 200 + 当前状态，不报错
 3. 可撤销尚无成交的 `pending` 申请及 `confirmed` 交易。已有成交、仍待办理余量的申请只能登记后续平台结果，整笔作废返回 409。已 `voided` 的交易返回 200。
 4. 转移连带：`transfer_group` 非空时，撤销当前这笔须在同一事务内同时撤销同 group 的另一笔；请求只发一侧的 id，服务端查出另一侧一并处理。如果另一侧已撤销，当前侧照常撤销（不因对侧已 voided 而失败）
@@ -221,7 +221,7 @@
 5. 核对弹窗并列展示两条流水，不预选扣款结果。关闭弹窗保留原状态。提交成功后刷新两条流水、待确认区和计划进度。详情展示核对选择与实际状态变更。有已结算日期受影响时，从发生变更的各笔中取最早扣款日，沿用步 3 的重算提示。恢复交易本身不重启已暂停或已结束的计划。
 
 **前端**：
-1. `api/portfolio.ts` 加 `voidTransaction(id): Promise<Transaction | Transaction[]>`
+1. `api/portfolio/transactions.ts` 加 `voidTransaction(id): Promise<Transaction | Transaction[]>`
 2. 流水表操作列「撤销」按钮：点击弹出确认
    - 普通交易：「确认撤销该笔交易？撤销后不再计入持仓与收益」
    - `transfer_group` 非空：「将同时撤销转出与转入两笔交易。撤销后两侧移除本次转移的份额与结转成本」+ 列出对侧摘要（资产、渠道、场所、份额）
@@ -272,7 +272,7 @@
 4. 返回标准分页结构。前端从 `results` 展示当前页，用 `count` 显示剩余笔数，按 `next` 和 `previous` 提供翻页。
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchPending(params): Promise<TransactionsResponse>`，`page_size` 默认 5
+1. `api/portfolio/transactions.ts` 加 `fetchPending(params): Promise<TransactionsResponse>`，`page_size` 默认 5
 2. 在 `TransactionsView.vue` 上方实现待确认区：
    - 独立请求，不随流水翻页变化
    - 最多显示 5 条（当前页全部），超出 5 条底部显示「还有 N 条待确认」并可展开下一页
@@ -305,7 +305,7 @@
 ## 步 6：Transfer 接口与前端转移表单
 
 **后端**：
-1. `views.py` 加 `TransferCreateView`（`POST /api/portfolio/transactions/transfer/`）
+1. `transactions/transfer.py` 加 `TransferCreateView`（`POST /api/portfolio/transactions/transfer/`）
 2. 请求体：`asset_code`、`from_channel_id`、`from_venue`、`to_channel_id`、`to_venue`、`shares`、`trade_date`；`fee` 可空（默认 0）、`client_request_id` 可选
 3. 校验：
    - 转出与转入必须是两个不同的持仓行（同一 `(asset, channel, venue)` 同侧转移拒绝，返回 400）
@@ -324,7 +324,7 @@
 8. 返回两笔交易行数组
 
 **前端**：
-1. `api/portfolio.ts` 加 `createTransfer(data): Promise<Transaction[]>`
+1. `api/portfolio/transactions.ts` 加 `createTransfer(data): Promise<Transaction[]>`
 2. 创建 `components/transactions/TransferForm.vue`：Teleport to body，遮罩 + 白色面板
 3. 表单字段：
    - 资产搜索（必填）
@@ -364,7 +364,7 @@
 ## 步 7：交易详情与 PATCH/DELETE 端点
 
 **后端**：
-1. `views.py` 加 `TransactionDetailView`（`GET /api/portfolio/transactions/{id}/`）：返回单笔交易的完整字段（含 `venue`、`currency`、`fx_rate`、`transfer_group`、`sip_plan_id`、`source`、`realized_gain`、`notes`）；不属于当前用户的返回 404
+1. `transactions/detail.py` 加 `TransactionDetailView`（`GET /api/portfolio/transactions/{id}/`）：返回单笔交易的完整字段（含 `venue`、`currency`、`fx_rate`、`transfer_group`、`sip_plan_id`、`source`、`realized_gain`、`notes`）；不属于当前用户的返回 404
 2. 加 `TransactionUpdateView`（`PATCH /api/portfolio/transactions/{id}/`）：
    - 手动待确认交易按下方的手动字段清单校验。
    - 对待确认的场外定投买入仅接受 `amount`，须为含费的正金额，并按买入规则校验已有手续费。若请求同时修改计划、日期或其他字段，整笔拒绝。在与确认、作废相同的锁顺序下复查状态，把新金额写回原交易。重复提交相同金额只生效一次，份额与成交净值均可留待确认时填写。
@@ -380,7 +380,7 @@
 4. 所有端点校验 `user` 归属
 
 **前端**：
-1. `api/portfolio.ts` 加：
+1. `api/portfolio/transactions.ts` 加：
    - `fetchTransaction(id): Promise<Transaction>`
    - `updateTransaction(id, data): Promise<Transaction>`
    - `deleteTransaction(id): Promise<void>`

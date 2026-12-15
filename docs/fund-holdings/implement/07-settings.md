@@ -16,15 +16,15 @@
 ## 步 1：渠道列表与新建接口
 
 **后端**：
-1. `views.py` 加 `ChannelListView`（GET 列表 / POST 新建）
+1. `views/channels.py` 加 `ChannelListCreateView`（GET 列表 / POST 新建）
 2. GET 返回分页列表，每行：`id`、`name`、`type`、`is_default`、`is_archived`；按 `-is_default, name` 排序；支持 `include_archived`（默认 true）
 3. POST 接受 `name`、`type`（`third_party` / `bank` / `broker` / `direct`）；首个渠道自动设为默认
 4. 不约束 `(user, name)` 唯一：归档后允许同名重建
 5. 路由：`/api/portfolio/channels/`
 
 **前端**：
-1. `api/portfolio.ts` 加 `fetchChannels(params): Promise<Paginated<Channel>>` 和 `createChannel(data): Promise<Channel>`
-2. `types/portfolio.ts` 补 `Channel` interface：`id`、`name`、`type`、`is_default`、`is_archived`
+1. `api/portfolio/channels.ts` 加 `fetchChannels(params): Promise<Paginated<Channel>>` 和 `createChannel(data): Promise<Channel>`
+2. `types/portfolio/channels.ts` 补 `Channel` interface：`id`、`name`、`type`、`is_default`、`is_archived`
 3. 创建 `components/settings/ChannelManager.vue`：标准 `<table>`，列：名称、类型（中文映射）、默认标记、状态、操作
 4. 「+ 新建渠道」按钮打开浮层：输入名称、选类型（下拉），提交调 `createChannel`
 5. 默认渠道行标注「默认」标签；归档渠道行淡化
@@ -38,7 +38,7 @@
 **后端**：端点已由 02.5-shared-infra 步 2 定义。
 
 **前端**：
-1. `api/portfolio.ts` 加 `updateChannel(id, data): Promise<Channel>`
+1. `api/portfolio/channels.ts` 加 `updateChannel(id, data): Promise<Channel>`
 2. 每行操作列：非默认渠道显示「设为默认」；已归档显示「取消归档」，未归档显示「归档」
 3. 设为默认后旧默认标签消失，新行出现默认标签
 4. 归档后该行淡化，类型下拉不再出现该渠道（录入表单共用渠道列表时过滤 `is_archived`）
@@ -52,7 +52,7 @@
 **后端**：端点已由 02.5-shared-infra 步 2 定义。
 
 **前端**：
-1. `api/portfolio.ts` 加 `deleteChannel(id): Promise<void>`
+1. `api/portfolio/channels.ts` 加 `deleteChannel(id): Promise<void>`
 2. 无引用的渠道操作列显示「删除」（危险色文字）；有引用的渠道不显示删除按钮，改为灰色「已使用」提示
 3. 点击删除弹出确认框：「确定删除渠道『XXX』？已归档的渠道可直接归档而非删除。」确认后调 `deleteChannel`
 4. 409 时展示后端返回的 `detail`
@@ -65,7 +65,7 @@
 ## 步 4：UserSettings 读写接口与数据源卡片
 
 **后端**：
-1. `views.py` 加 `SettingsView`（GET / PATCH）
+1. `views/` 下加 `SettingsView`（GET / PATCH）
 2. GET 返回：`price_sync_enabled`、`fx_sync_enabled`、`price_synced_at`（ISO 8601 或 null）、`fx_synced_at`、`last_sync_failures`（失败清单数组，可空）
 3. PATCH 接受 `price_sync_enabled` / `fx_sync_enabled`，至少一个；更新对应字段
 4. 用户首次访问时自动创建 UserSettings 行（默认两开关均为 true，同步时间为 null）
@@ -107,7 +107,7 @@
 ## 步 6：快照区间重算接口与入口
 
 **后端**：
-1. `views.py` 加 `SnapshotRecalculateView`（POST）
+1. `views/snapshots.py` 加 `SnapshotRecalculateView`（POST）
 2. 接受 `from_date`、`to_date`（YYYY-MM-DD），`from_date` ≤ `to_date`
 3. 仅对当前用户，从起日至止日逐日重算（含首尾）；已有快照覆盖，缺失快照补建。价格和汇率齐全的日期同样重算，缺数日期按日常结算规则记录原因。逐日使用前序快照计算收益，写入范围以用户确认的区间为准。
 4. 返回实际重算的日期与总天数。例如连续两天都成功时返回 `{ recalculated: ["2026-11-20", "2026-11-21"], skipped: [], total: 2 }`。
@@ -115,7 +115,7 @@
 6. 路由：`/api/portfolio/snapshots/recalculate/`
 
 **前端**：
-1. `api/portfolio.ts` 加 `recalculateSnapshots(data): Promise<RecalculateResult>`
+1. `api/portfolio/snapshots.ts` 加 `recalculateSnapshots(data): Promise<RecalculateResult>`
 2. 创建 `components/settings/RecalculateDialog.vue`：从补录提示进入时预填受影响区间，允许调整。从设置页独立进入时，默认选过去 30 天至今天。
 3. 点击「开始重算」前二次确认：「将根据最新流水重新计算所选日期的持仓和收益，覆盖区间内已有的快照。」
 4. 提交后展示结果：重算了 N 天、跳过了 M 天（列出日期与原因）；总天数
@@ -147,7 +147,7 @@
 ## 步 7：数据导出与清空接口
 
 **后端**：
-1. `views.py` 加 `ExportTransactionsView`（GET）：返回当前用户全部交易流水的 CSV 文件
+1. `views/` 下加 `ExportTransactionsView`（GET）：返回当前用户全部交易流水的 CSV 文件
 2. CSV 列：`trade_date`、`asset_code`、`asset_name`、`type`、`venue`、`channel_name`、`amount`、`currency`、`fx_rate`、`shares`、`nav`、`fee`、`status`、`notes`、`created_at`
    - 末尾追加 `confirmed_amount`、`refund_amount`、`failed_on`。已确认场外买入按流水口径导出。申购全额失败时导出确认金额 0、全额应退及失败日期。待确认或不适用的结果字段留空，买入的原金额列继续表示实扣金额。
    - 整笔赎回失败导出原申请份额、`status=failed` 和平台失败日，成交毛额和手续费为 0。申购确认金额及应退款列留空。
@@ -155,7 +155,7 @@
    - 赎回成交回单未提供费用时，CSV 的 `fee` 单元格留空，回单明确免收时导出 `0.00`。分次赎回合并导出时，仅在各次已成交回单的费用都已知时填写费用合计。净款照常导出。
 3. 金额/份额/价格/汇率等数值列保持原始精度；`Content-Type: text/csv`，`Content-Disposition: attachment`
 4. 路由：`/api/portfolio/export/transactions/`
-5. `views.py` 加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
+5. `views/` 下加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
 6. 按功能设计校验固定文字「确认删除」，不匹配时返回 400
 7. 仅删除当前用户的 Transaction、SIPPlan、Channel、DailySnapshot、UserSettings。共享的 Asset、AssetPrice、FxRate 全部保留，包含当前用户手工录入的基金价格和汇率。
 8. 沿用交易写入的用户行锁，在同一事务清理交易及其回单、结案与操作记录，再清理其引用的个人计划和渠道。事务提交成功后返回各表删除计数；失败整笔回滚。
