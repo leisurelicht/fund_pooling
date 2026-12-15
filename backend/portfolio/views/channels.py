@@ -11,8 +11,16 @@ from rest_framework.response import Response
 
 from portfolio.api import LedgerPagination, current_user
 from portfolio.domain.ledger_writes import lock_book
-from portfolio.models import Channel
+from portfolio.models import Channel, SIPPlan, Transaction
 from portfolio.serializers import ChannelSerializer
+
+
+def _channels_with_usage(user: User) -> models.QuerySet[Channel, Channel]:
+    """一次查询标记所有引用，包括已作废的交易和已结束的定投计划。"""
+    return Channel.objects.filter(user=user).annotate(
+        is_used=models.Exists(Transaction.objects.filter(channel_id=models.OuterRef("pk")))
+        | models.Exists(SIPPlan.objects.filter(channel_id=models.OuterRef("pk")))
+    )
 
 
 def _promote_default(user: User) -> Channel | None:
@@ -28,7 +36,9 @@ def _promote_default(user: User) -> Channel | None:
         return None
     # 唯一约束只允许一个默认渠道，先把落在归档渠道上的默认标记清掉才能补新的
     Channel.objects.filter(user=user, is_default=True).update(is_default=False)
-    candidate = Channel.objects.filter(user=user, is_archived=False).order_by("created_at").first()
+    candidate = (
+        Channel.objects.filter(user=user, is_archived=False).order_by("created_at", "pk").first()
+    )
     if candidate is not None:
         candidate.is_default = True
         candidate.save(update_fields=["is_default"])
@@ -56,7 +66,7 @@ class ChannelListCreateView(generics.ListCreateAPIView[Channel]):
 
     def get_queryset(self) -> models.QuerySet[Channel, Channel]:
         """按当前用户过滤。"""
-        qs = Channel.objects.filter(user=current_user(self.request))
+        qs = _channels_with_usage(current_user(self.request))
         if self.request.query_params.get("include_archived", "1").lower() not in {"1", "true"}:
             qs = qs.filter(is_archived=False)
         # 允许同名重建，跨页时用主键固定同名渠道的相对位置。
@@ -93,7 +103,7 @@ class ChannelDetailView(generics.RetrieveUpdateDestroyAPIView[Channel]):
 
     def get_queryset(self) -> models.QuerySet[Channel, Channel]:
         """只返回当前用户的渠道。"""
-        return Channel.objects.filter(user=current_user(self.request))
+        return _channels_with_usage(current_user(self.request))
 
     @transaction.atomic
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:

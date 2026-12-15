@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { ApiError } from '@/api/client'
-import { createChannel, fetchChannels, updateChannel } from '@/api/portfolio'
+import { createChannel, deleteChannel, fetchChannels, updateChannel } from '@/api/portfolio'
+import { ledgerRevision } from '@/stores/ledger'
 import type { Channel, Paginated } from '@/types/portfolio'
 
 const types: Record<Channel['type'], string> = {
@@ -16,6 +17,8 @@ const actionError = ref('')
 const savedId = ref<number | null>(null)
 const editing = ref<Channel | null>(null)
 const modal = useTemplateRef('modal')
+const deleting = ref<Channel | null>(null)
+const deleteModal = useTemplateRef('deleteModal')
 const name = ref('')
 const type = ref<Channel['type']>('third_party')
 const busy = ref(false)
@@ -31,9 +34,11 @@ async function load(target: number) {
   try {
     // 新建、改名、默认变更都可能跨页，同名渠道通过 ID 区分。
     while (active) {
+      const revision = ledgerRevision.value
       const data = await fetchChannels({
         page: String(page.value), page_size: '10', include_archived: '1',
       })
+      if (revision !== ledgerRevision.value) continue
       if (savedId.value && data.next && !data.results.some(row => row.id === savedId.value)) {
         page.value++
         continue
@@ -123,6 +128,43 @@ async function changeStatus(channel: Channel, action: 'default' | 'archive') {
   }
 }
 
+async function askDelete(channel: Channel) {
+  if (channel.is_used !== false || busy.value || loading.value) return
+  deleting.value = channel
+  await nextTick()
+  deleteModal.value?.showModal()
+}
+
+async function confirmDelete() {
+  const channel = deleting.value
+  if (!channel || channel.is_used !== false || busy.value || loading.value) return
+  busy.value = true
+  actionError.value = notice.value = ''
+  savedId.value = null
+  let target = page.value
+  try {
+    await deleteChannel(channel.id)
+    notice.value = `已删除「${channel.name}」`
+    if (channel.is_default) target = 1
+    else if (result.value?.results.length === 1 && target > 1) target--
+  } catch (error) {
+    // 打开确认窗口后仍可能出现新的引用，保留 409 原因并重读可用操作。
+    actionError.value = error instanceof ApiError && error.status < 500
+      ? error.message : '未收到删除结果，请先核对渠道列表。'
+    if (error instanceof ApiError && error.status === 404) target = 1
+  } finally {
+    deleteModal.value?.close()
+    deleting.value = null
+    busy.value = false
+  }
+  await load(target)
+}
+
+// 用户可以留在设置页通过「记一笔」首次引用某个渠道。
+watch(ledgerRevision, () => {
+  if (!busy.value && !loading.value) changePage(page.value)
+})
+
 onMounted(() => load(1))
 onBeforeUnmount(() => { active = false })
 </script>
@@ -164,6 +206,9 @@ onBeforeUnmount(() => { active = false })
                   <button type="button" :disabled="busy" @click="changeStatus(channel, 'archive')">
                     {{ channel.is_archived ? '取消归档' : '归档' }}
                   </button>
+                  <button v-if="channel.is_used === false" type="button" class="danger"
+                          :disabled="busy" @click="askDelete(channel)">删除</button>
+                  <span v-else class="used">已使用</span>
                 </div>
               </td>
             </tr>
@@ -198,6 +243,20 @@ onBeforeUnmount(() => { active = false })
         </footer>
       </form>
     </dialog>
+    <dialog ref="deleteModal" aria-labelledby="channel-delete" aria-describedby="channel-confirmation"
+            @cancel="busy && $event.preventDefault()" @close="deleting = null">
+      <h3 id="channel-delete">删除渠道</h3>
+      <template v-if="deleting">
+        <p id="channel-confirmation">确定删除渠道『{{ deleting.name }}』？已归档的渠道可直接归档而非删除。</p>
+        <p>#{{ deleting.id }} · {{ types[deleting.type] }} · {{ deleting.is_archived ? '已归档' : '使用中' }}{{ deleting.is_default ? ' · 默认' : '' }}</p>
+        <footer>
+          <button type="button" autofocus class="ghost-button" :disabled="busy" @click="deleteModal?.close()">取消</button>
+          <button type="button" class="primary-button danger" :disabled="busy" @click="confirmDelete">
+            {{ busy ? '删除中…' : '确认删除' }}
+          </button>
+        </footer>
+      </template>
+    </dialog>
   </section>
 </template>
 
@@ -223,6 +282,10 @@ th { color: var(--text-muted); background: var(--surface-muted); font-weight: 50
 }
 .operations button:hover { background: var(--accent-soft); }
 .operations button:disabled { opacity: 0.6; cursor: not-allowed; }
+.operations .danger { color: var(--error); }
+.operations .danger:hover { background: var(--error-soft); }
+.used { color: var(--text-muted); }
+.primary-button.danger { background: var(--error); }
 .saved { background: var(--accent-soft); }
 .badge { padding: 2px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
 nav { justify-content: center; margin-top: 14px; }

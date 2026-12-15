@@ -7,7 +7,7 @@ import { createTestServer } from './helpers/vite.mjs'
 
 const server = await createTestServer()
 const { default: ChannelManager } = await server.ssrLoadModule('/src/components/settings/ChannelManager.vue')
-const first = { id: 1, name: '支付宝', type: 'third_party', is_default: true, is_archived: false }
+const first = { id: 1, name: '支付宝', type: 'third_party', is_default: true, is_archived: false, is_used: false }
 const second = { ...first, id: 2, name: '天天基金', is_default: false }
 const archived = { ...second, id: 3, is_archived: true }
 
@@ -198,4 +198,88 @@ test('普通录入只显示未归档项，补记入口只显示归档项，均�
       ? ['<option value="3"'] : ['<option value="1"', '<option value="2"'])
   }
   assert.deepEqual(requests, [['0', '1'], ['0', '2'], ['1', '1'], ['1', '2']])
+})
+
+test('有引用的渠道只展示已使用，未引用的同名渠道需二次确认才发送删除请求', async t => {
+  const used = { ...second, is_used: true }
+  const calls = []
+  const { form, html } = await setup(t, (url, { method, headers, body }) => {
+    calls.push([method, url.pathname.split('/channels/')[1]])
+    if (method === 'DELETE') {
+      assert.equal(headers.get('X-CSRFToken'), 'test')
+      assert.equal(body, undefined)
+      return new Response(null, { status: 204 })
+    }
+    return Response.json(page([used]))
+  }, page([used, archived]))
+  const [, busy, free] = html.match(/<tr[^>]*>.*?<\/tr>/gs)
+  assert.match(busy, /已使用/)
+  assert.doesNotMatch(busy, /删除/)
+  assert.match(free, /class="danger".*删除/s)
+  await form.askDelete(used)
+  await form.confirmDelete()
+  assert.equal(form.deleting.value, null)
+  await form.askDelete(archived)
+  assert.equal(form.deleting.value.id, archived.id)
+  assert.deepEqual(calls, [])
+  await Promise.all([form.confirmDelete(), form.confirmDelete()])
+  assert.deepEqual(calls, [['DELETE', '3/'], ['GET', '']])
+  assert.match(form.notice.value, /已删除/)
+  assert.deepEqual(form.result.value.results, [used])
+})
+
+test('删除原默认后跟随服务端顺延，末页删空退回上一页，重试仅重新读取', async t => {
+  const calls = []
+  const next = { ...second, is_default: true }
+  const { form } = await setup(t, (url, { method }) => {
+    if (method === 'DELETE') {
+      calls.push(method)
+      return new Response(null, { status: 204 })
+    }
+    calls.push(url.searchParams.get('page'))
+    if (calls.length === 4) return new Response(null, { status: 503 })
+    return Response.json(page([next]))
+  }, page([first, second]))
+  await form.askDelete(first)
+  await form.confirmDelete()
+  assert.deepEqual(form.result.value.results, [next])
+  form.page.value = 3
+  form.result.value = page([archived])
+  await form.askDelete(archived)
+  await form.confirmDelete()
+  assert.match(form.notice.value, /已删除/)
+  assert.match(form.loadError.value, /重试/)
+  await form.load(form.page.value)
+  assert.equal(form.page.value, 2)
+  assert.deepEqual(calls, ['DELETE', '1', 'DELETE', '2', '2'])
+})
+
+test('确认前出现新引用时展示 409 原文，重新读取使用状态并禁止再次删除', async t => {
+  const detail = '该渠道已有定投计划，只能归档'
+  const calls = []
+  const { form } = await setup(t, (_, { method }) => {
+    calls.push(method)
+    if (method === 'DELETE') return Response.json({ detail }, { status: 409 })
+    return Response.json(page([{ ...first, is_used: true }]))
+  }, page([first]))
+  await form.askDelete(first)
+  await form.confirmDelete()
+  assert.equal(form.actionError.value, detail)
+  assert.equal(form.notice.value, '')
+  assert.equal(form.result.value.results[0].is_used, true)
+  await form.askDelete(form.result.value.results[0])
+  await form.confirmDelete()
+  assert.deepEqual(calls, ['DELETE', 'GET'])
+})
+
+test('加载列表期间成功记账时丢弃已过期的可删除状态', async t => {
+  const { ledgerRevision } = await server.ssrLoadModule('/src/stores/ledger.ts')
+  let reads = 0
+  const { form } = await setup(t, () => {
+    if (++reads === 1) ledgerRevision.value++
+    return Response.json(page([{ ...first, is_used: reads > 1 }]))
+  })
+  await form.load(1)
+  assert.equal(reads, 2)
+  assert.equal(form.result.value.results[0].is_used, true)
 })

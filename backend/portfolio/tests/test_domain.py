@@ -13,7 +13,7 @@ from django.urls import reverse
 from portfolio.domain import CalendarExpiredError, is_trading_day
 from portfolio.domain.position import calculate_positions
 from portfolio.management.commands.settle_snapshot import Command
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
+from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, SIPPlan, Transaction
 
 
 class TradingDayTests(SimpleTestCase):
@@ -188,7 +188,7 @@ class ChannelApiTests(TestCase):
             amount=Decimal("100"),
         )
         renamed = self.patch_channel(first["id"], {"name": "支付宝基金"})
-        self.assertEqual(renamed.json(), {**first, "name": "支付宝基金"})
+        self.assertEqual(renamed.json(), {**first, "name": "支付宝基金", "is_used": True})
         self.assertEqual(self.patch_channel(first["id"], {"name": " "}).status_code, 400)
         self.assertEqual(self.patch_channel(second["id"], {"is_default": True}).status_code, 200)
         archived = self.patch_channel(first["id"], {"is_archived": True})
@@ -297,6 +297,75 @@ class ChannelApiTests(TestCase):
 
         self.assertEqual(response.status_code, 409)
         self.assertIn("只能归档", response.json()["detail"])
+
+    def test_channel_usage_is_read_only_and_includes_all_history(self) -> None:
+        """同名渠道按 ID 检查引用，作废交易和已结束计划仍保留引用。"""
+        asset = Asset.objects.create(code="REF", type="index")
+        original = self.create_channel("银行")
+        self.assertFalse(original["is_used"])
+        Transaction.objects.create(
+            user=self.user,
+            channel_id=original["id"],
+            asset=asset,
+            type="buy",
+            venue="otc",
+            trade_date=dt.date(2026, 1, 5),
+            amount=100,
+            status="voided",
+        )
+        used = [original["id"]]
+        for plan_status in ("active", "paused", "ended"):
+            channel = self.create_channel("银行")
+            SIPPlan.objects.create(
+                user=self.user,
+                channel_id=channel["id"],
+                asset=asset,
+                amount=100,
+                frequency="daily",
+                start_date=dt.date(2026, 1, 5),
+                status=plan_status,
+            )
+            used.append(channel["id"])
+        empty = self.create_channel("银行")
+        patched = self.patch_channel(used[-1], {"is_archived": True, "is_used": False})
+        self.assertTrue(patched.json()["is_used"])
+        # Session、用户、分页总数和带两个 EXISTS 的列表查询，与行数无关。
+        with self.assertNumQueries(4):
+            rows = self.client.get(self.list_url).json()["results"]
+        self.assertEqual([row["id"] for row in rows if row["is_used"]], used)
+        for channel_id in used:
+            url = self.detail_url(channel_id)
+            self.assertTrue(self.client.get(url).json()["is_used"])
+            rejected = self.client.delete(url)
+            self.assertEqual(rejected.status_code, 409)
+            self.assertIn("只能归档", rejected.json()["detail"])
+        self.assertEqual(self.client.delete(self.detail_url(empty["id"])).status_code, 204)
+        self.assertTrue(Channel.objects.get(pk=original["id"]).is_default)
+
+    def test_channel_delete_checks_owner_and_skips_archived_when_promoting(self) -> None:
+        """删除限本账本，顺延跳过归档项，创建时间相同时按 ID 选取。"""
+        first = self.create_channel("默认")
+        archived = self.create_channel("归档")
+        self.patch_channel(archived["id"], {"is_archived": True})
+        earlier = self.create_channel("Z")
+        later = self.create_channel("A")
+        created = Channel.objects.get(pk=earlier["id"]).created_at
+        Channel.objects.filter(pk=later["id"]).update(created_at=created)
+        url = self.detail_url(first["id"])
+        self.client.logout()
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        other = User.objects.create_user("other", email="other@example.com")
+        self.client.force_login(other)
+        outside = self.create_channel("默认")
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        rows = self.client.get(self.list_url).json()["results"]
+        self.assertEqual(rows[0], {**earlier, "is_default": True})
+        self.assertTrue(Channel.objects.get(pk=outside["id"]).is_default)
+        self.assertEqual(self.client.delete(self.detail_url(archived["id"])).status_code, 204)
+        self.assertTrue(Channel.objects.get(pk=earlier["id"]).is_default)
 
     def test_delete_default_channel_reassigns(self) -> None:
         """删除默认渠道后，默认顺延给最早的非归档渠道。"""

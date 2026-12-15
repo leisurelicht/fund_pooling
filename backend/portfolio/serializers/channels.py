@@ -16,11 +16,14 @@ class ChannelSerializer(serializers.ModelSerializer[Channel]):
     两者的一致性（默认必须指向未归档渠道）由 ``validate`` 与视图的顺延逻辑共同保证。
     """
 
+    # 列表和详情由查询注解给出。刚新建的渠道尚无引用。
+    is_used = serializers.BooleanField(read_only=True, default=False)
+
     class Meta:
         """渠道全字段序列化（id 由 DRF 自动只读）。"""
 
         model = Channel
-        fields = ["id", "name", "type", "is_default", "is_archived"]
+        fields = ["id", "name", "type", "is_default", "is_archived", "is_used"]
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         """拒绝「归档 + 默认」组合，以及直接取消默认（会让用户没有默认渠道）。"""

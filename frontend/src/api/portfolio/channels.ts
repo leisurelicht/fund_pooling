@@ -21,6 +21,6 @@ export async function updateChannel(
   return request(`/portfolio/channels/${id}/`, { method: 'PATCH', body: JSON.stringify(data) })
 }
 
-export async function deleteChannel(_id: number): Promise<void> {
-  return request(`/portfolio/channels/${_id}/`, { method: 'DELETE' })
+export async function deleteChannel(id: number): Promise<void> {
+  return request(`/portfolio/channels/${id}/`, { method: 'DELETE' })
 }
