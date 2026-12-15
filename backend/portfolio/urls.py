@@ -16,6 +16,8 @@ from portfolio.views import (
     AssetDetailByCodeView,
     AssetDetailView,
     AssetListCreateView,
+    AssetPriceRangeByCodeView,
+    AssetPriceRangeView,
     ChannelDetailView,
     ChannelListCreateView,
     PositionListView,
@@ -37,8 +39,16 @@ urlpatterns = [
     path("sip-plans/<int:pk>/", SIPPlanUpdateView.as_view(), name="sip-plan-update"),
     path("positions/", PositionListView.as_view(), name="position-list"),
     path("asset-detail/", AssetDetailByCodeView.as_view(), name="asset-detail-by-code"),
+    path(
+        "asset-detail/prices/",
+        AssetPriceRangeByCodeView.as_view(),
+        name="asset-prices-by-code",
+    ),
     path("assets/", AssetListCreateView.as_view(), name="asset-list"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
+    re_path(
+        r"^assets/(?P<code>[\s\S]+)/prices/$", AssetPriceRangeView.as_view(), name="asset-prices"
+    ),
     # Previously issued paths can contain encoded slashes or newlines in a catalog code.
     re_path(r"^assets/(?P<code>[\s\S]+)/$", AssetDetailView.as_view(), name="asset-detail"),
     path("transactions/", TransactionListView.as_view(), name="transaction-create"),

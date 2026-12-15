@@ -1,6 +1,6 @@
 import { request } from '../client'
 import { requiresCodeQuery } from '@/router/assetDetail'
-import type { Asset, AssetDetail, Paginated, SyncResult } from '@/types/portfolio'
+import type { Asset, AssetDetail, ChartPriceKind, Paginated, PricePoint, SyncResult } from '@/types/portfolio'
 
 export async function searchAssets(q: string, page = 1): Promise<Paginated<Asset>> {
   const params = new URLSearchParams()
@@ -23,3 +23,10 @@ export async function fetchAssetDetail(code: string): Promise<AssetDetail> {
 }
 
 export { fetchAssetDetail as fetchAsset }
+
+export async function fetchAssetPrices(
+  code: string, params: { kind: ChartPriceKind; from: string; to: string },
+): Promise<PricePoint[]> {
+  if (requiresCodeQuery(code)) return request(`/portfolio/asset-detail/prices/?${new URLSearchParams({ code, ...params })}`)
+  return request(`/portfolio/assets/${encodeURIComponent(code)}/prices/?${new URLSearchParams(params)}`)
+}

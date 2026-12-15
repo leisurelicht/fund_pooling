@@ -14,11 +14,16 @@ export interface Asset {
   status: 'normal' | 'liquidated' | 'suspended'
 }
 
-export interface AssetPrice {
+export type ChartPriceKind = Extract<PriceKind, 'nav' | 'close'>
+
+export interface PricePoint {
   date: string
-  kind: PriceKind
   price: string
   source: 'auto' | 'manual'
+}
+
+export interface AssetPrice extends PricePoint {
+  kind: PriceKind
 }
 
 export interface AssetTotals {

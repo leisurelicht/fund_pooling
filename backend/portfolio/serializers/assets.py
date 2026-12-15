@@ -8,6 +8,8 @@ from rest_framework import serializers
 
 from portfolio.models import Asset, AssetPrice
 
+from .common import SnapshotRangeDateField
+
 
 class AssetSerializer(serializers.ModelSerializer[Asset]):
     """资产字典的序列化器。"""
@@ -40,6 +42,35 @@ class PriceSerializer(serializers.ModelSerializer[AssetPrice]):
 
         model = AssetPrice
         fields = ["date", "price", "kind", "source"]
+
+
+class PricePointSerializer(PriceSerializer):
+    """The selected series determines the kind for all observations."""
+
+    class Meta(PriceSerializer.Meta):
+        """Expose only the date, original currency price and provenance."""
+
+        fields = ["date", "price", "source"]
+
+
+class AssetPriceRangeSerializer(serializers.Serializer[Any]):
+    """One NAV or close series, with inclusive ISO calendar bounds."""
+
+    kind = serializers.ChoiceField(choices=["nav", "close"], default="nav")
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        """Use the public query name 'from', a reserved Python keyword."""
+        return {
+            **super().get_fields(),
+            "from": SnapshotRangeDateField(),
+            "to": SnapshotRangeDateField(),
+        }
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """Historical chart ranges have no pagination or recalculation length limit."""
+        if attrs["from"] > attrs["to"]:
+            raise serializers.ValidationError({"to": "结束日期不能早于开始日期"})
+        return attrs
 
 
 class SyncPricesResponseSerializer(serializers.Serializer[Any]):

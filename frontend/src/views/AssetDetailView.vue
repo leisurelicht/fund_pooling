@@ -1,17 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetHeader from '@/components/asset-detail/AssetHeader.vue'
 import HoldingsSummary from '@/components/asset-detail/HoldingsSummary.vue'
+import PriceChart from '@/components/asset-detail/PriceChart.vue'
 import { useAssetDetail } from '@/composables/useAssetDetail'
 
 const route = useRoute()
 const router = useRouter()
-const { asset, prices, recentTransactions, loading, error, retry } = useAssetDetail(
+const { asset, recentTransactions, loading, error, retry } = useAssetDetail(
   () => String(route.params.code || route.query.code || ''),
 )
-const observationCount = computed(() => prices.value
-  ? prices.value.nav.length + prices.value.close.length + prices.value.iopv.length : 0)
 
 function goBack() {
   const back = router.options.history.state.back
@@ -35,10 +33,7 @@ function goBack() {
         :totals="asset.totals"
         :annualizedReturn="asset.annualized_return"
       />
-      <section aria-labelledby="asset-prices">
-        <h2 id="asset-prices">价格走势</h2>
-        <p>{{ observationCount ? `近 30 天共 ${observationCount} 条价格记录` : '近 30 天暂无价格记录' }}</p>
-      </section>
+      <PriceChart :key="asset.code" :asset="asset" />
       <section aria-labelledby="asset-transactions">
         <h2 id="asset-transactions">最近交易</h2>
         <p>{{ recentTransactions.length ? `最近 ${recentTransactions.length} 笔交易 · 最新交易日 ${recentTransactions[0]?.trade_date}` : '暂无交易记录' }}</p>

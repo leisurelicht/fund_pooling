@@ -35,6 +35,22 @@ test('统一入口保留资产详情别名、特殊代码、持仓和流水分�
   ])
 })
 
+test('价格区间对普通代码走子路由，对特殊代码精确传参', async t => {
+  const calls = captureRequests(t)
+  const params = { kind: 'close', from: '0001-01-01', to: '2026-01-31' }
+  await api.fetchAssetPrices('sync', params)
+  await api.fetchAssetPrices('A/prices', params)
+  await api.fetchAssetPrices('..', params)
+  await api.fetchAssetPrices('A +&?#', params)
+  const tail = 'kind=close&from=0001-01-01&to=2026-01-31'
+  assert.deepEqual(calls.map(call => call.path), [
+    '/portfolio/assets/sync/prices/?' + tail,
+    '/portfolio/asset-detail/prices/?code=A%2Fprices&' + tail,
+    '/portfolio/asset-detail/prices/?code=..&' + tail,
+    '/portfolio/asset-detail/prices/?code=A+%2B%26%3F%23&' + tail,
+  ])
+})
+
 test('定投、快照和删除交易保留请求体、幂等键、版本和回执请求头', async t => {
   const calls = captureRequests(t)
   globalThis.document = { cookie: 'csrftoken=test' }

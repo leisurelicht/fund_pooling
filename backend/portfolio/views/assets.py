@@ -4,6 +4,7 @@ from datetime import timedelta
 from typing import Any
 
 from django.db import models
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -21,6 +22,7 @@ from portfolio.models import Asset, AssetPrice
 from portfolio.quotes.sync import sync_quotes
 from portfolio.serializers import AssetSerializer, SyncPricesResponseSerializer
 from portfolio.serializers.asset_detail import AssetDetailSerializer
+from portfolio.serializers.assets import AssetPriceRangeSerializer, PricePointSerializer
 from portfolio.transactions.queries import transaction_rows
 
 
@@ -60,12 +62,19 @@ class AssetDetailView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
+    @staticmethod
+    def asset_code(request: Request, code: str | None) -> str:
+        """Preserve exact path or query codes, excluding NUL which PostgreSQL rejects."""
+        if code is None:
+            code = request.query_params.get("code")
+        if not code or "\x00" in code:
+            raise Http404
+        return code
+
     @extend_schema(responses=AssetDetailSerializer)
     def get(self, request: Request, code: str | None = None) -> Response:
         """Compute the return using only this asset's positions and payments in transit."""
-        if code is None:
-            code = request.query_params.get("code")
-        asset = get_object_or_404(Asset, code=code)
+        asset = get_object_or_404(Asset, code=self.asset_code(request, code))
         user = current_user(request)
         as_of = timezone.now()
         day = timezone.localdate(as_of, timezone=SHANGHAI)
@@ -108,6 +117,35 @@ class AssetDetailView(APIView):
 @extend_schema_view(get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]))
 class AssetDetailByCodeView(AssetDetailView):
     """Look up the exact code as query data when a browser would normalize its path."""
+
+
+class AssetPriceRangeView(AssetDetailView):
+    """Return actual observations without filling closed or unquoted days."""
+
+    @extend_schema(
+        parameters=[AssetPriceRangeSerializer], responses=PricePointSerializer(many=True)
+    )
+    def get(self, request: Request, code: str | None = None) -> Response:
+        """Select one public series without exposing any owner's holdings."""
+        code = self.asset_code(request, code)
+        if not request.query_params and Asset.objects.filter(code=f"{code}/prices").exists():
+            # Django also decodes old detail links such as A%2Fprices to this path.
+            # A range request always supplies dates, so it remains unambiguous.
+            return super().get(request, f"{code}/prices")
+        asset = get_object_or_404(Asset, code=code)
+        # DRF treats a blank HTML choice as omitted. Only an absent kind defaults to NAV.
+        interval = AssetPriceRangeSerializer(data=request.query_params.dict())
+        interval.is_valid(raise_exception=True)
+        params = interval.validated_data
+        prices = asset.prices.filter(
+            kind=params["kind"], date__range=(params["from"], params["to"])
+        ).order_by("date")
+        return Response(PricePointSerializer(prices, many=True).data)
+
+
+@extend_schema_view(get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]))
+class AssetPriceRangeByCodeView(AssetPriceRangeView):
+    """Read prices for exact catalog codes that cannot safely travel as URL path segments."""
 
 
 class SyncPricesView(AssetDetailView):

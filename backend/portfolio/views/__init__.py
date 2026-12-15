@@ -3,7 +3,14 @@
 from portfolio.api import LedgerPagination
 from portfolio.transactions.listing import TransactionListView, TransactionPagination
 
-from .assets import AssetDetailByCodeView, AssetDetailView, AssetListCreateView, SyncPricesView
+from .assets import (
+    AssetDetailByCodeView,
+    AssetDetailView,
+    AssetListCreateView,
+    AssetPriceRangeByCodeView,
+    AssetPriceRangeView,
+    SyncPricesView,
+)
 from .channels import ChannelDetailView, ChannelInUseError, ChannelListCreateView
 from .overview import (
     DEFAULT_ORDERING,
@@ -25,6 +32,8 @@ __all__ = [
     "AssetDetailByCodeView",
     "AssetDetailView",
     "AssetListCreateView",
+    "AssetPriceRangeByCodeView",
+    "AssetPriceRangeView",
     "ChannelDetailView",
     "ChannelInUseError",
     "ChannelListCreateView",
