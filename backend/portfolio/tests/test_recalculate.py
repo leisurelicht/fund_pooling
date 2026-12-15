@@ -269,3 +269,23 @@ class RecalculateTests(TransactionTestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertFalse(DailySnapshot.objects.exists())
+
+    def test_inclusive_year_limit_counts_leap_day(self) -> None:
+        """Count calendar days, including February 29, independently of the future-date guard."""
+        start, end = date(2024, 1, 1), date(2024, 12, 31)
+        response = self.client.post(
+            self.url,
+            {"from_date": str(start), "to_date": str(end)},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("365", response.json()["to_date"][0])
+        self.assertFalse(DailySnapshot.objects.exists())
+
+        days = [start + timedelta(days=offset) for offset in range(365)]
+        result = self.recalculate(start, end - timedelta(days=1))
+        self.assertEqual(
+            result, {"total": 365, "recalculated": [str(day) for day in days], "skipped": []}
+        )
+        rows = DailySnapshot.objects.filter(user=self.user).order_by("date")
+        self.assertEqual(list(rows.values_list("date", flat=True)), days)

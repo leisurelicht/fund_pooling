@@ -92,7 +92,7 @@ dialog::backdrop { background: rgb(15 23 42 / 45%); }
 h2 { margin: 0 0 18px; font-size: 20px; }
 p, li { font-size: 14px; line-height: 1.6; }
 .dates, footer { display: flex; flex-wrap: wrap; gap: 12px; }
-label { flex: 1; display: grid; gap: 6px; font-size: 14px; }
+label { flex: 1 1 10rem; min-width: 0; display: grid; gap: 6px; font-size: 14px; }
 input {
   min-width: 0;
   padding: 8px;
