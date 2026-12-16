@@ -25,7 +25,8 @@ Django + Vue 3 + PostgreSQL 的全栈项目骨架，使用 **uv** 管理 Python 
 │  ├── /api/core/   → 核心接口（/api/core/health/、/api/core/system/）                     │
 │  ├── /api/auth/   → 登录与会话                                                         │
 │  ├── /api/channels/  → 预置目录、个人渠道及归档管理                                     │
-│  ├── /api/portfolio/ → 资产、持仓、交易、定投与快照                                     │
+│  ├── /api/market-data/ → 共享资产、价格与汇率                                          │
+│  ├── /api/portfolio/ → 持仓、交易、定投、快照与按需同步                                 │
 │  ├── /admin/      → Django Admin                                                         │
 │  └── /static/     → WhiteNoise（Vue 资源 + admin 静态文件）                               │
 └───────────────────────────────────────┬──────────────────────────────────────────────────┘
@@ -64,10 +65,11 @@ fund_pooling/
 │   ├── core/                  # 健康检查、系统信息、SPA 兜底
 │   ├── accounts/              # 登录与会话
 │   ├── channels/              # 用户购买渠道及 /api/channels/ 接口
-│   ├── portfolio/             # 资产账本
+│   ├── market_data/           # 资产字典、产品规则、交易日历、行情源及共享报价
+│   ├── portfolio/             # 个人账本
 │   │   ├── models/            # 数据模型
-│   │   ├── domain/            # 交易日历、估值、持仓、定投和快照计算
-│   │   ├── quotes/            # 行情来源与同步
+│   │   ├── domain/            # 估值、持仓、定投和快照计算
+│   │   ├── quotes/            # 按持仓、定投和快照缺口同步行情
 │   │   ├── transactions/      # 流水查询、录入、确认、转移和撤销
 │   │   ├── views/             # 按业务拆分的接口
 │   │   ├── serializers/       # 参数校验和响应结构
@@ -384,7 +386,7 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 
 | 模型 | 表 | 职责 |
 |---|---|---|
-| `Channel` | `channels_channel` | 存储共享平台的名称和类型。初始目录包含 16 个平台 |
+| `Channel` | `channels_channel` | 存储共享平台的名称和类型。初始目录包含 31 个平台 |
 | `UserChannel` | `channels_userchannel` | 存储个人配置。预置渠道引用平台并可设别名，私有渠道直接存储名称和类型 |
 
 交易、定投、持仓分组和筛选都使用个人渠道 ID。清空账本仅移除自己的渠道配置，不影响公共目录或其他用户。
@@ -392,11 +394,27 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ### 渠道初始化与恢复
 
 `channels.0001_initial` 一次创建预置目录和个人渠道表，并按 [首版名单](backend/channels/presets/v1.py) 的顺序写入
-16 个平台。交易和定投建表时直接引用个人渠道。该迁移以空库为起点，旧版单层渠道库需先备份并重建。
+31 个平台。交易和定投建表时直接引用个人渠道。
 
 `migrate` 和 `flush` 结束后，仅当预置目录表存在且为空时才会重新填充。只要目录仍有记录，
 后台的改名、删除和新增都会保留。**不要用 `flush` 修复目录，它会清空整个数据库的业务数据。**
 如需调整随版本发布的预置平台，保留原版本名单，新增版本和数据迁移，并让空目录恢复使用新版本。
+
+### 共享市场数据
+
+所有账本共用 `market_data` 中的资产、产品公告、价格、汇率与休市日期记录。已登录用户在
+`/api/market-data/` 搜索资产和维护手工报价。个人资产详情和按持仓同步仍由 `/api/portfolio/`
+提供。清空单个账本会保留共享行情。Django Admin 可维护资产和公告，价格与汇率仅供核查。
+
+### 开发库初始化
+
+当前版本以空 PostgreSQL 数据库为起点。运行 `python manage.py migrate` 或启动 Web 容器后，
+`channels` 和 `market_data` 分别创建渠道目录及 5 张共享市场表，`portfolio` 随后创建
+13 张账本表、外键和定投触发器。每个业务应用只有一份 `0001_initial`。
+
+**旧开发库需重建或切换到新空库。** 旧库可能已经登记了同名迁移，直接运行 `migrate` 或使用
+`--fake` 都无法把旧表结构变成当前结构。详见[市场数据设计](docs/market-data/market-data-design.md)
+与[初始化和验证](docs/market-data/market-data-implement.md)。
 
 ## 10. 测试与检查
 

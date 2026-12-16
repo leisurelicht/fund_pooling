@@ -107,13 +107,13 @@
 ## 步 4：价格区间接口与走势图
 
 **后端**：
-1. `views/assets.py` 加 `AssetPriceRangeView`（`GET /api/portfolio/assets/{code}/prices/`）
+1. `market_data/views/prices.py` 的 `AssetPriceRangeView`（`GET /api/market-data/assets/{code}/prices/`）
 2. 参数：`kind`（nav / close，不传默认 nav）、`from`、`to`（`YYYY-MM-DD`，必填）
 3. 返回按日期升序的数组：`[{date, price, source}]`，不分页（时间序列翻页拼不起来）
 4. `from` 早于最早数据时从最早数据开始返回；`to` 晚于最晚数据时以最晚数据结束
 
 **前端**：
-1. `api/portfolio/assets.ts` 加 `fetchAssetPrices(code: string, params: {kind, from, to}): Promise<PricePoint[]>`
+1. `api/marketData.ts` 加 `fetchAssetPrices(code: string, params: {kind, from, to}): Promise<PricePoint[]>`
 2. 创建 `components/asset-detail/PriceChart.vue`：
    - 工具栏：时间范围切换 `[近1月] [近3月] [近1年] [全部]`
    - **场外资产**：只画净值一条线，不显示 kind 切换
@@ -132,7 +132,7 @@
 | 场景 | 实测结果 |
 |---|---|
 | 区间与精度 | 起止日均包含在内，按所属日升序返回实际报价及自动或手工来源。跳过缺报日期，区间内无记录时返回空数组。带分页参数仍一次返回 400 条样本。零价和 `99999999.9999` 均保留四位小数。省略类型默认净值。空类型、IOPV、缺日期、非法日期和逆序区间返回 400。 |
-| 资产代码与登录 | 匿名返回 403，未知或含 NUL 的代码返回 404。遇到点段、斜杠等特殊代码，前端通过 `GET /api/portfolio/asset-detail/prices/?code=…&kind=…&from=…&to=…` 精确查询。若目录中有 `A/prices`，无查询参数的旧详情路径 `/api/portfolio/assets/A%2Fprices/` 仍可读取该资产。带日期的 `/api/portfolio/assets/A/prices/` 查询资产 `A` 的报价。 |
+| 资产代码与登录 | 匿名返回 403，未知或含 NUL 的代码返回 404。遇到点段、斜杠等特殊代码，前端通过 `GET /api/market-data/prices/?code=…&kind=…&from=…&to=…` 精确查询。若目录中有 `A/prices`，详情路径 `/api/portfolio/assets/A%2Fprices/` 仍可读取该资产。`/api/market-data/assets/A/prices/` 查询资产 `A` 的报价。 |
 | 范围与报价 | 默认近 1 月净值，以上海当天为终点，按自然月回推，目标月份无对应日期时取月末。「全部」从 `0001-01-01` 起查。以 2026-12-15 为终点，连续报价样本在近 1 月、近 3 月、近 1 年、全部四档分别绘制 31、92、366、470 点。上市资产切换净值与收盘价后末值分别为 2.0000、2.0400，当前折溢价为 +2.00%。场外只显示净值。 |
 | 图形与交互 | 单点和恒值序列垂直居中。空区间显示「暂无价格数据」。切换期间旧响应迟到不会覆盖新曲线。服务返回 503 后可按当前选项重试。320、390 和 1280 像素宽下无横向溢出。 |
 
@@ -141,22 +141,22 @@
 ## 步 5：手工填价格与价格列表
 
 **后端**：
-1. `views/assets.py` 加 `AssetPriceWriteView`（`POST /api/portfolio/assets/{code}/prices/`）
+1. `market_data/views/prices.py` 的 `AssetPriceRangeView`（`POST /api/market-data/assets/{code}/prices/`）
    - 请求体：`date`（`YYYY-MM-DD`，最晚为上海当天）、`kind`（nav / close / iopv）、`price`（正 Decimal，整数最多 8 位、小数最多 4 位）
    - 逻辑：同一 `(asset, date, kind)` 已有 `source=auto` 的行时，将该行 `source` 改为 `manual` 并更新 `price`；无行时新建 `source=manual`
    - 保存后调用 02.5 步 5 的回补流程，按资产、价格类型和所属日找到使用该价格的暂估及缺数快照，同时更新依赖其估值的下一张快照的收益。两项缺口计数为零的暂估日也在范围内。
    - 返回更新后的价格行：`{date, kind, price, source}`
-2. `views/assets.py` 加 `AssetPriceDeleteView`（`DELETE /api/portfolio/assets/{code}/prices/`）
+2. `market_data/views/prices.py` 的 `AssetPriceRangeView`（`DELETE /api/market-data/assets/{code}/prices/`）
    - 参数：`date`、`kind`（Query 参数，必填）
    - 仅 `source=manual` 的行可删除；auto 行返回 409 `{"detail": "自动同步的价格不可删除"}`
    - 删除后同步任务会把它当缺失重新拉取
    - 删除后重新判断受影响暂估与缺数日期的取价，按同一回补流程更新依赖；已完整且无依赖的历史修正由用户选择区间重算。
    - 返回 204
-3. `GET /api/portfolio/asset-detail/price-list/?code=…&from=…&to=…` 查询三类历史报价。三个参数必填，起止日均包含在内。返回 `[{date, kind, price, source}]`，按日期倒序、同日按 `kind` 升序排列。步 4 的曲线接口仍只支持净值和收盘价，默认净值。
-4. 点段、斜杠等特殊代码通过 `/api/portfolio/asset-detail/prices/?code=…` 写入和删除，删除时再传 `date` 与 `kind`。
+3. `GET /api/market-data/price-list/?code=…&from=…&to=…` 查询三类历史报价。三个参数必填，起止日均包含在内。返回 `[{date, kind, price, source}]`，按日期倒序、同日按 `kind` 升序排列。步 4 的曲线接口仍只支持净值和收盘价，默认净值。
+4. 点段、斜杠等特殊代码通过 `/api/market-data/prices/?code=…` 写入和删除，删除时再传 `date` 与 `kind`。
 
 **前端**：
-1. `api/portfolio/assets.ts` 加 `createAssetPrice(code, body)` 和 `deleteAssetPrice(code, params)`
+1. `api/marketData.ts` 加 `createAssetPrice(code, body)` 和 `deleteAssetPrice(code, params)`
 2. 创建 `components/asset-detail/PriceList.vue`：
    - 上方「填写价格」按钮，点击弹出浮层：日期选择器 + kind 下拉（场外默认 nav 且不可切换；上市资产可选 nav/close/iopv）+ 价格输入框 → 提交
    - **价格列表**：取 `prices` 中所有 kind 合并，按日期倒序，每行：日期 | kind 标签 | 价格 | 来源标记（`auto` → 灰色「自动」胶囊，`manual` → 蓝色「手工」胶囊）

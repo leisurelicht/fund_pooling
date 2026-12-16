@@ -137,10 +137,10 @@
 2. POST 接受 `date`、`base`、`quote`、`rate`；若该 `(base, quote, date)` 已有记录（无论 source），覆盖写入并标记 `source=manual`
 3. 约束：`(base, quote, date)` 唯一，允许手动覆盖自动拉取的行——覆盖后 source 变为 manual，同步任务不再改写
 4. DELETE 接受 query 参数 `date`、`base`、`quote`；只允许删除 `source=manual` 的行；删除后同步任务会把它当缺失重新拉取
-5. 路由：`/api/portfolio/fx-rates/`
+5. 路由：`/api/market-data/fx-rates/`
 
 **前端**：
-1. `api/portfolio.ts` 加 `createFxRate(data): Promise<void>` 和 `deleteFxRate(params): Promise<void>`
+1. `api/marketData.ts` 加 `createFxRate(data): Promise<void>` 和 `deleteFxRate(params): Promise<void>`
 2. 在 `DataSourceCard.vue` 中加「手工填汇率」按钮
 3. 点击打开浮层：选币种对（默认 USD/CNY）、选日期、填汇率（正数，最多 6 位小数）
 4. 提交调 `createFxRate`，成功后关闭浮层并刷新 settings

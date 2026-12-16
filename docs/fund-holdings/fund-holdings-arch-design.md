@@ -1,6 +1,6 @@
 # 持仓管理系统 — 架构设计
 
-> 状态：设计稿（实施进度见 implement/PROGRESS.md） | 更新：2026-12-12（修订 52）
+> 状态：设计稿（实施进度见 implement/PROGRESS.md） | 更新：2026-12-16（修订 56）
 >
 > 本文只记录思路与设计，不贴代码。
 
@@ -26,7 +26,9 @@
 | 领域计算（纯函数） | 份额重放、摊薄成本、收益与收益率 |
 | PostgreSQL | Asset、AssetPrice、Channel、UserChannel、Transaction、SIPPlan、DailySnapshot |
 
-渠道目录和个人配置由 `channels` 维护，`portfolio` 维护账本并通过个人渠道识别每笔交易和定投的归属。
+`channels` 维护渠道目录和个人配置。`market_data` 维护跨账户复用的资产、产品规则、交易日历、价格、汇率和行情源。
+`portfolio` 按个人渠道归集交易与定投，根据持仓和历史缺口选择要同步的行情，并在行情写入的同一事务中回填快照。
+这样多个用户持有同一产品时也只维护一份报价，同时各自的交易、持仓及同步状态保持隔离。详见[市场数据设计](../market-data/market-data-design.md)。
 
 | 模型 | 职责 | 带用户外键 |
 |---|---|---|
@@ -45,6 +47,8 @@
 ## 三、数据模型
 
 ### 3.1 关系总览
+
+开发阶段从空库直接建立市场数据和渠道，再建立依赖两者的个人账本。这样共享资产和渠道可独立使用，重建账本时也能保留共享目录。账本负责维护跨应用的定投排期记录，日结时同时保存估值依据、逐日收支及待补行情，保证后续补价可以定位受影响的快照。
 
 - 资产、价格、汇率和预置平台属于共享数据。
 - 个人渠道、交易、定投和快照都属于各自用户。交易与定投通过个人渠道识别账本中的具体平台。
@@ -250,7 +254,7 @@ UI 必须成对录入：选「转出」时指定目标渠道与场所，系统�
 暂停申购，只按中国日历判断会在感恩节、圣诞、独立日生成无法确认的待确认交易。
 
 **daily 与 on_non_trading 的关系**：每日定投的周期本身就是交易日集合，不存在「非交易日」这一
-状态，因此 `on_non_trading` 只对 weekly / biweekly / monthly 生效。切换到每日或升级旧数据时统一保存默认策略，排期只取共同开市日。
+状态，因此 `on_non_trading` 只对 weekly / biweekly / monthly 生效。创建每日计划或切换到每日时统一保存默认策略，排期只取共同开市日。
 
 ### 3.8 DailySnapshot
 
@@ -467,7 +471,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 | 项 | 约定 |
 |---|---|
-| 路径 | 基金账本端点挂在 `/api/portfolio/` 下，统一带尾斜杠 |
+| 路径 | 个人账本使用 `/api/portfolio/`，渠道使用 `/api/channels/`，共享行情使用 `/api/market-data/`，统一带尾斜杠 |
 | 鉴权 | Session Cookie；写操作校验 `X-CSRFToken` |
 | 列表 | 一律分页，结构见 5.2 |
 | 日期 | `YYYY-MM-DD`，自然日，不做时区换算 |
@@ -502,7 +506,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 - **`ordering` 白名单**：`market_value`、`holding_gain`、`holding_gain_pct`、`asset_name`、
   `shares`、`channel_name`；写法 `field` / `-field`；缺省 `-market_value`。
 - **`include_zero`**：默认 false；为 true 时附带 0 份额的行，不计入 totals。
-- **时间序列接口不分页**：`/snapshots/` 与 `/assets/{code}/prices/` 是区间数据，按 `from` / `to`
+- **时间序列接口不分页**：`/snapshots/` 与 `/api/market-data/assets/{code}/prices/` 是区间数据，按 `from` / `to`
   一次返回，不套分页结构——一年 365 个点翻页拼不起来。
 - **待确认列表单独请求**：`/transactions/?status=pending`，同样分页；与流水表分开取，
   避免「待确认区」受流水页大小影响。
@@ -528,7 +532,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 ### 5.4 端点
 
-> 渠道管理使用表中的完整路径，其余账本资源统一使用 `/api/portfolio` 前缀。
+> 渠道和市场数据使用表中的完整路径。其余账本资源统一使用 `/api/portfolio` 前缀。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -547,15 +551,17 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | GET | `/api/channels/presets/` | 系统预置目录和当前用户的添加状态 |
 | GET/POST | `/api/channels/` | 个人渠道列表（分页）、添加预置平台或创建私有渠道 |
 | GET / PATCH / DELETE | `/api/channels/{id}/` | 个人渠道详情、别名或私有信息、默认、归档及无引用删除 |
-| GET | `/assets/?q=` | 搜索资产（分页） |
-| POST | `/assets/` | 手工新建资产 |
+| GET | `/api/market-data/assets/?q=` | 搜索资产（分页） |
+| POST | `/api/market-data/assets/` | 手工新建资产 |
 | GET | `/assets/{code}/` | 资产 + 最新价格 + 我的持仓（一次返回） |
-| GET | `/assets/{code}/prices/?kind=` | 价格区间，按 kind 分组 |
-| POST | `/assets/sync/` | 手动同步价格与汇率 |
-| POST | `/assets/{code}/prices/` | 手工写价格，同日 auto 行就地升级为 manual |
-| GET / POST | `/fx-rates/` | 按币种对分页读取汇率和来源；手工写入同日汇率 |
-| DELETE | `/assets/{code}/prices/?date=&kind=` | 删除手工价格行；之后同步会把它当缺失重新拉取 |
-| DELETE | `/fx-rates/?date=&base=&quote=` | 删除手工汇率行，语义同上 |
+| GET | `/api/market-data/assets/{code}/prices/?kind=` | 价格区间，按 kind 分组 |
+| GET / POST / DELETE | `/api/market-data/prices/?code=` | 使用查询参数传入容易被路径规范化的代码 |
+| GET | `/api/market-data/price-list/?code=` | 同一资产在指定区间内的各类历史报价 |
+| POST | `/assets/sync/` | 按当前用户的账本需求和开关同步价格与汇率 |
+| POST | `/api/market-data/assets/{code}/prices/` | 手工写价格，同日 auto 行就地升级为 manual |
+| GET / POST | `/api/market-data/fx-rates/` | 按币种对分页读取汇率和来源；手工写入同日汇率 |
+| DELETE | `/api/market-data/assets/{code}/prices/?date=&kind=` | 删除手工价格行；之后同步会把它当缺失重新拉取 |
+| DELETE | `/api/market-data/fx-rates/?date=&base=&quote=` | 删除手工汇率行，语义同上 |
 | GET | `/settings/` | 读取数据源开关与最后同步时间 |
 | PATCH | `/settings/` | 修改价格 / 汇率同步开关 |
 | GET | `/export/transactions/` | 导出流水 CSV（含原币金额、成交汇率、场所） |
@@ -586,9 +592,9 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | 同端点确认场外赎回净款 | 全额及分次成交均可传原币金额 `net_proceeds`。显式 `fee: null` 表示本次回单未提供赎回费，此时必填净款。费用已知时可省略净款，由本次毛额减费用得出。净款和已知费用均为非负数，零是有效值 |
 | `POST /transactions/` 的补充字段 | `realized_gain`（仅 opening_balance） |
 | `POST /sip-plans/` | `asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`（daily 可空）、`on_non_trading`（默认 postpone）、`start_date`、`end_type`、`end_count` / `end_date` |
-| `POST /assets/` | `code`、`name`、`type`、`currency`、`market`、`is_listed`、`manager` / `risk_level` 可空 |
-| `POST /assets/{code}/prices/` | `date`、`kind`、`price`；同日 auto 行就地升级为 manual |
-| `POST /fx-rates/` | `date`、`base`、`quote`、`rate` |
+| `POST /api/market-data/assets/` | `code`、`name`、`type`、`currency`、`market`、`is_listed`、`manager` / `risk_level` 可空 |
+| `POST /api/market-data/assets/{code}/prices/` | `date`、`kind`、`price`；同日 auto 行就地升级为 manual |
+| `POST /api/market-data/fx-rates/` | `date`、`base`、`quote`、`rate` |
 | `PATCH /settings/` | `price_sync_enabled` / `fx_sync_enabled`，至少一个 |
 | `POST /data/clear/` | `confirm_text`，必须与约定口令一致 |
 
@@ -844,3 +850,5 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | v53 | 2026-12-15 | 区分当日试算和正式结算，避免漏记当日流水。明确首笔外币定投的汇率准备和交易回执丢失后的核对方式。 |
 | v54 | 2026-12-16 | 区分总览的全部剩余持仓成本与持仓表计算收益率所用的成本，避免行情缺失导致账面成本显示减少。 |
 | v55 | 2026-12-16 | 将共享平台和个人渠道分开，减少重复维护，同时保护用户私有名称及历史交易归属。 |
+| v56 | 2026-12-16 | 独立维护跨账本的市场数据和价格接口，按用户选择同步范围并在写入时修复依赖，避免重复报价或泄露个人持仓。 |
+| v57 | 2026-12-16 | 明确开发阶段按应用初始化的依赖顺序，直接记录定投和快照依据，减少旧库升级与推断逻辑。 |

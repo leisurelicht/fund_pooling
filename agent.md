@@ -19,8 +19,9 @@ fund_pooling/
 │   ├── config/          # settings / urls / wsgi / asgi
 │   ├── core/            # 核心 app（健康检查、系统信息、SPA 入口；无模型、无迁移）
 │   ├── accounts/        # 账号域（登录会话、第三方绑定、邮箱约束、用户档案）
-│   ├── channels/       # 预置目录 Channel 与用户渠道 UserChannel（交易和定投关联后者）
-│   ├── portfolio/       # 资产账本（domain/、models/、quotes/、transactions/、views/、serializers/）
+│   ├── channels/        # 预置目录 Channel 与用户渠道 UserChannel（交易和定投关联后者）
+│   ├── market_data/     # 全局资产、产品规则、交易日历、价格与汇率、行情来源
+│   ├── portfolio/       # 个人账本（domain/、models/、quotes/、transactions/、views/、serializers/）
 │   └── pyproject.toml   # uv 依赖 + ruff 规则
 ├── frontend/src/
 │   ├── api/             # fetch 封装、CSRF、错误处理
@@ -112,6 +113,9 @@ docs/<domain>/
 - **新增接口**时在对应 app 的 `urls.py` 注册路由。账号和系统接口分别放在 `accounts` 和 `core`。
   账本接口按业务放在 `portfolio/views/` 或 `portfolio/transactions/`，通用序列化器放在
   `portfolio/serializers/`。DRF 全局默认要求登录，公开接口需显式声明权限。
+- **市场数据**的接口统一放在 `/api/market-data/`，前端使用 `api/marketData.ts` 和 `types/marketData.ts`。
+  行情写入和删除通过 `market_data.services.quotes` 处理。`portfolio` 根据用户持仓发起同步，并在同一
+  事务内修复受影响的快照。共享行情模块保持独立，避免反向导入个人账本。
 - **前端账本接口**与类型按业务分别放在 `api/portfolio/` 和 `types/portfolio/`，
   通过各自的 `portfolio.ts` 统一导出。
 - **新增页面**：`views/` 下新建组件 → `router/index.ts` 加路由（需登录则不加 `meta: { public: true }`）
