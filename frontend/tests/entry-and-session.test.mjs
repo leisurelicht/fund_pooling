@@ -158,6 +158,30 @@ test('明确的校验错误允许修改后再提交', async () => {
   assert.deepEqual(saved, [{ amount: '300' }])
 })
 
+test('总览缺价或缺汇时区分可估值市值和全部持仓成本，行情齐全后隐藏说明', async t => {
+  const { default: SummaryStrip } = await server.ssrLoadModule('/src/components/overview/SummaryStrip.vue')
+  const summary = { cost_basis: '9384.98', total_market_value: '6079.89', price_missing: 0, fx_missing: 0 }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(summary))
+  for (const [priceMissing, fxMissing] of [[1, 0], [0, 1], [0, 0]]) {
+    summary.price_missing = priceMissing
+    summary.fx_missing = fxMissing
+    const app = createSSRApp({
+      ...SummaryStrip,
+      async setup(props, ctx) {
+        const state = SummaryStrip.setup(props, ctx)
+        await state.refresh()
+        return state
+      },
+    })
+    app.provide(routerKey, {})
+    const text = (await renderToString(app)).replace(/<[^>]+>/g, '')
+    assert.match(text, /剩余持仓成本\s*¥9,384\.98/)
+    assert.match(text, /总资产\s*¥6,079\.89/)
+    assert.equal(text.includes('仅计入可估值的持仓'), Boolean(priceMissing || fxMissing))
+    assert.equal(text.includes('含暂时无法估值的持仓'), Boolean(priceMissing || fxMissing))
+  }
+})
+
 test('西半球浏览器按原自然日展示价格和汇率，刷新失败时标注上次数据并提供重试', async t => {
   const previousTZ = process.env.TZ
   process.env.TZ = 'America/Los_Angeles'

@@ -86,8 +86,14 @@ interface MetricDef {
 
 const metrics = computed<MetricDef[]>(() => {
   const s = summary.value
+  const valuationIncomplete = (s?.price_missing ?? 0) > 0 || (s?.fx_missing ?? 0) > 0
   return [
-    { label: '总资产', value: fmtMoney(s?.total_market_value), size: 'lg' },
+    {
+      label: '总资产',
+      value: fmtMoney(s?.total_market_value),
+      size: 'lg',
+      hint: valuationIncomplete ? '仅计入可估值的持仓' : null,
+    },
     {
       label: '今日涨跌',
       value: fmtMoney(s?.daily_gain, true),
@@ -104,7 +110,11 @@ const metrics = computed<MetricDef[]>(() => {
       pctColor: gainColorClass(s?.total_gain_pct),
       explainRate: true,
     },
-    { label: '剩余持仓成本', value: fmtMoney(s?.cost_basis) },
+    {
+      label: '剩余持仓成本',
+      value: fmtMoney(s?.cost_basis),
+      hint: valuationIncomplete ? '含暂时无法估值的持仓' : null,
+    },
     { label: '在途资金', value: fmtMoney(s?.in_transit) },
     { label: '持仓天数', value: s?.holding_days != null ? `${s.holding_days} 天` : '--' },
   ]
