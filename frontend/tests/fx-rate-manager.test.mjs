@@ -66,7 +66,7 @@ test('手工覆盖按十进制提交，校验上限、正数、位数与未来�
   form.rate.value = ' 7.2500 '
   await Promise.all([form.submit(), form.submit()])
   assert.deepEqual(calls.map(c => c.method), ['POST', 'GET'])
-  assert.equal(calls[0].path, '/api/portfolio/fx-rates/')
+  assert.equal(calls[0].path, '/api/market-data/fx-rates/')
   assert.equal(calls[0].csrf, 'test')
   assert.deepEqual(calls[0].body, { date: manual.date, base: 'USD', quote: 'CNY', rate: '7.250000' })
   assert.equal(changes(), 1)

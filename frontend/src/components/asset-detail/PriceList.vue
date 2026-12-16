@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useAssetPriceList } from '@/composables/useAssetPrices'
-import type { AssetDetail, AssetPrice, PriceKind } from '@/types/portfolio'
+import type { AssetPrice, PriceKind } from '@/types/marketData'
+import type { AssetDetail } from '@/types/portfolio'
 import { shanghaiDate } from '@/utils/date'
 import { fixedDecimal, scaled } from '@/utils/decimal'
 import { unitPrice } from '@/utils/numberDisplay'

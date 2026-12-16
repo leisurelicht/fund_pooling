@@ -1,7 +1,8 @@
 import { computed, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { ApiError } from '@/api/client'
-import { createAssetPrice, deleteAssetPrice, fetchAssetPriceList, fetchAssetPrices } from '@/api/portfolio'
-import type { AssetDetail, AssetPrice, ChartPriceKind, PricePoint } from '@/types/portfolio'
+import { createAssetPrice, deleteAssetPrice, fetchAssetPriceList, fetchAssetPrices } from '@/api/marketData'
+import type { AssetPrice, ChartPriceKind, PricePoint } from '@/types/marketData'
+import type { AssetDetail } from '@/types/portfolio'
 import { shanghaiDate } from '@/utils/date'
 
 export type PriceRange = 1 | 3 | 12 | 'all'

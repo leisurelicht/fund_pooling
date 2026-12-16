@@ -1,5 +1,1 @@
 export type Venue = 'exchange' | 'otc'
-export type Market = 'CN' | 'US'
-export type Currency = 'CNY' | 'USD'
-export type PriceKind = 'nav' | 'close' | 'iopv'
-export type AssetType = 'stock' | 'mix' | 'bond' | 'index' | 'qdii' | 'fof' | 'money' | 'other'

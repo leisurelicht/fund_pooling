@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { ApiError } from '@/api/client'
-import { createAsset } from '@/api/portfolio'
-import type { Asset, AssetType, Currency, Market } from '@/types/portfolio'
+import { createAsset } from '@/api/marketData'
+import type { Asset, AssetType, Currency, Market } from '@/types/marketData'
 import { assetTypeLabels } from './assetTypeLabels'
 
 const props = defineProps<{ term: string }>()
@@ -24,7 +24,10 @@ async function save() {
   busy.value = true
   error.value = ''
   try {
-    const asset = await createAsset({ ...fields, code: fields.code.trim(), name: fields.name.trim() })
+    const { code, name, type, currency, market, is_listed } = fields
+    const asset = await createAsset({
+      code: code.trim(), name: name.trim(), type, currency, market, is_listed,
+    })
     emit('created', asset)
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) emit('existing', fields.code.trim())

@@ -1,4 +1,5 @@
-import type { Currency, SIPPlan } from '@/types/portfolio'
+import type { Currency } from '@/types/marketData'
+import type { SIPPlan } from '@/types/portfolio'
 import { money, originalMoney } from '../../utils/numberDisplay.ts'
 
 export const statusLabel = { active: '进行中', paused: '已暂停', ended: '已结束' }

@@ -1,5 +1,6 @@
 import type { Paginated } from '@/types/pagination'
-import type { AssetType, Currency, Venue } from './common'
+import type { AssetType, Currency } from '@/types/marketData'
+import type { Venue } from './common'
 import type { SnapshotRange } from './snapshots'
 
 export type TransactionType =
@@ -155,8 +156,7 @@ export interface TransactionReceipt extends TransactionListRow {
   remainder_cancellation: { cancelled_on: string; released_shares: string } | null
 }
 
-// A receipt recorded before version capture can be replayed after a later outcome.
-export type ConfirmationResult = Omit<TransactionReceipt, 'version' | 'asset_is_listed' | 'status_changes' | 'reconciliations' | 'transfer_partner'> & { version: string | null }
+export type ConfirmationResult = Omit<TransactionReceipt, 'asset_is_listed' | 'status_changes' | 'reconciliations' | 'transfer_partner'>
 
 export type TransactionsResponse = Paginated<TransactionListRow>
 

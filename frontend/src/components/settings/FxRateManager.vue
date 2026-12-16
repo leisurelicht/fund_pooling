@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/api/client'
-import { createFxRate, deleteFxRate, fetchFxRates } from '@/api/portfolio'
+import { createFxRate, deleteFxRate, fetchFxRates } from '@/api/marketData'
 import type { Paginated } from '@/types/pagination'
-import type { FxRate } from '@/types/portfolio'
+import type { FxRate } from '@/types/marketData'
 import { shanghaiDate } from '@/utils/date'
 import { fixedDecimal, scaled } from '@/utils/decimal'
 

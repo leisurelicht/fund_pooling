@@ -1,4 +1,4 @@
-import type { PricePoint } from '@/types/portfolio'
+import type { PricePoint } from '@/types/marketData'
 
 export function priceSeries(points: PricePoint[]) {
   const first = points[0]

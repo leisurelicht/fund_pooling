@@ -12,7 +12,8 @@ import { shanghaiDate } from '@/utils/date'
 import { useEntrySubmission } from '@/composables/useEntrySubmission'
 import { publishLedgerReceipt } from '@/stores/ledger'
 import { useTransferSelection } from './useTransferSelection'
-import type { Asset, HoldingOption, Venue } from '@/types/portfolio'
+import type { Asset } from '@/types/marketData'
+import type { HoldingOption, Venue } from '@/types/portfolio'
 
 const emit = defineEmits<{ close: [] }>()
 const owner = session.user

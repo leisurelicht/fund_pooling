@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { Asset } from '@/types/portfolio'
+import type { Asset } from '@/types/marketData'
 import AssetCreateFields from './AssetCreateFields.vue'
-import { searchAssets } from '@/api/portfolio'
+import { searchAssets } from '@/api/marketData'
 
 defineProps<{ inputId?: string }>()
 const emit = defineEmits<{ select: [asset: Asset]; clear: [] }>()

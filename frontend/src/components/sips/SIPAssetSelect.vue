@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { searchAssets } from '@/api/portfolio'
+import { searchAssets } from '@/api/marketData'
 import type { Paginated } from '@/types/pagination'
-import type { Asset } from '@/types/portfolio'
+import type { Asset } from '@/types/marketData'
 
 const asset = defineModel<Asset | null>({ required: true })
 const query = ref('')

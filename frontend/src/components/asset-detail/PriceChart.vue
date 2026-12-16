@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useAssetPrices, type PriceRange } from '@/composables/useAssetPrices'
-import type { AssetDetail, ChartPriceKind } from '@/types/portfolio'
+import type { ChartPriceKind } from '@/types/marketData'
+import type { AssetDetail } from '@/types/portfolio'
 import { unitPrice } from '@/utils/numberDisplay'
 import { premiumPercent } from './premiumPercent'
 import { priceSeries } from './priceSeries'

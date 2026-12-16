@@ -1,4 +1,5 @@
-import type { Currency, SIPPlanInput } from '@/types/portfolio'
+import type { Currency } from '@/types/marketData'
+import type { SIPPlanInput } from '@/types/portfolio'
 
 export interface SIPCreateAttempt {
   key: string

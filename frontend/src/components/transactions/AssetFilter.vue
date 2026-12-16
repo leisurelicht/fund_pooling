@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { searchAssets } from '@/api/portfolio'
-import type { Asset } from '@/types/portfolio'
+import { searchAssets } from '@/api/marketData'
+import type { Asset } from '@/types/marketData'
 
 const props = defineProps<{ code?: string; name?: string }>()
 const emit = defineEmits<{ change: [code: string] }>()

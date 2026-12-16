@@ -8,14 +8,6 @@ export interface UserSettings {
   last_sync_failures: SyncFailure[]
 }
 
-export interface FxRate {
-  date: string
-  base: string
-  quote: 'CNY'
-  rate: string
-  source: 'manual' | 'auto'
-}
-
 /** 预览与实际删除按相同范围统计，清空完成后以服务端回执为准。 */
 export interface ClearResult {
   user_id: number

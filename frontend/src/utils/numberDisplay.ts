@@ -1,5 +1,5 @@
 /// <reference lib="es2023.intl" />
-import type { Currency } from '@/types/portfolio'
+import type { Currency } from '@/types/marketData'
 
 export const missingValue = '—'
 

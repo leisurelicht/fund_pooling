@@ -1,30 +1,6 @@
-import type { AssetType, Currency, Market, PriceKind } from './common'
+import type { Asset, AssetPrice, ChartPriceKind, PriceKind } from '@/types/marketData'
 import type { Position } from './positions'
 import type { RecentTransaction } from './transactions'
-
-export interface Asset {
-  code: string
-  name: string
-  type: AssetType
-  currency: Currency
-  market: Market
-  is_listed: boolean
-  manager?: string | null
-  risk_level?: string | null
-  status: 'normal' | 'liquidated' | 'suspended'
-}
-
-export type ChartPriceKind = Extract<PriceKind, 'nav' | 'close'>
-
-export interface PricePoint {
-  date: string
-  price: string
-  source: 'auto' | 'manual'
-}
-
-export interface AssetPrice extends PricePoint {
-  kind: PriceKind
-}
 
 export interface AssetTotals {
   shares: string

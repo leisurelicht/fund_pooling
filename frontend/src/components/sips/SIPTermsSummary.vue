@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { Currency, SIPPlanInput } from '@/types/portfolio'
+import type { Currency } from '@/types/marketData'
+import type { SIPPlanInput } from '@/types/portfolio'
 import { frequencyLabel, planMoney } from './planDisplay'
 
 defineProps<{ terms: SIPPlanInput; assetName: string; channelName: string; currency: Currency }>()
