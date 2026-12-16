@@ -19,6 +19,7 @@ from portfolio.domain.position import (
     calculate_positions,
     percentage,
     position_totals,
+    sum_asset_amount,
 )
 from portfolio.domain.returns import ledger_return
 from portfolio.domain.snapshots import current_return
@@ -62,6 +63,8 @@ class SummaryView(APIView):
         held_rows, totals = calculate_positions(
             user, today, group="asset", ledger=ledger, as_of=as_of
         )
+        # 持仓表的成本小计只覆盖可估值行。总览按成交时的成本统计全部剩余份额。
+        cost_basis = sum_asset_amount(held_rows, lambda row: row.remaining_cost)
         daily_gain, daily_gain_pct, daily_gain_reason = current_return(user, ledger, totals)
         total_gain = totals.holding_gain + totals.realized_gain
         total_gain_pct = percentage(totals.gain_since_open, totals.invested_cost)
@@ -94,7 +97,7 @@ class SummaryView(APIView):
                 "daily_gain_reason": daily_gain_reason,
                 "total_gain": str(total_gain),
                 "total_gain_pct": str(total_gain_pct) if total_gain_pct is not None else None,
-                "cost_basis": str(totals.remaining_cost),
+                "cost_basis": str(cost_basis),
                 "in_transit": str(in_transit),
                 "holding_days": holding_days,
                 "annualized_return": str(annualized) if annualized is not None else None,

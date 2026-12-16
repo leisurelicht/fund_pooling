@@ -21,7 +21,11 @@ class SummarySerializer(serializers.Serializer[Any]):
     daily_gain_reason = serializers.CharField(max_length=64, allow_blank=True, allow_null=True)
     total_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
     total_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
-    cost_basis = serializers.DecimalField(max_digits=20, decimal_places=2)
+    cost_basis = serializers.DecimalField(
+        max_digits=20,
+        decimal_places=2,
+        help_text="全部剩余持仓的人民币成本，含缺价或缺估值汇率的持仓，不含在途资金。",
+    )
     in_transit = serializers.DecimalField(max_digits=14, decimal_places=2)
     holding_days = serializers.IntegerField(min_value=0)
     annualized_return = serializers.RegexField(r"^-?[0-9]+\.[0-9]{4}$", allow_null=True)

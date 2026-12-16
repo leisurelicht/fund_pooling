@@ -124,6 +124,31 @@ class SettlementExamples(TestCase):
             ("1700.00", None, None),
         )
 
+    def test_summary_keeps_unpriced_cost_separate_from_valued_returns(self) -> None:
+        """净值过期不减少剩余成本，持仓收益率仍只使用能估值的持仓。"""
+        self.order("opening_balance", Decimal("3184.98"), 2000)
+        self.order("buy", 605, None, status="pending")
+        stale = self.asset
+        self.asset = Asset.objects.create(code="FRESH")
+        self.order("buy", 6200, 620)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=11)
+
+        summary = self.summary()
+        self.assertEqual(summary["price_missing"], 1)
+        self.assertEqual(summary["cost_basis"], "9384.98")
+        self.assertEqual(summary["in_transit"], "605.00")
+        self.assertEqual(summary["total_market_value"], "6820.00")
+        totals = self.positions()["totals"]
+        self.assertEqual(totals["remaining_cost"], "6200.00")
+        self.assertEqual(totals["holding_gain"], "620.00")
+        self.assertEqual(totals["holding_gain_pct"], "10.00")
+
+        AssetPrice.objects.create(asset=stale, kind="nav", date=self.third, price="1.6000")
+        refreshed = self.summary()
+        self.assertEqual(refreshed["price_missing"], 0)
+        self.assertEqual(refreshed["cost_basis"], summary["cost_basis"])
+        self.assertEqual(refreshed["total_market_value"], "10020.00")
+
     def test_summary_counts_each_missing_asset_once(self) -> None:
         """同一基金跨场内外缺汇率或缺价，组合提示只数与有缺口的基金数一致。"""
         self.asset = Asset.objects.create(code="DUAL", currency="USD", is_listed=True)
@@ -131,11 +156,14 @@ class SettlementExamples(TestCase):
             self.order("buy", 1000, 100, fx_rate=6, venue=venue)
         summary = self.summary()
         self.assertEqual((summary["price_missing"], summary["fx_missing"]), (1, 1))
+        self.assertEqual(summary["cost_basis"], "12000.00")
         AssetPrice.objects.create(asset=self.asset, kind="close", date=self.third, price=10)
+        self.assertEqual(self.summary()["cost_basis"], "12000.00")
         FxRate.objects.create(base="USD", quote="CNY", date=self.third, rate=7)
         partial = self.summary()
         self.assertEqual((partial["price_missing"], partial["fx_missing"]), (1, 0))
         self.assertEqual(partial["total_market_value"], "7000.00")
+        self.assertEqual(partial["cost_basis"], "12000.00")
 
     def test_summary_holding_days_start_at_settled_orders_trade_dates(self) -> None:
         """申购确认后回到买入日起算，排除仍在途的申请及其他已清仓资产。"""
@@ -144,7 +172,9 @@ class SettlementExamples(TestCase):
         self.asset = Asset.objects.create(code="ACTIVE")
         self.order("buy", 50, None, status="pending", trade_date=self.first - timedelta(days=10))
         buy = self.order("buy", 100, None, status="pending")
-        self.assertEqual(self.summary()["holding_days"], 0)
+        summary = self.summary()
+        self.assertEqual(summary["holding_days"], 0)
+        self.assertEqual(summary["cost_basis"], "0.00")
         buy.status = "confirmed"
         buy.shares = Decimal(1)
         buy.confirm_date = self.first + timedelta(days=1)

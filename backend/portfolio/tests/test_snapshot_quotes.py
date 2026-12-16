@@ -86,6 +86,7 @@ class SnapshotQuoteTests(TestCase):
                     reverse("portfolio:asset-detail", args=[self.asset.code])
                 ).json()
             self.assertEqual(summary["price_missing"], int(missing))
+            self.assertEqual(summary["cost_basis"], "1000.00")
             self.assertEqual(
                 detail["holdings"][0]["price_date"], None if missing else str(self.friday)
             )
