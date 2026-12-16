@@ -251,10 +251,10 @@ async function handleGoogleCredential(response: GoogleCredentialResponse) {
   <main class="login">
     <section class="login__card">
       <div class="login__brand">
-        <span class="brand__mark">FP</span>
+        <span class="brand__mark" aria-hidden="true"></span>
         <div>
           <h1 class="login__title">Fund Pooling</h1>
-          <p class="login__subtitle">基金管理平台</p>
+          <p class="login__subtitle">资产账本 · 基金与持仓管理</p>
         </div>
       </div>
 

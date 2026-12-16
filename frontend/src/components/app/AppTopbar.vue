@@ -15,7 +15,7 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
 <template>
   <header class="topbar">
     <div class="topbar__brand">
-      <span class="topbar__logo" aria-hidden="true">账</span>
+      <span class="brand__mark" aria-hidden="true"></span>
       <span class="topbar__title">资产账本</span>
     </div>
 
@@ -50,8 +50,8 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
   display: flex;
   align-items: center;
   gap: 28px;
-  height: calc(56px + var(--safe-top));
-  padding: var(--safe-top) 32px 0;
+  height: calc(64px + var(--safe-top));
+  padding: var(--safe-top) var(--layout-inset) 0;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -63,16 +63,9 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
   flex-shrink: 0;
 }
 
-.topbar__logo {
-  display: grid;
-  place-items: center;
+.brand__mark {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: #fff;
-  background: var(--accent);
 }
 
 .topbar__title {
@@ -85,7 +78,7 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
 
 .topbar__nav {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 4px;
   height: 100%;
 }
@@ -107,6 +100,15 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
   background: transparent;
   cursor: pointer;
   transition: background 0.15s ease;
+}
+
+.topbar__user-btn::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid var(--text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
 }
 
 .topbar__user-btn:hover {
@@ -171,7 +173,6 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
 
 @media (max-width: 900px) {
   .topbar {
-    padding-inline: 16px;
     gap: 12px;
   }
 }
@@ -181,7 +182,6 @@ const avatarLetter = computed(() => username.value.charAt(0).toUpperCase())
     height: calc(52px + var(--safe-top));
   }
 
-  .topbar__title,
   .topbar__username {
     display: none;
   }

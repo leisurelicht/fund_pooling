@@ -65,15 +65,14 @@ const mobileItems = navItems.filter(item => item.to !== '/analysis')
   font-weight: 600;
 }
 
-.nav-link--active::after {
-  content: '';
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 0;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+@media (min-width: 769px) {
+  .nav-link {
+    height: 38px;
+    border-radius: 10px;
+  }
+
+  .nav-link:hover { background: var(--surface-muted); }
+  .nav-link--active { background: var(--accent-soft); }
 }
 
 .nav-icon {
@@ -102,10 +101,6 @@ const mobileItems = navItems.filter(item => item.to !== '/analysis')
 
   .nav-link--active {
     color: var(--accent);
-  }
-
-  .nav-link--active::after {
-    display: none;
   }
 
   .nav-icon {

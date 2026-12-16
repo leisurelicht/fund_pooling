@@ -232,33 +232,30 @@ async function changePage(page: number) {
 
 .pt__toolbar-left {
   display: flex;
-  gap: 0;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
 }
 
 .pt__toggle {
   padding: 7px 16px;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   font-size: 14px;
   color: var(--text-muted);
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.pt__toggle:first-child {
-  border-radius: 7px 0 0 7px;
-}
-
-.pt__toggle:last-child {
-  border-radius: 0 7px 7px 0;
-  border-left: none;
-}
+.pt__toggle:hover { color: var(--accent); }
 
 .pt__toggle--active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 500;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow);
+  font-weight: 600;
 }
 
 .pt__toolbar-right {
@@ -320,7 +317,8 @@ async function changePage(page: number) {
 .pt__table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 14px;
+  box-shadow: var(--shadow);
   max-height: calc(100vh - 320px);
   overflow-y: auto;
 }

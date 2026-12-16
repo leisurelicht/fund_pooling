@@ -257,7 +257,8 @@ function goSettings(): void {
 
 .strip__card {
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 18px;
+  box-shadow: var(--shadow);
   overflow: hidden;
   background: var(--border);
 }
@@ -275,11 +276,10 @@ function goSettings(): void {
 .strip__metric {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 16px 20px 14px;
+  gap: 10px;
+  padding: 22px 24px;
   background: var(--surface);
-  /* 数值贴右下角：标签留在左上，数值由 auto 边距推到右下 */
-  min-height: 96px;
+  min-height: 132px;
   /* 防止数值把 grid 轨道撑宽，导致整列被 .strip__card 的 overflow:hidden 裁掉 */
   min-width: 0;
 }
@@ -294,11 +294,9 @@ function goSettings(): void {
 
 /* 金额为主，收益率及缺数原因排在下一行。 */
 .strip__figures {
-  margin-top: auto;
-  align-self: flex-end;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 2px;
   width: 100%;
   color: var(--text-strong);
@@ -326,7 +324,7 @@ function goSettings(): void {
   gap: 5px;
   min-height: 24px;
   padding: 0 4px;
-  margin-right: -4px;
+  margin-left: -4px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -390,7 +388,7 @@ function goSettings(): void {
 }
 
 .strip__value {
-  font-size: 22px;
+  font-size: clamp(22px, 2.3vw, 30px);
   font-weight: 600;
   color: inherit;
   font-variant-numeric: tabular-nums;
@@ -405,10 +403,37 @@ function goSettings(): void {
   overflow-wrap: anywhere;
 }
 
-.strip__metric--lg { container-type: inline-size; }
+.strip__metric--lg {
+  container-type: inline-size;
+  background: linear-gradient(110deg, #173f9d 4%, #2252bccc 52%, #2659c033),
+    var(--landscape) right bottom / auto 100% no-repeat, #75acff;
+}
+
+.strip__metric--lg :is(.strip__figures, .strip__label, .strip__hint) {
+  color: white;
+  text-shadow: 0 1px 4px #14387f55;
+}
+
+.strip__extras .strip__metric {
+  min-height: 0;
+  gap: 6px;
+  padding-block: 16px;
+}
+
+.strip__extras .strip__value {
+  font-size: 19px;
+}
+
+.strip__pct {
+  padding-inline: 6px;
+  border-radius: 6px;
+}
+
+.strip__pct.strip__gain--up { background: var(--up-soft); }
+.strip__pct.strip__gain--down { background: var(--down-soft); }
 
 .strip__metric--lg .strip__value {
-  font-size: 40px;
+  font-size: clamp(26px, 10cqi, 40px);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -565,15 +590,14 @@ function goSettings(): void {
   .strip__metric {
     padding: 12px 14px;
     min-height: 78px;
+    gap: 6px;
   }
 
   .strip__metric--lg {
     grid-column: 1 / -1;
+    padding-block: 18px;
   }
 
-  .strip__metric--lg .strip__figures {
-    align-items: flex-start;
-  }
 
   .strip__metric--lg .strip__value {
     font-size: 30px;

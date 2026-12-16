@@ -51,21 +51,17 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 .cleared strong { color: var(--ok); }
-.home {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 32px 32px;
+:global(.app-main:has(> .home)) {
+  padding-inline: var(--layout-inset);
 }
 
 @media (max-width: 768px) {
-  /* 窄屏由 .home 统一留白，让持仓指标有足够的列宽。 */
   :global(.app-main:has(> .home)) {
-    padding-inline: 0;
     padding-top: 0;
   }
 
   .home {
-    padding: 20px 16px;
+    padding-block: 20px;
   }
 }
 </style>
