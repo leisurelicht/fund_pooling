@@ -11,7 +11,6 @@ from portfolio.models import (
     Asset,
     AssetPrice,
     AssetRule,
-    Channel,
     DailySnapshot,
     FxRate,
     SIPPlan,
@@ -77,18 +76,6 @@ class FxRateAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
         return False
 
 
-@admin.register(Channel)
-class ChannelAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
-    """用户渠道管理。"""
-
-    list_display = ("id", "user", "name", "type", "is_default", "is_archived")
-    list_filter = ("type", "is_default", "is_archived")
-    search_fields = ("user__username", "name")
-    autocomplete_fields = ("user",)
-    ordering = ("user", "-is_default", "name")
-    list_per_page = 50
-
-
 @admin.register(Transaction)
 class TransactionAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     """交易流水。"""
@@ -106,7 +93,8 @@ class TransactionAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     )
     list_filter = ("type", "venue", "status", "source", "trade_date")
     search_fields = ("user__username", "asset__code", "asset__name", "notes")
-    autocomplete_fields = ("user", "asset", "channel")
+    readonly_fields = ("user", "channel")
+    autocomplete_fields = ("asset",)
     date_hierarchy = "trade_date"
     ordering = ("-trade_date", "-created_at")
     list_per_page = 50
@@ -135,8 +123,15 @@ class SIPPlanAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     list_filter = ("frequency", "on_non_trading", "status")
     search_fields = ("user__username", "asset__code", "asset__name")
     autocomplete_fields = ("user", "asset", "channel")
+    list_select_related = ("user", "asset", "channel__user", "channel__preset")
     ordering = ("-created_at",)
     list_per_page = 50
+
+    def get_readonly_fields(
+        self, request: HttpRequest, obj: SIPPlan | None = None
+    ) -> tuple[str, ...]:
+        """定投开始后保留原账本和渠道归属。"""
+        return ("user", "channel") if obj else ()
 
 
 @admin.register(DailySnapshot)

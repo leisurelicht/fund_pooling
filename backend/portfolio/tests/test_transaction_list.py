@@ -10,10 +10,10 @@ from django.test import TestCase
 from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 
+from channels.models import UserChannel
 from portfolio.domain.ledger import load_ledger
 from portfolio.models import (
     Asset,
-    Channel,
     RedemptionCancellation,
     RedemptionReceipt,
     SIPPlan,
@@ -33,7 +33,7 @@ class TransactionListTests(TestCase):
         self.asset = Asset.objects.create(
             code="LOF42", name="上市基金", type="index", is_listed=True
         )
-        self.channel = Channel.objects.create(user=self.user, name="银行")
+        self.channel = UserChannel.objects.create(user=self.user, name="银行")
         self.url = reverse("portfolio:transaction-create")
         self.client.force_login(self.user)
 
@@ -79,7 +79,7 @@ class TransactionListTests(TestCase):
         for i in range(101):
             self.row(amount=i % 3 + 1)
         other = User.objects.create_user("other", email="other@example.invalid")
-        outsider = Channel.objects.create(user=other, name="另一本账")
+        outsider = UserChannel.objects.create(user=other, name="另一本账")
         self.row(user=other, channel=outsider)
         self.row(type="sell", shares=1, amount=None)
         first = self.client.get(self.url).json()

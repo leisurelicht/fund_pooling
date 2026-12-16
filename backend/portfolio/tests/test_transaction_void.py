@@ -13,11 +13,11 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
+from channels.models import UserChannel
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.snapshots import settle_day
 from portfolio.models import (
     AssetPrice,
-    Channel,
     DailySnapshot,
     SIPPlan,
     SIPReconciliation,
@@ -250,7 +250,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
     def test_transfer_pair_and_destination_shortfall(self) -> None:
         """Both legs roll back together; even a legacy half-voided pair finishes atomically."""
         group = uuid4()
-        dest = Channel.objects.create(user=self.user, name="目标")
+        dest = UserChannel.objects.create(user=self.user, name="目标")
         out = self.order(
             "transfer_out", amount=0, shares=-80, status="confirmed", transfer_group=group
         )

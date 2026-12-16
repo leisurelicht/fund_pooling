@@ -13,7 +13,8 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from portfolio.models import Asset, Channel, RedemptionReceipt, Transaction
+from channels.models import UserChannel
+from portfolio.models import Asset, RedemptionReceipt, Transaction
 from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
@@ -57,7 +58,10 @@ class ExportTests(ConfirmationBook, TestCase):
         self.client.force_login(other)
         self.assertEqual(self.rows(other), [])
         self.order(
-            "buy", amount=10, user=other, channel=Channel.objects.create(user=other, name="私有")
+            "buy",
+            amount=10,
+            user=other,
+            channel=UserChannel.objects.create(user=other, name="私有"),
         )
         self.client.force_login(self.user)
         for i in range(22):

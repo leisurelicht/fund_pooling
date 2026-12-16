@@ -20,10 +20,11 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.locks import lock_user
 from portfolio.api import fingerprint
 from portfolio.domain.applications import expected_confirm_date, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
-from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
+from portfolio.domain.ledger_writes import LedgerConflict, validate_share_history
 from portfolio.domain.sip_quota import confirmed_target_reached, release_slot
 from portfolio.models import (
     RedemptionCancellation,
@@ -162,7 +163,7 @@ def checked_day(data: dict[str, Any], field: str, earliest: date) -> date:
 
 def book_and_plan(user: User, pk: int) -> tuple[Transaction, SIPPlan | None]:
     """Acquire the owner lock, then the actual plan before locking the affected row IDs."""
-    lock_book(user.pk)
+    lock_user(user.pk)
     ref = get_object_or_404(Transaction, pk=pk, user=user)
     plan = None
     if ref.sip_plan_id:

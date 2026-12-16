@@ -14,17 +14,10 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from channels.models import UserChannel
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.snapshots import settle_day
-from portfolio.models import (
-    Asset,
-    AssetRule,
-    Channel,
-    FxRate,
-    SIPPlan,
-    SIPStatusChange,
-    Transaction,
-)
+from portfolio.models import Asset, AssetRule, FxRate, SIPPlan, SIPStatusChange, Transaction
 
 
 class TransactionEntryTests(TestCase):
@@ -33,7 +26,7 @@ class TransactionEntryTests(TestCase):
     def setUp(self) -> None:
         """Create two books and a listed fund traded in both venues."""
         self.user = User.objects.create_user("entry", email="entry@example.invalid")
-        self.channel = Channel.objects.create(user=self.user, name="bank")
+        self.channel = UserChannel.objects.create(user=self.user, name="bank")
         self.asset = Asset.objects.create(code="LOF", name="LOF", type="index", is_listed=True)
         self.day = date(2026, 9, 7)
         self.client.force_login(self.user)
@@ -317,7 +310,7 @@ class TransactionEntryTests(TestCase):
         redo = self.post("buy", **payload)
         self.assertEqual((redo.status_code, redo.json()["id"]), (200, order.pk))
         other = User.objects.create_user("outside", email="outside@example.invalid")
-        channel = Channel.objects.create(user=other, name="bank")
+        channel = UserChannel.objects.create(user=other, name="bank")
         self.client.force_login(other)
         self.assertEqual(self.post("buy", **payload).status_code, 400)
         self.assertEqual(self.post("buy", **payload, channel_id=channel.pk).status_code, 400)
@@ -326,7 +319,7 @@ class TransactionEntryTests(TestCase):
     def test_type_and_ownership_rejections_write_nothing(self) -> None:
         """Out-of-scope legs and invalid fields fail atomically."""
         stranger = User.objects.create_user("stranger", email="stranger@example.invalid")
-        other_channel = Channel.objects.create(user=stranger, name="other")
+        other_channel = UserChannel.objects.create(user=stranger, name="other")
         cases: list[tuple[str, dict[str, Any]]] = [
             ("transfer_out", {}),
             ("transfer_in", {}),
@@ -362,7 +355,7 @@ class ConcurrentEntryTests(TransactionTestCase):
             client.force_authenticate(user)
             if method == "delete":
                 return client.delete(
-                    reverse("portfolio:channel-detail", args=[channel_id])
+                    reverse("channels:channel-detail", args=[channel_id])
                 ).status_code
             return client.post(
                 reverse("portfolio:transaction-create"),
@@ -391,7 +384,7 @@ class ConcurrentEntryTests(TransactionTestCase):
             ("buy", "delete", (201, 409)),
         ):
             with self.subTest(first=first), ThreadPoolExecutor(max_workers=1) as worker:
-                channel = Channel.objects.create(user=user, name="bank")
+                channel = UserChannel.objects.create(user=user, name="bank")
                 with transaction.atomic(), connection.cursor() as cursor:
                     first_status = send(first, channel.pk)
                     pid: Future[int] = Future()
@@ -419,7 +412,7 @@ class ConcurrentEntryTests(TransactionTestCase):
     def test_parallel_redemptions(self) -> None:
         """Only one competing 80-unit reservation succeeds, while a retry returns the original."""
         user = User.objects.create_user("parallel", email="parallel@example.invalid")
-        channel = Channel.objects.create(user=user, name="bank")
+        channel = UserChannel.objects.create(user=user, name="bank")
         asset = Asset.objects.create(code="A", type="index")
         base = dict(
             type="sell",

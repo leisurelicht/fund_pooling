@@ -10,7 +10,8 @@ from django.test import TestCase
 from django.urls import resolve, reverse
 from django.utils import timezone
 
-from portfolio.models import Asset, AssetPrice, Channel, FxRate, RedemptionReceipt, Transaction
+from channels.models import UserChannel
+from portfolio.models import Asset, AssetPrice, FxRate, RedemptionReceipt, Transaction
 
 
 class AssetDetailTests(TestCase):
@@ -38,7 +39,7 @@ class AssetDetailTests(TestCase):
             is_listed=True,
             status="suspended",
         )
-        self.channel = Channel.objects.create(user=self.user, name="银行", is_archived=True)
+        self.channel = UserChannel.objects.create(user=self.user, name="银行", is_archived=True)
         self.client.force_login(self.user)
         self.url = reverse("portfolio:asset-detail", args=[self.asset.code])
 
@@ -95,9 +96,9 @@ class AssetDetailTests(TestCase):
 
     def test_currency_and_grouped_valuation_and_owner(self) -> None:
         """Separate owner, channel, venue and asset for holdings, recent rows and XIRR."""
-        broker = Channel.objects.create(user=self.user, name="券商")
+        broker = UserChannel.objects.create(user=self.user, name="券商")
         other = User.objects.create_user("other", email="other@example.test")
-        outsider = Channel.objects.create(user=other, name="别人的渠道")
+        outsider = UserChannel.objects.create(user=other, name="别人的渠道")
         for channel, venue in ((self.channel, "otc"), (broker, "otc"), (broker, "exchange")):
             self.entry(channel=channel, venue=venue)
         self.entry(channel=outsider)  # Historical row with an inconsistent owner reference.
@@ -143,7 +144,7 @@ class AssetDetailTests(TestCase):
         """Two channels at 1.0040 CNY agree with the unrounded portfolio calculation."""
         self.asset.currency = "CNY"
         self.asset.save()
-        for channel in (self.channel, Channel.objects.create(user=self.user, name="直销")):
+        for channel in (self.channel, UserChannel.objects.create(user=self.user, name="直销")):
             self.entry(channel=channel, amount=1, shares=1, fx_rate=1)
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.day, price="1.0040")
         detail = self.client.get(self.url).json()
@@ -172,7 +173,7 @@ class AssetDetailTests(TestCase):
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.day, price=10)
         totals = self.client.get(self.url).json()["totals"]
         self.assertEqual((totals["total_gain"], totals["cumulative_gain_pct"]), ("250.00", "5.00"))
-        closed = Channel.objects.create(user=self.user, name="已清仓")
+        closed = UserChannel.objects.create(user=self.user, name="已清仓")
         self.entry(channel=closed, amount=500, shares=50, fx_rate=1)
         self.entry(
             channel=closed,

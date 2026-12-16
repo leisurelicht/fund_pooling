@@ -14,10 +14,11 @@ from django.test import TransactionTestCase
 from django.urls import reverse
 from rest_framework import status
 
+from channels.models import UserChannel
 from portfolio.domain import snapshots
 from portfolio.domain.snapshots import settle_day, store_quotes
 from portfolio.domain.valuation import SHANGHAI, settlement_cutoff
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, SIPPlan, Transaction
+from portfolio.models import Asset, AssetPrice, DailySnapshot, FxRate, SIPPlan, Transaction
 
 
 class RecalculateTests(TransactionTestCase):
@@ -34,7 +35,7 @@ class RecalculateTests(TransactionTestCase):
         self.client.force_login(self.user)
         self.url = reverse("portfolio:snapshot-recalculate")
         self.asset = Asset.objects.create(code="RANGE", type="index")
-        self.channel = Channel.objects.create(user=self.user, name="银行")
+        self.channel = UserChannel.objects.create(user=self.user, name="银行")
         self.order = Transaction.objects.create(
             user=self.user,
             asset=self.asset,

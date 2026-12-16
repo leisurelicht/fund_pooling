@@ -33,12 +33,14 @@ from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F
 from django.utils import timezone
 
+from channels.models import Channel, UserChannel
+from channels.services import promote_default
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, Transaction
+from portfolio.models import Asset, AssetPrice, DailySnapshot, Transaction
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,7 @@ class Command(BaseCommand):
             help="先删除这三只基金在该账号下的交易记录，再重新写入",
         )
 
+    @transaction.atomic
     def handle(self, *args: Any, **options: Any) -> None:
         """命令入口。"""
         username: str = options["username"]
@@ -147,11 +150,11 @@ class Command(BaseCommand):
 
         user_model = get_user_model()
         try:
-            user = user_model.objects.get(username=username)
+            user = user_model.objects.select_for_update().get(username=username)
         except user_model.DoesNotExist as exc:
             raise CommandError(f"账号 {username!r} 不存在") from exc
 
-        channels: list[Channel] = []
+        channels: list[UserChannel] = []
 
         if reset:
             codes = [f.code for f in DEMO_FUNDS]
@@ -166,8 +169,6 @@ class Command(BaseCommand):
 
             self._upsert_opening_balance(user, asset, channel, fund)
 
-            # 源渠道交易放在主渠道 opening_balance 之后：主渠道的 upsert 是
-            # channel-agnostic 的，如果先写源渠道会导致主渠道覆盖掉它。
             if fund.legacy_channel is not None:
                 legacy_ch = self._ensure_channel(user, fund.legacy_channel)
                 self._upsert_legacy_sell(user, asset, legacy_ch, fund)
@@ -180,12 +181,12 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  {fund.code} {fund.name}  "
                 f"{fund.shares} 份 @ {fund.nav}（{fund.nav_date}）  "
-                f"成本 {fund.cost}{pending_note}{legacy_note}  渠道 {channel.name}"
+                f"成本 {fund.cost}{pending_note}{legacy_note}  渠道 {channel.display_name}"
             )
 
         self._upsert_snapshot(user, reset=reset)
 
-        names = "、".join(dict.fromkeys(c.name for c in channels))
+        names = "、".join(dict.fromkeys(c.display_name for c in channels))
         self.stdout.write(
             self.style.SUCCESS(
                 f"完成：{len(DEMO_FUNDS)} 只基金已写入账号 {user.username}，渠道 {names}"
@@ -194,35 +195,22 @@ class Command(BaseCommand):
 
     # -- 各实体写入 --------------------------------------------------------
 
-    def _ensure_channel(self, user: Any, name: str) -> Channel:
-        """按名称取一个直销渠道，没有则新建。
-
-        三只基金各从自己的基金公司直销买入，因此每只基金一个渠道，``type``
-        统一为 ``direct``。默认渠道只会在「当前没有可用默认渠道」时落到本次
-        新建的渠道上；已有可用默认渠道时保持不动。
-        """
-        channel = Channel.objects.filter(user=user, name=name).first()
-        if channel is not None:
-            return channel
-
-        has_active_default = Channel.objects.filter(
-            user=user, is_default=True, is_archived=False
-        ).exists()
-
-        if has_active_default:
-            make_default = False
+    def _ensure_channel(self, user: Any, name: str) -> UserChannel:
+        """优先复用同一预置平台的个人配置，保留之前已写入的演示渠道。"""
+        mine = UserChannel.objects.filter(user=user).select_related("preset")
+        preset = Channel.objects.filter(name=name).first()
+        if preset and (existing := mine.filter(preset=preset).first()):
+            return existing
+        if existing := mine.filter(preset=None, name=name).first():
+            return existing
+        if preset:
+            channel = UserChannel.objects.create(user=user, preset=preset)
         else:
-            # 唯一约束只约束 is_default，不区分归档与否；归档渠道上的默认标记
-            # 必须先清掉，否则新建默认渠道会撞 unique_default_channel_per_user。
-            Channel.objects.filter(user=user, is_default=True).update(is_default=False)
-            make_default = True
-
-        return Channel.objects.create(
-            user=user,
-            name=name,
-            type=Channel.Type.DIRECT,
-            is_default=make_default,
-        )
+            kind = Channel.Type.THIRD_PARTY if name == "蚂蚁基金" else Channel.Type.DIRECT
+            channel = UserChannel.objects.create(user=user, name=name, type=kind)
+        if promote_default(user) == channel:
+            channel.is_default = True
+        return channel
 
     def _upsert_asset(self, fund: DemoFund) -> Asset:
         """按基金代码写入资产。
@@ -256,7 +244,7 @@ class Command(BaseCommand):
         )
 
     def _upsert_opening_balance(
-        self, user: Any, asset: Asset, channel: Channel, fund: DemoFund
+        self, user: Any, asset: Asset, channel: UserChannel, fund: DemoFund
     ) -> None:
         """写入初始持仓交易，持仓重放据此得出份额与成本。
 
@@ -282,7 +270,7 @@ class Command(BaseCommand):
         )
 
     def _upsert_legacy_sell(
-        self, user: Any, asset: Asset, legacy_channel: Channel, fund: DemoFund
+        self, user: Any, asset: Asset, legacy_channel: UserChannel, fund: DemoFund
     ) -> None:
         """写入托管转出的源渠道交易：一笔 opening_balance + 一笔 sell。
 
@@ -350,7 +338,7 @@ class Command(BaseCommand):
             )
 
     def _upsert_pending_sips(
-        self, user: Any, asset: Asset, channel: Channel, fund: DemoFund
+        self, user: Any, asset: Asset, channel: UserChannel, fund: DemoFund
     ) -> None:
         """写入「定投确认中」的在途买入，不参与持仓重放。
 

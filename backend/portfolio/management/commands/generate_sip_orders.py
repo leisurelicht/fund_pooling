@@ -10,8 +10,8 @@ from django.db import DatabaseError, transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from accounts.locks import lock_user
 from portfolio.domain.applications import effective_date_from_submission
-from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.sip_quota import HistoricalSlotTakenError, book_deduction
 from portfolio.domain.sips import PlanHistory, Schedule, sip_plan_rows
 from portfolio.domain.valuation import SHANGHAI
@@ -34,7 +34,7 @@ def expired_plans(day: date) -> QuerySet[SIPPlan]:
 @transaction.atomic
 def expire(user_id: int, plan_id: int, day: date) -> str:
     """先锁账本，在更新计划时再次核实截止日和状态，保留所有已生成流水。"""
-    lock_book(user_id)
+    lock_user(user_id)
     changed = (
         expired_plans(day)
         .filter(pk=plan_id, user_id=user_id)
@@ -49,7 +49,7 @@ def expire(user_id: int, plan_id: int, day: date) -> str:
 @transaction.atomic
 def generate(user_id: int, plan_id: int, day: date) -> str:
     """串行复查资格、已有实扣和剩余名额，全额预占或保留缺汇率的原期。"""
-    user = lock_book(user_id)
+    user = lock_user(user_id)
     if not SIPPlan.objects.select_for_update().filter(pk=plan_id, user=user).first():
         return "skipped"
     plan = (

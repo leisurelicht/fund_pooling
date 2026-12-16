@@ -5,8 +5,9 @@ from datetime import date
 from django.contrib.auth.models import User
 from django.test import TestCase
 
+from channels.models import UserChannel
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Asset, AssetPrice, Channel, Transaction
+from portfolio.models import Asset, AssetPrice, Transaction
 
 
 class ChannelNameInAssetGrouping(TestCase):
@@ -18,11 +19,11 @@ class ChannelNameInAssetGrouping(TestCase):
         """建一个用户、一只资产、两个渠道与当日净值。"""
         self.user = User.objects.create_user("probe", email="probe@example.test")
         self.asset = Asset.objects.create(code="000222", name="探测基金")
-        self.primary = Channel.objects.create(user=self.user, name="直销", type="direct")
-        self.secondary = Channel.objects.create(user=self.user, name="银行", type="bank")
+        self.primary = UserChannel.objects.create(user=self.user, name="直销", type="direct")
+        self.secondary = UserChannel.objects.create(user=self.user, name="银行", type="bank")
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.day, price=10)
 
-    def buy(self, channel: Channel, shares: int, amount: int) -> None:
+    def buy(self, channel: UserChannel, shares: int, amount: int) -> None:
         """写一笔已确认买入，成本按金额摊到份额上。"""
         Transaction.objects.create(
             user=self.user,

@@ -41,7 +41,7 @@ def sip_plan_rows(user: User) -> models.QuerySet[SIPPlan]:
         "confirmed_amount",
         "amount",
     )
-    return plans.select_related("asset", "channel").prefetch_related(
+    return plans.select_related("asset", "channel__preset").prefetch_related(
         "asset__rules",
         "past_schedules",
         "fx_skips",

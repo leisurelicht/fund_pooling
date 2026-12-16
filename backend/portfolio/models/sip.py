@@ -3,10 +3,10 @@
 from typing import Any
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from portfolio.models.asset import Asset
-from portfolio.models.channel import Channel
 
 
 class SIPPlan(models.Model):
@@ -16,7 +16,9 @@ class SIPPlan(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sip_plans"
     )
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="sip_plans")
-    channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="sip_plans")
+    channel = models.ForeignKey(
+        "channels.UserChannel", on_delete=models.PROTECT, related_name="sip_plans"
+    )
 
     create_request_id = models.UUIDField(null=True, editable=False)
     create_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
@@ -116,6 +118,16 @@ class SIPPlan(models.Model):
             if fields is not None:
                 kwargs["update_fields"] = set(fields) | {"deduction_day", "on_non_trading"}
         super().save(**kwargs)
+
+    def clean(self) -> None:
+        """后台新建计划也要选本账本的可用渠道，归档不影响既有计划。"""
+        super().clean()
+        if not self.channel_id or not self.user_id:
+            return
+        if self.channel.user_id != self.user_id:
+            raise ValidationError({"channel": "请选择该用户自己的渠道"})
+        if self._state.adding and self.channel.is_archived:
+            raise ValidationError({"channel": "新建定投请选择未归档的渠道"})
 
 
 class SIPScheduleWindow(models.Model):

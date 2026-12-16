@@ -11,7 +11,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.api import current_user
+from core.api import current_user
 from portfolio.domain.snapshots import recalculate_range
 from portfolio.models import DailySnapshot
 from portfolio.serializers import (

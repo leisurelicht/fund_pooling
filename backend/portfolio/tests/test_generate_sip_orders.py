@@ -18,8 +18,8 @@ from django.test import TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.locks import lock_user
 from portfolio.domain.ledger import load_ledger
-from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.sip_quota import assign_slot
 from portfolio.domain.sips import DueDeduction
 from portfolio.domain.valuation import SHANGHAI, Calendar
@@ -472,7 +472,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             with transaction.atomic():
-                lock_book(self.user.pk)
+                lock_user(self.user.pk)
                 SIPPlan.objects.select_for_update().get(pk=self.plan.pk)
                 task = pool.submit(waiter)
                 self.assertTrue(requested.wait(10), "second connection must reach the book lock")

@@ -15,12 +15,12 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from portfolio.domain.ledger_writes import lock_book
+from accounts.locks import lock_user
+from channels.models import UserChannel
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.snapshots import settle_day
 from portfolio.models import (
     AssetPrice,
-    Channel,
     DailySnapshot,
     RedemptionCancellation,
     SIPPlan,
@@ -166,7 +166,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
                 "snapshot_fx_dependencies": 1,
             },
         )
-        Channel.objects.create(user=self.user, name="新增", is_archived=True)
+        UserChannel.objects.create(user=self.user, name="新增", is_archived=True)
         body = self.confirm | {"user_id": self.user.pk}
         response = self.client.post(self.clear, body, content_type="application/json")
         self.assertEqual(response.json(), before | {"channels": 2})
@@ -209,7 +209,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
             FxRate.objects.create(date=day, base="USD", quote="CNY", source=source, rate=rate)
         prices = list(AssetPrice.objects.values())
         rates = list(FxRate.objects.values())
-        bank = Channel.objects.create(user=self.other, name="同行")
+        bank = UserChannel.objects.create(user=self.other, name="同行")
         self.order(
             "opening_balance",
             user=self.other,
@@ -290,7 +290,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             with transaction.atomic():
-                lock_book(self.user.pk)
+                lock_user(self.user.pk)
                 pending = pool.submit(clear)
                 self.assertTrue(blocked.wait(10))
                 self.order("buy", amount=50)

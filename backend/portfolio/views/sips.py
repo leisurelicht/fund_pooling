@@ -16,13 +16,16 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import remove_query_param
 from rest_framework.views import APIView
 
-from portfolio.api import LedgerPagination, current_user, fingerprint
+from accounts.locks import lock_user
+from channels.models import UserChannel
+from core.api import StandardPagination, current_user
+from portfolio.api import fingerprint
 from portfolio.domain import is_trading_day
-from portfolio.domain.ledger_writes import LedgerConflict, lock_book
+from portfolio.domain.ledger_writes import LedgerConflict
 from portfolio.domain.sip_quota import adopt_legacy_slots, confirmed_target_reached
 from portfolio.domain.sips import PlanRow, sip_plan_rows
 from portfolio.domain.valuation import SHANGHAI
-from portfolio.models import Asset, Channel, SIPPlan
+from portfolio.models import Asset, SIPPlan
 from portfolio.serializers import (
     SIPCreateSerializer,
     SIPPlanFilterSerializer,
@@ -31,7 +34,7 @@ from portfolio.serializers import (
 )
 
 
-class SIPPlanPagination(LedgerPagination):
+class SIPPlanPagination(StandardPagination):
     """在定投分页契约中声明整个筛选结果的状态。"""
 
     def get_page_number(self, request: Request, paginator: "Paginator[PlanRow]") -> int | str:
@@ -137,7 +140,7 @@ class SIPPlanListView(generics.ListAPIView[Any]):
     @transaction.atomic
     def post(self, request: Request) -> Response:
         """Create one plan per submitted intent, including when the response was lost."""
-        user = lock_book(current_user(request).pk)
+        user = lock_user(current_user(request).pk)
         inputs = SIPCreateSerializer(data=request.data)
         inputs.is_valid(raise_exception=True)
         fields = dict(inputs.validated_data)
@@ -154,7 +157,7 @@ class SIPPlanListView(generics.ListAPIView[Any]):
         asset = Asset.objects.select_for_update().filter(code=fields.pop("asset_code")).first()
         if asset is None or asset.status == Asset.Status.LIQUIDATED:
             raise ValidationError({"asset_code": "请选择尚未清盘的资产"})
-        channel = Channel.objects.filter(
+        channel = UserChannel.objects.filter(
             pk=fields.pop("channel_id"), user=user, is_archived=False
         ).first()
         if channel is None:
@@ -207,7 +210,7 @@ class SIPPlanUpdateView(APIView):
     @transaction.atomic
     def patch(self, request: Request, pk: int) -> Response:
         """Validate and apply a partial edit against the locked plan and current ledger."""
-        user = lock_book(current_user(request).pk)
+        user = lock_user(current_user(request).pk)
         plan = get_object_or_404(
             SIPPlan.objects.select_for_update(of=("self",)), pk=pk, user=user, channel__user=user
         )

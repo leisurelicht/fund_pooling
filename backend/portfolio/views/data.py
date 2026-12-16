@@ -12,10 +12,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.api import current_user
+from channels.models import UserChannel
+from core.api import current_user
 from portfolio.domain.snapshots import lock_snapshot_book
 from portfolio.models import (
-    Channel,
     DailySnapshot,
     RedemptionCancellation,
     RedemptionReceipt,
@@ -36,7 +36,7 @@ from portfolio.models.sip import SIPMissingRate
 _SCOPE: dict[str, tuple[type[models.Model], str]] = {
     "transactions": (Transaction, "user"),
     "sip_plans": (SIPPlan, "user"),
-    "channels": (Channel, "user"),
+    "channels": (UserChannel, "user"),
     "snapshots": (DailySnapshot, "user"),
     "settings": (UserSettings, "user"),
     "redemption_receipts": (RedemptionReceipt, "transaction__user"),

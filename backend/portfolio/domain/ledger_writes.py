@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from django.contrib.auth.models import User
 from rest_framework.exceptions import APIException, ValidationError
 
 from portfolio.domain.ledger import ZERO, Ledger
@@ -18,11 +17,6 @@ class LedgerConflict(APIException):
     """A proposed entry conflicts with an existing ledger fact."""
 
     status_code = 409
-
-
-def lock_book(user_id: int) -> User:
-    """First lock for all writes, including a first entry on an empty book."""
-    return User.objects.select_for_update().get(pk=user_id)
 
 
 @dataclass

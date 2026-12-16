@@ -8,7 +8,7 @@ from rest_framework import generics
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from portfolio.api import LedgerPagination, current_user
+from core.api import StandardPagination, current_user
 from portfolio.models import Transaction
 from portfolio.transactions.entry import TransactionCreateView
 from portfolio.transactions.queries import (
@@ -18,7 +18,7 @@ from portfolio.transactions.queries import (
 )
 
 
-class TransactionPagination(LedgerPagination):
+class TransactionPagination(StandardPagination):
     """Show five pending applications by default while keeping ordinary ledger pages intact."""
 
     page_size_query_description = "每页条数，待确认默认 5 条，其他查询默认 20 条，上限 100 条。"
@@ -28,7 +28,7 @@ class TransactionPagination(LedgerPagination):
         self.page_size = (
             5
             if request.query_params.get("status") == Transaction.Status.PENDING
-            else LedgerPagination.page_size
+            else StandardPagination.page_size
         )
         return super().get_page_size(request)
 

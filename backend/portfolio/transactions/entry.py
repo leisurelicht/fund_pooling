@@ -17,17 +17,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.locks import lock_user
+from channels.models import UserChannel
 from portfolio.domain.applications import effective_date_from_submission, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger
-from portfolio.domain.ledger_writes import LedgerConflict, lock_book, validate_share_history
+from portfolio.domain.ledger_writes import LedgerConflict, validate_share_history
 from portfolio.domain.sip_quota import book_deduction, quota_full
-from portfolio.models import (
-    Asset,
-    Channel,
-    DailySnapshot,
-    SIPPlan,
-    Transaction,
-)
+from portfolio.models import Asset, DailySnapshot, SIPPlan, Transaction
 from portfolio.models.fx import rate_on
 from portfolio.serializers import (
     MAX_RECALCULATION_DAYS,
@@ -282,7 +278,7 @@ class TransactionCreateView(APIView):
         """Reserve units, check all later balances and persist the entry as a single write."""
         identity = EntryIdentity(data=request.data)
         identity.is_valid(raise_exception=True)
-        user = lock_book(cast(User, request.user).pk)
+        user = lock_user(cast(User, request.user).pk)
         rows = Transaction.objects.filter(user=user)
         if key := identity.validated_data.get("client_request_id"):
             prior = rows.filter(client_request_id=key, type=identity.validated_data["type"]).first()
@@ -293,7 +289,7 @@ class TransactionCreateView(APIView):
         data = dict(form.validated_data)
         asset = data.pop("asset_code")
         plan = lock_plan(user, asset, data)
-        channel = Channel.objects.filter(user=user, pk=data.pop("channel_id")).first()
+        channel = UserChannel.objects.filter(user=user, pk=data.pop("channel_id")).first()
         if channel is None or (
             channel.is_archived and plan is None and data["type"] not in ACTION_TYPES
         ):

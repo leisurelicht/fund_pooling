@@ -1,7 +1,6 @@
 """Public portfolio serializer imports."""
 
 from .assets import AssetSerializer, PriceSerializer, SyncPricesResponseSerializer
-from .channels import ChannelSerializer
 from .common import (
     TWO_DECIMAL_PERCENT_PATTERN,
     AssetChannelFilterSerializer,
@@ -34,7 +33,6 @@ from .transactions import TransactionRowSerializer
 __all__ = [
     "AssetChannelFilterSerializer",
     "AssetSerializer",
-    "ChannelSerializer",
     "ChannelSubtotalSerializer",
     "MAX_RECALCULATION_DAYS",
     "PositionPaginatedResponseSerializer",

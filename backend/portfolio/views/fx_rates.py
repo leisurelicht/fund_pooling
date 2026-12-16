@@ -7,7 +7,7 @@ from rest_framework import generics, permissions, status
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from portfolio.api import LedgerPagination
+from core.api import StandardPagination
 from portfolio.domain.snapshots import AutomaticRateError, delete_manual_rate, store_quotes
 from portfolio.models import FxRate
 from portfolio.serializers.fx_rates import (
@@ -31,7 +31,7 @@ class FxRateView(generics.ListAPIView[FxRate]):
 
     serializer_class = FxRateSerializer
     permission_classes = [permissions.IsAuthenticated]
-    pagination_class = LedgerPagination
+    pagination_class = StandardPagination
 
     def get_queryset(self) -> models.QuerySet[FxRate, FxRate]:
         """同日按币种稳定排序，允许不筛选或指定完整币种对。"""

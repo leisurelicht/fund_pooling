@@ -11,16 +11,9 @@ from django.db import DataError
 from django.test import TestCase
 from django.urls import reverse
 
+from channels.models import UserChannel
 from portfolio.domain.snapshots import REASON_OPENING, settle_day, store_quotes
-from portfolio.models import (
-    Asset,
-    AssetPrice,
-    AssetRule,
-    Channel,
-    DailySnapshot,
-    FxRate,
-    Transaction,
-)
+from portfolio.models import Asset, AssetPrice, AssetRule, DailySnapshot, FxRate, Transaction
 
 
 class ManualPriceApiTests(TestCase):
@@ -163,7 +156,7 @@ class ManualPriceSettlementTests(TestCase):
     def holder(self, name: str, units: int) -> User:
         """Start with an OTC purchase at ten per unit."""
         user = User.objects.create_user(name, email=f"{name}@example.test")
-        channel = Channel.objects.create(user=user, name="测试", type="bank")
+        channel = UserChannel.objects.create(user=user, name="测试", type="bank")
         Transaction.objects.create(
             user=user,
             channel=channel,

@@ -13,9 +13,10 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from channels.models import UserChannel
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import replay_balances
-from portfolio.models import Asset, Channel, FxRate, Transaction
+from portfolio.models import Asset, FxRate, Transaction
 
 TRANSFER = "/api/portfolio/transactions/transfer/"
 ENTRY = "/api/portfolio/transactions/"
@@ -28,8 +29,8 @@ class TransferTests(TestCase):
     def setUp(self) -> None:
         """Start from a confirmed 100-unit position bought for 1,000 in original currency."""
         self.user = User.objects.create_user("transfer", email="transfer@example.invalid")
-        self.source = Channel.objects.create(user=self.user, name="bank")
-        self.target = Channel.objects.create(user=self.user, name="broker")
+        self.source = UserChannel.objects.create(user=self.user, name="bank")
+        self.target = UserChannel.objects.create(user=self.user, name="broker")
         self.asset = Asset.objects.create(code="LOF", type="index", is_listed=True)
         self.opening = Transaction.objects.create(
             user=self.user,
@@ -149,7 +150,7 @@ class TransferTests(TestCase):
             fx_rate=9,
             trade_date=DAY,
         )
-        last = Channel.objects.create(user=self.user, name="last")
+        last = UserChannel.objects.create(user=self.user, name="last")
         pair = self.move(fee=2).json()
         self.assertEqual(
             [(r["currency"], r["amount"], r["fx_rate"]) for r in pair],
@@ -199,7 +200,7 @@ class TransferTests(TestCase):
     def test_validation_isolation_and_empty_destination(self) -> None:
         """Reject unsupported destinations, financial overrides and other users' channels."""
         other = User.objects.create_user("another", email="other@example.invalid")
-        ch = Channel.objects.create(user=other, name="foreign")
+        ch = UserChannel.objects.create(user=other, name="foreign")
         self.client.logout()
         self.assertEqual(self.move().status_code, 403)
         self.client.force_login(self.user)
@@ -259,9 +260,9 @@ class TransferContentionTests(TransactionTestCase):
         """Competing independent callers see the committed winner's remaining 20 units."""
         user = User.objects.create_user("compete", email="race@example.invalid")
         asset = Asset.objects.create(code="RACE", type="index")
-        target = Channel.objects.create(user=user, name="dest")
+        target = UserChannel.objects.create(user=user, name="dest")
         for first, second in ((TRANSFER, ENTRY), (ENTRY, TRANSFER), (TRANSFER, TRANSFER)):
-            source = Channel.objects.create(user=user, name="bank")
+            source = UserChannel.objects.create(user=user, name="bank")
             base = dict(asset_code=asset.code, shares=80, trade_date=str(DAY))
             payloads: dict[str, dict[str, Any]] = {
                 TRANSFER: dict(

@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
+from channels.models import UserChannel
 from portfolio.domain import nyse_core_close
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.snapshots import settle_day, store_quotes
@@ -16,7 +17,6 @@ from portfolio.models import (
     Asset,
     AssetPrice,
     AssetRule,
-    Channel,
     DailySnapshot,
     FxRate,
     Transaction,
@@ -169,7 +169,7 @@ class QuoteSyncTests(TestCase):
         """Two held funds with different disclosure schedules and one manual USD rate."""
         self.user = User.objects.create_user("sync", email="sync@example.test")
         self.client.force_login(self.user)
-        channel = Channel.objects.create(user=self.user, name="测试", type="bank")
+        channel = UserChannel.objects.create(user=self.user, name="测试", type="bank")
         self.nav = Asset.objects.create(code="021000", type="qdii")
         self.second = Asset.objects.create(code="000834", type="qdii")
         AssetRule.objects.create(
@@ -278,7 +278,7 @@ class SyncTargetTests(TestCase):
     def setUp(self) -> None:
         """A T+0 position with a manual opening-day mark."""
         self.user = User.objects.create_user("targets", email="targets@example.test")
-        self.channel = Channel.objects.create(user=self.user, name="one")
+        self.channel = UserChannel.objects.create(user=self.user, name="one")
         self.asset = Asset.objects.create(code="000001", type="index")
         UserSettings.objects.create(user=self.user, fx_sync_enabled=False)
         self.order("buy", self.mon)
@@ -349,7 +349,7 @@ class SyncTargetTests(TestCase):
         self.order("sell", self.wed)
         other = User.objects.create_user("elsewhere", email="elsewhere@example.test")
         unrelated = Asset.objects.create(code="999999", type="index")
-        channel = Channel.objects.create(user=other, name="other")
+        channel = UserChannel.objects.create(user=other, name="other")
         Transaction.objects.create(
             user=other,
             channel=channel,

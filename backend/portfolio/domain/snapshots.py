@@ -15,8 +15,8 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
+from accounts.locks import lock_user
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
-from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.position import PositionTotals, calculate_positions
 from portfolio.domain.price_changes import FxChange, PriceChange
 from portfolio.domain.valuation import (
@@ -724,7 +724,7 @@ def _refresh_affected(
 def lock_snapshot_book(user: User) -> None:
     """Serialize settlement and clearing against quote repairs, then against book writes."""
     _market_data_lock(writing=False)
-    lock_book(user.pk)
+    lock_user(user.pk)
 
 
 def _write_snapshot(

@@ -13,6 +13,7 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 
+from channels.models import UserChannel
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.returns import annualized_return
@@ -20,7 +21,6 @@ from portfolio.management.commands.settle_snapshot import Command
 from portfolio.models import (
     Asset,
     AssetPrice,
-    Channel,
     DailySnapshot,
     FxRate,
     RedemptionCancellation,
@@ -45,7 +45,7 @@ class SettlementExamples(TestCase):
         self.user = User.objects.create_user("ledger", email="ledger@example.test")
         self.client.force_login(self.user)
         self.asset = Asset.objects.create(code="000111", name="测试基金")
-        self.channel = Channel.objects.create(user=self.user, name="直销", type="direct")
+        self.channel = UserChannel.objects.create(user=self.user, name="直销", type="direct")
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.first, price=10)
 
     def order(
@@ -80,7 +80,7 @@ class SettlementExamples(TestCase):
         self.client.force_login(other)
         self.assertEqual(self.positions()["empty_reason"], "no_active_channel")
         self.user = other
-        self.channel = Channel.objects.create(user=other, name="银行")
+        self.channel = UserChannel.objects.create(user=other, name="银行")
         self.assertEqual(self.positions(group="channel")["empty_reason"], "no_transactions")
         pending = self.order("buy", 100, None, status="pending")
         self.assertEqual(self.positions()["empty_reason"], "in_transit")
@@ -287,7 +287,7 @@ class SettlementExamples(TestCase):
         """跨渠道先合并未舍入市值，单资产详情和整个组合得到一致的终值。"""
         self.asset = Asset.objects.create(code="ROUND")
         day = self.first + timedelta(days=365)
-        second = Channel.objects.create(user=self.user, name="渠道二")
+        second = UserChannel.objects.create(user=self.user, name="渠道二")
         for channel in (self.channel, second):
             Transaction.objects.create(
                 user=self.user,
@@ -762,7 +762,7 @@ class SettlementExamples(TestCase):
         rows, _ = calculate_positions(self.user, self.second)
         self.assertEqual(rows[0].realized_gain, 63)
         self.order("transfer_out", 25, -25, fee=2, fx_rate=7, trade_date=self.third)
-        other = Channel.objects.create(user=self.user, name="银行", type="bank")
+        other = UserChannel.objects.create(user=self.user, name="银行", type="bank")
         self.order("transfer_in", 25, 25, fx_rate=7, trade_date=self.third, channel=other)
         merged, totals = calculate_positions(self.user, self.third, group="asset")
         self.assertEqual(
@@ -772,7 +772,7 @@ class SettlementExamples(TestCase):
 
     def test_backdated_purchase_revalues_both_transfer_legs(self) -> None:
         """补记转移前的买入后，两侧按同一成本结转，后续赎回按修正成本计收益。"""
-        other = Channel.objects.create(user=self.user, name="银行", type="bank")
+        other = UserChannel.objects.create(user=self.user, name="银行", type="bank")
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=10)
         pair = dict(transfer_group=uuid4(), trade_date=self.third)
         self.order("buy", 1000, 100)
@@ -795,8 +795,8 @@ class SettlementExamples(TestCase):
         """转入先写入也按同组转出配对，两段转移沿用原币和人民币成本池。"""
         self.asset.currency = "USD"
         self.asset.save()
-        middle = Channel.objects.create(user=self.user, name="银行", type="bank")
-        last = Channel.objects.create(user=self.user, name="券商", type="broker")
+        middle = UserChannel.objects.create(user=self.user, name="银行", type="bank")
+        last = UserChannel.objects.create(user=self.user, name="券商", type="broker")
         first_pair = dict(transfer_group=uuid4(), trade_date=self.third, fx_rate=6)
         next_pair = dict(transfer_group=uuid4(), trade_date=self.third, fx_rate=6)
         self.order("buy", 100, 100, fx_rate=6)
@@ -830,7 +830,7 @@ class SettlementExamples(TestCase):
 
     def test_channel_fees_come_only_from_effective_fills(self) -> None:
         """三张真实回单跨渠道汇总，申请、未办余量及初始持仓不充当零费成交。"""
-        bank = Channel.objects.create(user=self.user, name="银行")
+        bank = UserChannel.objects.create(user=self.user, name="银行")
         receipts = []
         for channel, fills in [(self.channel, 2), (bank, 1)]:
             self.order("opening_balance", 1000, 100, channel=channel)
@@ -865,7 +865,7 @@ class SettlementExamples(TestCase):
 
     def test_position_ratios_and_channel_totals_use_unrounded_amounts(self) -> None:
         """微小浮盈在金额展示前计算比率；切换拆合渠道不改变组合金额或各行占比。"""
-        bank = Channel.objects.create(user=self.user, name="银行")
+        bank = UserChannel.objects.create(user=self.user, name="银行")
         for channel in (self.channel, bank):
             self.order("buy", 1, 1, channel=channel, confirm_date=self.second)
         AssetPrice.objects.create(asset=self.asset, kind="nav", price="1.0040", date=self.third)
@@ -887,7 +887,7 @@ class SettlementExamples(TestCase):
         """各场所选自身价格，缺汇价的行始终在有市值的行之后，已清仓不占缺口数。"""
         self.order("buy", 100, 10)
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=11)
-        other = Channel.objects.create(user=self.user, name="银行")
+        other = UserChannel.objects.create(user=self.user, name="银行")
         self.asset = Asset.objects.create(code="USDLOF", currency="USD", is_listed=True)
         self.order("buy", 100, 10)
         self.order("buy", 100, 10, channel=other)
@@ -949,7 +949,7 @@ class SettlementExamples(TestCase):
 
     def test_asset_venue_and_channel_subtotals(self) -> None:
         """按渠道分别结转成本，再并同场所；分页不拆渠道或改变合计。"""
-        other = Channel.objects.create(user=self.user, name="银行", type="bank")
+        other = UserChannel.objects.create(user=self.user, name="银行", type="bank")
         self.order("buy", 1000, 100)
         self.order("buy", 2000, 100, channel=other)
         self.order("sell", 600, 50, channel=other, net_proceeds=600, confirm_date=self.second)

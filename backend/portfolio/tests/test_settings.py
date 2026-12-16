@@ -14,7 +14,8 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from portfolio.models import Asset, Channel, Transaction, UserSettings
+from channels.models import UserChannel
+from portfolio.models import Asset, Transaction, UserSettings
 from portfolio.quotes import sources
 
 
@@ -104,7 +105,7 @@ class SettingsTests(TestCase):
         Transaction.objects.create(
             user=self.user,
             asset=Asset.objects.create(code="510300", type="index"),
-            channel=Channel.objects.create(user=self.user, name="测试"),
+            channel=UserChannel.objects.create(user=self.user, name="测试"),
             type="buy",
             status="confirmed",
             venue="otc",

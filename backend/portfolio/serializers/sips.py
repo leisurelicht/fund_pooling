@@ -122,7 +122,7 @@ class SIPPlanSerializer(serializers.Serializer[PlanRow]):
     asset_name = serializers.CharField(source="plan.asset.name")
     currency = serializers.CharField(source="plan.asset.currency")
     channel_id = serializers.IntegerField(source="plan.channel_id")
-    channel_name = serializers.CharField(source="plan.channel.name")
+    channel_name = serializers.CharField(source="plan.channel.display_name")
     amount = serializers.DecimalField(source="plan.amount", max_digits=14, decimal_places=2)
     frequency = serializers.ChoiceField(source="plan.frequency", choices=SIPPlan.Frequency.choices)
     deduction_day = serializers.IntegerField(source="plan.deduction_day", allow_null=True)

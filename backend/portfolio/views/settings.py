@@ -9,7 +9,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.api import current_user
+from core.api import current_user
 from portfolio.models import UserSettings
 from portfolio.serializers.settings import SettingsUpdateSerializer, UserSettingsSerializer
 

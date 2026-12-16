@@ -5,7 +5,6 @@
 """
 
 from portfolio.models.asset import Asset, AssetPrice, AssetRule
-from portfolio.models.channel import Channel
 from portfolio.models.fx import FxRate
 from portfolio.models.sip import SIPPlan, SIPScheduleWindow
 from portfolio.models.snapshot import (
@@ -29,7 +28,6 @@ __all__ = [
     "Asset",
     "AssetPrice",
     "AssetRule",
-    "Channel",
     "DailySnapshot",
     "DependencyScope",
     "FxRate",

@@ -17,15 +17,12 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.locks import lock_user
+from channels.models import UserChannel
 from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
-from portfolio.domain.ledger_writes import (
-    LedgerConflict,
-    check_share_events,
-    holding_key,
-    lock_book,
-)
+from portfolio.domain.ledger_writes import LedgerConflict, check_share_events, holding_key
 from portfolio.domain.position import Balance, replay_balances
-from portfolio.models import Asset, Channel, Transaction
+from portfolio.models import Asset, Transaction
 from portfolio.models.fx import rate_on
 from portfolio.transactions.corporate_actions import HoldingDateSerializer
 from portfolio.transactions.entry import EntryResultSerializer
@@ -102,7 +99,7 @@ def transfer_values(
 def write_pair(user: User, data: dict[str, Any]) -> list[Transaction]:
     """Read dated availability under the book lock and validate the entire proposed history."""
     asset, day, shares = data["asset_code"], data["trade_date"], data["shares"]
-    channels = Channel.objects.filter(user=user).in_bulk(
+    channels = UserChannel.objects.filter(user=user).in_bulk(
         [data["from_channel_id"], data["to_channel_id"]]
     )
     source = channels.get(data["from_channel_id"])
@@ -159,7 +156,7 @@ class TransferCreateView(APIView):
         """Serialize both legs with every other ledger mutation for this owner."""
         identity = TransferIdentity(data=request.data)
         identity.is_valid(raise_exception=True)
-        user = lock_book(cast(User, request.user).pk)
+        user = lock_user(cast(User, request.user).pk)
         if key := identity.validated_data.get("client_request_id"):
             pair = list(
                 Transaction.objects.filter(

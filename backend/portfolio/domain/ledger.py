@@ -204,7 +204,7 @@ def load_ledger(
             channel__user=user,
         )
         .exclude(status=Transaction.Status.VOIDED)
-        .select_related("asset", "channel", "remainder_cancellation")
+        .select_related("asset", "channel__preset", "remainder_cancellation")
         .prefetch_related(Prefetch("receipts", queryset=receipts))
         .order_by("created_at", "pk")
     )

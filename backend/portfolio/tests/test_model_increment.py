@@ -11,13 +11,13 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
+from channels.models import UserChannel
 from portfolio.domain.snapshots import settle_day, store_quotes
 from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import (
     Asset,
     AssetPrice,
     AssetRule,
-    Channel,
     DailySnapshot,
     DependencyScope,
     FxRate,
@@ -288,8 +288,12 @@ class IncrementMigrationTests(TransactionTestCase):
         for day, p in ((fri, 10), (mon, 11), (tue, 12)):
             old_prices.create(asset_id=asset.pk, date=day, kind="nav", price=p)
         for owner in (user, ambiguous):
-            channel = Channel.objects.create(user=owner, name="直销")
-            order = dict(user=owner, asset=asset, channel=channel, venue="otc", status="confirmed")
+            channel = historical.get_model("portfolio", "Channel").objects.create(
+                user_id=owner.pk, name="直销"
+            )
+            order = dict(
+                user=owner, asset=asset, channel_id=channel.pk, venue="otc", status="confirmed"
+            )
             Transaction.objects.create(**order, type="buy", trade_date=fri, amount=1000, shares=100)
             if owner == ambiguous:
                 # An old transaction may lie on either side of a subsequently split interval.
@@ -312,7 +316,7 @@ class IncrementMigrationTests(TransactionTestCase):
         Transaction.objects.create(
             user=user,
             asset=asset,
-            channel=Channel.objects.get(user=user),
+            channel=UserChannel.objects.get(user=user),
             venue="otc",
             status="confirmed",
             type="cash_dividend",
@@ -351,16 +355,26 @@ class IncrementMigrationTests(TransactionTestCase):
         cash = Asset.objects.create(code="BASE")
         fund = Asset.objects.create(code="USD", currency="USD")
         other_fund = Asset.objects.create(code="OTHER")
-        channel = Channel.objects.create(user=user, name="账户")
-        other_channel = Channel.objects.create(user=other, name="账户")
+        channel = historical.get_model("portfolio", "Channel").objects.create(
+            user_id=user.pk, name="账户"
+        )
+        other_channel = historical.get_model("portfolio", "Channel").objects.create(
+            user_id=other.pk, name="账户"
+        )
         order = dict(type="buy", status="confirmed", venue="otc")
         Transaction.objects.create(
-            **order, user=user, channel=channel, asset=cash, amount=1000, shares=100, trade_date=fri
+            **order,
+            user=user,
+            channel_id=channel.pk,
+            asset=cash,
+            amount=1000,
+            shares=100,
+            trade_date=fri,
         )
         Transaction.objects.create(
             **order,
             user=user,
-            channel=channel,
+            channel_id=channel.pk,
             asset=fund,
             amount=100,
             shares=10,
@@ -370,7 +384,7 @@ class IncrementMigrationTests(TransactionTestCase):
         Transaction.objects.create(
             **order,
             user=other,
-            channel=other_channel,
+            channel_id=other_channel.pk,
             asset=other_fund,
             amount=10,
             shares=1,
@@ -433,7 +447,7 @@ class IncrementMigrationTests(TransactionTestCase):
         Transaction.objects.create(
             **order,
             user=user,
-            channel=channel,
+            channel_id=channel.pk,
             asset=fund,
             amount=100,
             shares=10,
@@ -494,13 +508,15 @@ class IncrementMigrationTests(TransactionTestCase):
             "portfolio", "DailySnapshot"
         )
         user = User.objects.create_user("old-fx-gap", email="fx@example.test")
-        channel = Channel.objects.create(user=user, name="测试账户")
+        channel = historical.get_model("portfolio", "Channel").objects.create(
+            user_id=user.pk, name="测试账户"
+        )
         foreign = Asset.objects.create(code="FOREIGN", currency="USD")
         domestic = Asset.objects.create(code="DOMESTIC")
         for asset, shares, price in ((foreign, 100, 10), (domestic, 10, 5)):
             Transaction.objects.create(
                 user=user,
-                channel=channel,
+                channel_id=channel.pk,
                 asset=asset,
                 trade_date=fri,
                 type="buy",
@@ -573,9 +589,11 @@ class IncrementMigrationTests(TransactionTestCase):
         cases = []
         for entry, closing_nav in ((wed, 12), (thu, 10)):
             user = User.objects.create_user(str(entry), email=f"{entry}@example.test")
-            channel = Channel.objects.create(user=user, name="旧账本")
+            channel = historical.get_model("portfolio", "Channel").objects.create(
+                user_id=user.pk, name="旧账本"
+            )
             fund = Asset.objects.create(code=f"OPEN-{entry.day}")
-            order = dict(user=user, channel=channel, status="confirmed", venue="otc")
+            order = dict(user=user, channel_id=channel.pk, status="confirmed", venue="otc")
             Transaction.objects.create(
                 **order, asset=usd, type="buy", trade_date=fri, amount=1000, shares=100, fx_rate=7
             )
@@ -715,22 +733,30 @@ class IncrementMigrationTests(TransactionTestCase):
         for book in ("same", "between", "edited", "deleted", "first"):
             user = User.objects.create_user(book, email=f"{book}@example.test")
             owners[book] = user
-            src = Channel.objects.create(user=user, name="原渠道")
+            src = historical.get_model("portfolio", "Channel").objects.create(
+                user_id=user.pk, name="原渠道"
+            )
             asset, fx = (usd, 7) if book == "same" else (cny, 1)
             order = dict(user=user, asset=asset, status="confirmed", venue="otc", fx_rate=fx)
             Transaction.objects.create(
-                **order, channel=src, type="buy", trade_date=fri, amount=1000, shares=100
+                **order, channel_id=src.pk, type="buy", trade_date=fri, amount=1000, shares=100
             )
             if book != "first":
-                dest = Channel.objects.create(user=user, name="新渠道")
+                dest = historical.get_model("portfolio", "Channel").objects.create(
+                    user_id=user.pk, name="新渠道"
+                )
                 transfer = dict(
                     **order,
                     amount=100,
                     trade_date=thu if book == "same" else wed,
                     transfer_group=uuid4(),
                 )
-                Transaction.objects.create(**transfer, channel=src, type="transfer_out", shares=-10)
-                Transaction.objects.create(**transfer, channel=dest, type="transfer_in", shares=10)
+                Transaction.objects.create(
+                    **transfer, channel_id=src.pk, type="transfer_out", shares=-10
+                )
+                Transaction.objects.create(
+                    **transfer, channel_id=dest.pk, type="transfer_in", shares=10
+                )
             fields = dict(user_id=user.pk, realized_gain=0, in_transit=0, net_inflow=0)
             if book == "same":
                 old.objects.create(
@@ -833,8 +859,12 @@ class IncrementMigrationTests(TransactionTestCase):
         cases = {}
         for name in ("moved", "amount", "deleted", "replaced", "added", "left", "right", "after"):
             user = User.objects.create_user(name, email=f"{name}@example.test")
-            channel = Channel.objects.create(user=user, name="旧渠道")
-            order = dict(user=user, channel=channel, asset=asset, venue="otc", status="confirmed")
+            channel = historical.get_model("portfolio", "Channel").objects.create(
+                user_id=user.pk, name="旧渠道"
+            )
+            order = dict(
+                user=user, channel_id=channel.pk, asset=asset, venue="otc", status="confirmed"
+            )
             Transaction.objects.create(**order, type="buy", trade_date=fri, amount=1000, shares=100)
             entry = mon if name in ("moved", "left") else tue
             div = Transaction.objects.create(
@@ -922,8 +952,12 @@ class IncrementMigrationTests(TransactionTestCase):
             name = f"offset-{missing}-{additional_buy}"
             user = User.objects.create_user(name, email=f"{name}@example.test")
             owners.append((user, missing, additional_buy))
-            channel = Channel.objects.create(user=user, name="账户")
-            order = dict(user=user, channel=channel, asset=asset, venue="otc", status="confirmed")
+            channel = historical.get_model("portfolio", "Channel").objects.create(
+                user_id=user.pk, name="账户"
+            )
+            order = dict(
+                user=user, channel_id=channel.pk, asset=asset, venue="otc", status="confirmed"
+            )
             Transaction.objects.create(**order, type="buy", trade_date=fri, amount=1000, shares=100)
             if additional_buy:
                 Transaction.objects.create(
@@ -1002,8 +1036,10 @@ class IncrementMigrationTests(TransactionTestCase):
         ):
             user = User.objects.create_user(changed, email=f"{changed}@example.test")
             owners.append((user, changed))
-            channel = Channel.objects.create(user=user, name="账户")
-            order = dict(user=user, channel=channel, asset=asset, venue="otc")
+            channel = historical.get_model("portfolio", "Channel").objects.create(
+                user_id=user.pk, name="账户"
+            )
+            order = dict(user=user, channel_id=channel.pk, asset=asset, venue="otc")
             Transaction.objects.create(
                 **order, type="buy", trade_date=fri, amount=1000, shares=100, status="confirmed"
             )

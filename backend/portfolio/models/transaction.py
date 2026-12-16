@@ -9,7 +9,6 @@ from django.db import models
 from django.db.models import Q
 
 from portfolio.models.asset import Asset
-from portfolio.models.channel import Channel
 
 # SIPPlan imported below as string reference "portfolio.SIPPlan"
 
@@ -24,7 +23,9 @@ class Transaction(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="transactions"
     )
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="transactions")
-    channel = models.ForeignKey(Channel, on_delete=models.PROTECT, related_name="transactions")
+    channel = models.ForeignKey(
+        "channels.UserChannel", on_delete=models.PROTECT, related_name="transactions"
+    )
 
     class Type(models.TextChoices):
         """交易类型。"""

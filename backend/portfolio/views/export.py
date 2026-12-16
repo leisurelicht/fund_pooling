@@ -15,9 +15,9 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
-from portfolio.api import current_user
+from accounts.locks import lock_user
+from core.api import current_user
 from portfolio.domain.ledger import proceeds
-from portfolio.domain.ledger_writes import lock_book
 from portfolio.domain.valuation import SHANGHAI
 from portfolio.models import Transaction
 from portfolio.transactions.queries import TransactionListRowSerializer, transaction_rows
@@ -81,7 +81,7 @@ def _row(tx: Transaction, ledger: TransactionListRowSerializer) -> tuple[object,
         _text(tx.asset.name),
         tx.type,
         tx.venue,
-        _text(tx.channel.name),
+        _text(tx.channel.display_name),
         ledger.get_amount(tx),
         _text(tx.asset.currency),
         _fx_rate(tx) if redemption else tx.fx_rate,
@@ -115,7 +115,7 @@ class ExportTransactionsView(APIView):
     @transaction.atomic
     def get(self, request: Request) -> HttpResponse:
         """保持跨批次的申请及回单一致，金额始终为原币十进制。"""
-        user = lock_book(current_user(request).pk)
+        user = lock_user(current_user(request).pk)
         today = timezone.localdate(timezone=SHANGHAI)
         response = HttpResponse(
             content_type="text/csv; charset=utf-8",

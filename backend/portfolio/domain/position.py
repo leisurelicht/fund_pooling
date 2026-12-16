@@ -1,10 +1,17 @@
-"""Replay channel-level cost pools before valuing individual or combined positions."""
+"""Replay channel-level cost pools before valuing individual or combined positions.
+
+The ledger supplies channels.UserChannel instances through transactions. Group by primary
+key so archived and newly created channels with the same name stay distinct.
+"""
+
+from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from django.contrib.auth.models import User
@@ -22,7 +29,10 @@ from portfolio.domain.valuation import (
     settlement_cutoff,
     valuation_instant,
 )
-from portfolio.models import Asset, AssetPrice, AssetRule, Channel, FxRate, Transaction
+from portfolio.models import Asset, AssetPrice, AssetRule, FxRate, Transaction
+
+if TYPE_CHECKING:
+    from channels.models import UserChannel
 
 TRANSFER_LEGS = 2
 
@@ -94,7 +104,7 @@ class Balance:
     """Unrounded state for one pool of shares and its original-currency and CNY costs."""
 
     asset: Asset
-    channel: Channel | None
+    channel: UserChannel | None
     venue: str
     first_day: date
     reserved: Decimal = ZERO
@@ -108,7 +118,7 @@ class Balance:
     known_fees: int = 0
     missing_fees: int = 0
 
-    def apply(self, event: Settlement, destination: "Balance | None" = None) -> None:
+    def apply(self, event: Settlement, destination: Balance | None = None) -> None:
         """Apply one effective settlement to this channel's weighted-average cost pool."""
         kind = event.order.type
         amount_cny = event.amount * event.fx
@@ -142,7 +152,7 @@ class Balance:
         ratio = shares / self.shares if self.shares > 0 else ZERO
         return self.original_cost * ratio, self.cost * ratio
 
-    def _remove_shares(self, event: Settlement, destination: "Balance | None") -> None:
+    def _remove_shares(self, event: Settlement, destination: Balance | None) -> None:
         """Move both cost pools at the effective date, before display rounding."""
         removed = abs(event.shares)
         original_cost, cost = self.proportional_cost(removed)
@@ -163,7 +173,7 @@ class Balance:
         destination.cost += cost
         destination.invested += cost
 
-    def merge(self, other: "Balance") -> None:
+    def merge(self, other: Balance) -> None:
         """Add finished channel pools for the same asset and venue, before rounding."""
         self.first_day = min(self.first_day, other.first_day)
         self.reserved += other.reserved
@@ -201,7 +211,7 @@ class Balance:
             venue=self.venue,
             currency=self.asset.currency,
             channel_id=self.channel.pk if self.channel else None,
-            channel_name=self.channel.name if self.channel else None,
+            channel_name=self.channel.display_name if self.channel else None,
             shares=self.shares,
             available_shares=self.shares - self.reserved,
             valuation_fx_rate=fx,
@@ -426,7 +436,7 @@ def calculate_positions(  # noqa: PLR0912, PLR0913
     if group == "asset":
         combined: dict[tuple[int, str], Balance] = {}
         # 仍持有份额的渠道；已清仓渠道不参与归属，避免把单渠道持仓误判为多渠道。
-        live_channels: dict[tuple[int, str], dict[int, Channel]] = defaultdict(dict)
+        live_channels: dict[tuple[int, str], dict[int, UserChannel]] = defaultdict(dict)
         for b in balances:
             asset_key = (b.asset.pk, b.venue)
             if asset_key not in combined:

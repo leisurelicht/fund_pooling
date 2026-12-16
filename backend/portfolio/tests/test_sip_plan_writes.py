@@ -12,7 +12,8 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from portfolio.models import Asset, Channel, SIPPlan, Transaction
+from channels.models import UserChannel
+from portfolio.models import Asset, SIPPlan, Transaction
 
 
 class PlanWriteTests(TestCase):
@@ -23,7 +24,7 @@ class PlanWriteTests(TestCase):
         self.owner = User.objects.create_user("planner", email="planner@example.test")
         self.client.force_login(self.owner)
         self.asset = Asset.objects.create(code="USD", name="海外", type="qdii", currency="USD")
-        self.channel = Channel.objects.create(user=self.owner, name="本账本")
+        self.channel = UserChannel.objects.create(user=self.owner, name="本账本")
         self.url = reverse("portfolio:sip-plan-list")
         self.base: dict[str, Any] = dict(
             asset_code=self.asset.code,
@@ -44,8 +45,8 @@ class PlanWriteTests(TestCase):
     def test_validation_ownership_and_readonly_fields(self) -> None:
         """Reject foreign/archived channels, liquidation, invalid terms and extra fields."""
         other = User.objects.create_user("other-plan", email="other-plan@example.test")
-        foreign = Channel.objects.create(user=other, name=self.channel.name)
-        archived = Channel.objects.create(user=self.owner, name="旧渠道", is_archived=True)
+        foreign = UserChannel.objects.create(user=other, name=self.channel.name)
+        archived = UserChannel.objects.create(user=self.owner, name="旧渠道", is_archived=True)
         liquid = Asset.objects.create(code="LIQ", status="liquidated")
         invalid: list[dict[str, Any]] = [
             {"asset_code": "NONE"},
@@ -245,7 +246,7 @@ class ConcurrentPlanWrites(TransactionTestCase):
         """Create retries save once; competing edits and lifecycle actions serialize."""
         user = User.objects.create_user("race-plan", email="race-plan@example.test")
         asset = Asset.objects.create(code="PLAN")
-        channel = Channel.objects.create(user=user, name="渠道")
+        channel = UserChannel.objects.create(user=user, name="渠道")
         body = dict(
             asset_code=asset.code,
             channel_id=channel.pk,

@@ -17,7 +17,7 @@ class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
     asset_name = serializers.CharField(source="asset.name")
     asset_type = serializers.CharField(source="asset.type")
     currency = serializers.CharField(source="asset.currency")
-    channel_name = serializers.CharField(source="channel.name")
+    channel_name = serializers.CharField(source="channel.display_name")
 
     version = serializers.DateTimeField(source="updated_at", read_only=True)
     expected_confirm_date = serializers.SerializerMethodField()

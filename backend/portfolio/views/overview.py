@@ -11,7 +11,8 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.api import current_user
+from channels.models import UserChannel
+from core.api import current_user
 from portfolio.domain.ledger import CENT, load_ledger
 from portfolio.domain.position import (
     PositionRow,
@@ -24,7 +25,7 @@ from portfolio.domain.position import (
 from portfolio.domain.returns import ledger_return
 from portfolio.domain.snapshots import current_return
 from portfolio.domain.valuation import Calendar
-from portfolio.models import Channel, Transaction
+from portfolio.models import Transaction
 from portfolio.serializers import (
     PositionPaginatedResponseSerializer,
     PositionSerializer,
@@ -243,7 +244,7 @@ class PositionListView(APIView):
                 reason = "in_transit"
             elif Transaction.objects.filter(user=user).exists():
                 reason = "no_settled_shares"
-            elif Channel.objects.filter(user=user, is_archived=False).exists():
+            elif UserChannel.objects.filter(user=user, is_archived=False).exists():
                 reason = "no_transactions"
             else:
                 reason = "no_active_channel"

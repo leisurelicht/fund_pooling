@@ -14,9 +14,10 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from channels.models import UserChannel
 from portfolio.domain.applications import expected_confirm_date
 from portfolio.domain.ledger import load_ledger
-from portfolio.models import Asset, AssetRule, Channel, SIPPlan, SIPStatusChange, Transaction
+from portfolio.models import Asset, AssetRule, SIPPlan, SIPStatusChange, Transaction
 
 
 class SIPPlanListTests(TestCase):
@@ -28,7 +29,7 @@ class SIPPlanListTests(TestCase):
         self.client.force_login(self.user)
         self.url = reverse("portfolio:sip-plan-list")
         self.asset = Asset.objects.create(code="SIP", name="指数基金", type="index")
-        self.channel = Channel.objects.create(user=self.user, name="银行")
+        self.channel = UserChannel.objects.create(user=self.user, name="银行")
 
     def plan(self, **fields: Any) -> SIPPlan:
         """默认从 2026-11-16 周一开始，每周一扣 500。"""
@@ -222,12 +223,12 @@ class SIPPlanListTests(TestCase):
         for _ in range(20):
             self.plan()
         target = Asset.objects.create(code="TARGET", type="index")
-        channel = Channel.objects.create(user=self.user, name="归档", is_archived=True)
+        channel = UserChannel.objects.create(user=self.user, name="归档", is_archived=True)
         paused = self.plan(asset=target, channel=channel, status="paused")
         ended = self.plan(asset=target, channel=channel, status="ended")
         self.plan(asset=target)
         other = User.objects.create_user("other-sip", email="other-sip@example.test")
-        other_channel = Channel.objects.create(user=other, name="他人渠道")
+        other_channel = UserChannel.objects.create(user=other, name="他人渠道")
         self.plan(user=other, channel=other_channel, asset=target)
         self.assertIn(paused.pk, [p["id"] for p in self.rows("2026-11-20", page=2)])
         query: dict[str, str | int] = {
@@ -248,10 +249,10 @@ class SIPPlanListTests(TestCase):
     def test_all_ended_across_pages_after_last_live_plan_ends(self) -> None:
         """分页状态基于本次请求的全部匹配计划，分页、其他渠道和其他账本不干扰。"""
         live = self.plan()
-        archive = Channel.objects.create(user=self.user, name="历史渠道")
+        archive = UserChannel.objects.create(user=self.user, name="历史渠道")
         ended = self.plan(channel=archive, status="ended")
         other = User.objects.create_user("other-active", email="other-active@example.test")
-        self.plan(user=other, channel=Channel.objects.create(user=other, name="他人"))
+        self.plan(user=other, channel=UserChannel.objects.create(user=other, name="他人"))
         second_page = {"page": 2, "page_size": 1}
         for state in ["active", "paused", "ended"]:
             live.status = state
@@ -292,13 +293,15 @@ class SIPPlanListTests(TestCase):
         """按筛选后的计划而非逾期交易数汇总，包括其他页的已结束计划。"""
         self.plan()
         paused = self.plan(status="paused")
-        archive = Channel.objects.create(user=self.user, name="历史渠道")
+        archive = UserChannel.objects.create(user=self.user, name="历史渠道")
         ended = self.plan(status="ended", channel=archive)
         for plan, day in [(paused, 16), (paused, 17), (ended, 18)]:
             paid = date(2026, 11, day)
             self.order(plan, paid, "pending", effective_application_date=paid)
         other = User.objects.create_user("other-due", email="other-due@example.test")
-        other_plan = self.plan(user=other, channel=Channel.objects.create(user=other, name="外部"))
+        other_plan = self.plan(
+            user=other, channel=UserChannel.objects.create(user=other, name="外部")
+        )
         self.order(other_plan, paid, "pending", effective_application_date=paid)
         with patch("portfolio.views.sips.timezone") as clock:
             clock.localdate.return_value = date(2026, 11, 26)

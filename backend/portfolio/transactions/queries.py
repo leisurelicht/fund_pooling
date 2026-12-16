@@ -74,7 +74,7 @@ def transaction_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
     ordering = field.desc(nulls_last=True) if order.startswith("-") else field.asc(nulls_last=True)
     return (
         rows.order_by(ordering, "-pk")
-        .select_related("asset", "channel", "remainder_cancellation")
+        .select_related("asset", "channel__preset", "remainder_cancellation")
         .prefetch_related(
             "asset__rules",
             "receipts",

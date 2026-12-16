@@ -12,18 +12,11 @@ from django.db import transaction
 from django.test import TestCase
 from django.urls import reverse
 
+from channels.models import UserChannel
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.snapshots import settle_day, store_quotes
 from portfolio.domain.valuation import SHANGHAI
-from portfolio.models import (
-    Asset,
-    AssetPrice,
-    AssetRule,
-    Channel,
-    DailySnapshot,
-    FxRate,
-    Transaction,
-)
+from portfolio.models import Asset, AssetPrice, AssetRule, DailySnapshot, FxRate, Transaction
 
 
 class SnapshotQuoteTests(TestCase):
@@ -38,7 +31,7 @@ class SnapshotQuoteTests(TestCase):
         """Create the base ledger and authenticate for normal read endpoints."""
         self.user = User.objects.create_user("daily", email="daily@example.test")
         self.asset = Asset.objects.create(code="daily", type="index")
-        channel = Channel.objects.create(user=self.user, name="测试", type="bank")
+        channel = UserChannel.objects.create(user=self.user, name="测试", type="bank")
         Transaction.objects.create(
             user=self.user,
             asset=self.asset,
@@ -280,7 +273,7 @@ class SnapshotQuoteTests(TestCase):
     def check_frozen_successor(self, *, missing_base: bool) -> None:
         """A repaired predecessor cannot change the successor's complete imported position."""
         other = Asset.objects.create(code="opening", type="index")
-        channel = Channel.objects.get(user=self.user)
+        channel = UserChannel.objects.get(user=self.user)
         Transaction.objects.create(
             user=self.user,
             asset=other,
@@ -425,7 +418,7 @@ class SnapshotQuoteTests(TestCase):
     def test_mixed_provisional_marks_converge(self) -> None:
         """A due CN NAV, a foreign T+1 NAV and an FX quote on the same provisional ledger."""
         foreign = Asset.objects.create(code="delay", type="qdii", currency="USD")
-        channel = Channel.objects.get(user=self.user)
+        channel = UserChannel.objects.get(user=self.user)
         Transaction.objects.create(
             user=self.user,
             asset=foreign,
@@ -477,7 +470,7 @@ class SnapshotQuoteTests(TestCase):
         store_quotes(
             rates=[FxRate(base="USD", quote="CNY", date=self.friday, rate=7, source="manual")]
         )
-        channel = Channel.objects.get(user=self.user)
+        channel = UserChannel.objects.get(user=self.user)
         Transaction.objects.create(
             user=self.user,
             asset=self.asset,
@@ -517,7 +510,7 @@ class SnapshotQuoteTests(TestCase):
         )
         settle_day(self.user, self.friday)
         fund = Asset.objects.create(code="CHANGE", type="index")
-        channel = Channel.objects.get(user=self.user)
+        channel = UserChannel.objects.get(user=self.user)
         if boundary:
             # Both amount and gain reach the limit of numeric(14,2). A separately
             # valued minimum-size share rounds to zero CNY at its published NAV.
@@ -567,7 +560,7 @@ class SnapshotQuoteTests(TestCase):
 
     def test_summary_before_evening_settlement(self) -> None:
         """Tuesday's dividend cannot appear as Wednesday's return before the scheduled job."""
-        channel = Channel.objects.get(user=self.user)
+        channel = UserChannel.objects.get(user=self.user)
         Transaction.objects.create(
             user=self.user,
             asset=self.asset,

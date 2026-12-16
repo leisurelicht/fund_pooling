@@ -10,8 +10,9 @@ from django.db import DataError
 from django.test import TestCase
 from django.urls import reverse
 
+from channels.models import UserChannel
 from portfolio.domain.snapshots import REASON_OPENING, settle_day, store_quotes
-from portfolio.models import Asset, AssetPrice, Channel, DailySnapshot, FxRate, Transaction
+from portfolio.models import Asset, AssetPrice, DailySnapshot, FxRate, Transaction
 from portfolio.quotes import sources
 
 
@@ -162,7 +163,7 @@ class FxRateSettlementTests(TestCase):
         return Transaction.objects.create(
             user=user,
             asset=self.asset,
-            channel=Channel.objects.create(user=user, name="银行", type="bank"),
+            channel=UserChannel.objects.create(user=user, name="银行", type="bank"),
             type="buy",
             trade_date=self.friday,
             status="confirmed",

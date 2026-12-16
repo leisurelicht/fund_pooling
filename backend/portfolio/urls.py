@@ -19,8 +19,6 @@ from portfolio.views import (
     AssetPriceListView,
     AssetPriceRangeByCodeView,
     AssetPriceRangeView,
-    ChannelDetailView,
-    ChannelListCreateView,
     DataClearView,
     DataStatsView,
     ExportTransactionsView,
@@ -79,6 +77,4 @@ urlpatterns = [
         TransactionRestoreView.as_view(),
         name="transaction-restore",
     ),
-    path("channels/", ChannelListCreateView.as_view(), name="channel-list"),
-    path("channels/<int:pk>/", ChannelDetailView.as_view(), name="channel-detail"),
 ]
