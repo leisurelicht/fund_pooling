@@ -1,15 +1,15 @@
 # 实施文档 7. 设置页
 
 > **本份学什么**：Django 的 CSV 响应 (`HttpResponse` + `csv.writer`)、
-> 用户级设置的 `OneToOneField` 读写模式、
-> Vue 的 `localStorage` 读写做客户端偏好存储、
+> 用户偏好和任务状态各自使用 `OneToOneField` 的读写模式、
+> Vue 的跨页面偏好管理和按账号缓存的外观预览、
 > 卡片两列布局 (`grid-template-columns: 1fr 1fr`) 与窄屏折一列。
 >
 > 渠道管理复用 02.5 步 2。步 6 的区间重算入口可以提前供 04 步 3 使用，直接用已存流水、价格和汇率调用按日结算。只有步 4 的真实同步验收依赖 02.5 步 4 的行情适配器。
 
 > 状态：步 1 至 9 已验收，已完成 9/9 步 | 对应设计：§八（设置）、架构 §3.5/3.11/3.4/3.6/5.4
 >
-> 设置页包含渠道管理、数据源、数据管理、外观和提醒五张卡片。手工汇率位于数据源卡片中，数据管理提供导出、重算和清空操作。外观保存在 localStorage，提醒只展示文字。
+> 设置页包含渠道管理、数据源、数据管理、外观和提醒五张卡片。手工汇率位于数据源卡片中，数据管理提供导出、重算和清空操作。外观和数据源开关随账号保存，提醒只展示文字。
 
 ---
 
@@ -95,27 +95,19 @@
 
 ---
 
-## 步 4：UserSettings 读写接口与数据源卡片
+## 步 4：账号偏好与数据源卡片
 
-**后端**：
-1. `views/` 下加 `SettingsView`（GET / PATCH）
-2. GET 返回：`price_sync_enabled`、`fx_sync_enabled`、`price_synced_at`（ISO 8601 或 null）、`fx_synced_at`、`last_sync_failures`（失败清单数组，可空）
-3. PATCH 接受 `price_sync_enabled` / `fx_sync_enabled`，至少一个；更新对应字段
-4. 用户首次访问时自动创建 UserSettings 行（默认两开关均为 true，同步时间为 null）
-5. 路由：`/api/portfolio/settings/`
-
-**前端**：
-1. `api/portfolio.ts` 加 `fetchSettings(): Promise<UserSettings>` 和 `updateSettings(data): Promise<UserSettings>`
-2. `types/portfolio.ts` 补 `UserSettings` interface：`price_sync_enabled`、`fx_sync_enabled`、`price_synced_at`、`fx_synced_at`、`last_sync_failures`
-3. 创建 `components/settings/DataSourceCard.vue`：一张卡片，两行开关 + 状态
-4. 价格同步行：开关 + 「更新至 YYYY-MM-DD HH:MM」或「从未同步」；失败时显示「同步失败（日期）」
-5. 汇率同步行：同价格行；从未同步过汇率时显示「外币资产无法折算」
-6. 「立即同步」按钮：调 `POST /api/portfolio/assets/sync/`，返回后刷新 settings 并展示结果（成功 N 只 / 失败 M 只）
-7. 失败清单：`last_sync_failures` 非空时展开显示，每项列出资产代码、日期、原因
-
-**验证**：关闭价格同步开关，PATCH 后 GET 确认 `price_sync_enabled: false`；点立即同步，按钮 loading 后展示结果。
+1. 从 `GET /api/preferences/` 读取当前账号的偏好。价格和汇率开关默认开启。`PATCH` 每次只提交改变的开关，详细契约见[用户偏好实施](../../preferences/preferences-implement.md)。
+2. 从 `GET /api/portfolio/sync-status/` 读取价格和汇率最近成功时间及失败清单。两种读取均不落库。
+3. `DataSourceCard.vue` 展示两行开关，显示最近同步时间或「从未同步」。缺汇率时显示折算限制。失败项按代码、日期、原因列出，每个来源标明最近的失败日期。
+4. 「立即同步」调用 `POST /api/portfolio/assets/sync/`。展示结果后重新获取同步状态和汇率。回执中断只核对状态，不重发任务。
+5. 切换账号后丢弃旧请求的返回值。读不到偏好或任务状态时，先重试读取再操作。
 
 ### 步 4 验收记录
+
+2026-12-16，已验证独立偏好与状态接口、并发首次更新保留两项修改、账号切换时拒绝旧标签页请求，以及单独重建偏好表后同步记录仍然可查。浏览器刷新设置页后成功显示已有同步时间和两个开关。
+
+以下为分表前的验收记录，现有实现首次读取不写库，偏好和任务不再竞争同一条记录。
 
 2026-12-15，Chrome 159 访问生产构建，在本机隔离 PostgreSQL 17.12 测试库完成联验。第二轮独立复审通过。
 
@@ -167,15 +159,15 @@
 ## 步 6：快照区间重算接口与入口
 
 **后端**：
-1. `views/snapshots.py` 加 `SnapshotRecalculateView`（POST）
+1. `snapshots/views.py` 加 `SnapshotRecalculateView`（POST）
 2. 接受 `from_date`、`to_date`（YYYY-MM-DD），`from_date` ≤ `to_date`
 3. 仅对当前用户，从起日至止日逐日重算（含首尾）；已有快照覆盖，缺失快照补建。价格和汇率齐全的日期同样重算，缺数日期按日常结算规则记录原因。逐日使用前序快照计算收益，写入范围以用户确认的区间为准。
 4. 返回实际重算的日期与总天数。例如连续两天都成功时返回 `{ recalculated: ["2026-11-20", "2026-11-21"], skipped: [], total: 2 }`。
 5. 空区间、超过 365 天或结束日期晚于上海当日均返回 400。上海时间 23:50 前的当日结果标记为 `pending_close`，日终按最新流水更新同一张快照。总览和后续收益计算只采用已结算的快照作基准。
-6. 路由：`/api/portfolio/snapshots/recalculate/`
+6. 路由：`/api/snapshots/recalculate/`
 
 **前端**：
-1. `api/portfolio/snapshots.ts` 加 `recalculateSnapshots(data): Promise<RecalculateResult>`
+1. `api/snapshots.ts` 的 `recalculateSnapshots` 使用 `types/snapshots.ts` 中的区间与重算结果类型
 2. 创建 `components/settings/RecalculateDialog.vue`：从补录提示进入时预填受影响区间，允许调整。从设置页独立进入时，默认选过去 30 天至今天。
 3. 点击「开始重算」前二次确认：「将根据最新流水重新计算所选日期的持仓和收益，覆盖区间内已有的快照。」
 4. 提交后展示结果：重算了 N 天、跳过了 M 天（列出日期与原因）；总天数
@@ -187,7 +179,7 @@
 
 2026-12-12，在隔离 PostgreSQL 17.12 上用 Chrome 访问生产构建，通过实际 HTTP 请求核对设置页与数据库结果。第二轮独立复审通过。
 
-登录用户向 `POST /api/portfolio/snapshots/recalculate/` 提交 `from_date` 和 `to_date`。接口返回写入日期 `recalculated`、含日期和原因的 `skipped` 及含首尾的总天数 `total`。设置页默认从上海日期的 30 天前选至今天。04 步 1 在新建历史交易后给出建议区间，04 步 3 已接入实际确认和失败结果。链接目标为 `/settings?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD`。用户可以调整日期，二次确认后才发送重算请求。
+登录用户向 `POST /api/snapshots/recalculate/` 提交 `from_date` 和 `to_date`。接口返回写入日期 `recalculated`、含日期和原因的 `skipped` 及含首尾的总天数 `total`。设置页默认从上海日期的 30 天前选至今天。04 步 1 在新建历史交易后给出建议区间，04 步 3 已接入实际确认和失败结果。链接目标为 `/settings?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD`。用户可以调整日期，二次确认后才发送重算请求。
 
 04 步 1 联调中，按成交汇率 6.5 补记 300 USD 后，从回执进入设置页并确认重算，该日在途更新为 1,950 CNY。对相距超过 365 天的两张受影响快照，回执按时间顺序分别给出可执行区间。打开各自窗口再取消，原快照及记录数均保持不变。[创建交易验收记录](04-transactions.md#步-1-验收记录)
 
@@ -229,7 +221,7 @@
 4. 路由：`/api/portfolio/export/transactions/`
 5. `views/` 下加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
 6. 按功能设计校验固定文字「确认删除」，不匹配时返回 400
-7. 仅删除当前用户的 Transaction、SIPPlan、UserChannel、DailySnapshot、UserSettings。共享的 Channel、Asset、AssetPrice、FxRate 全部保留，包含当前用户手工录入的基金价格和汇率。
+7. 删除当前用户的 Transaction、SIPPlan、UserChannel、DailySnapshot、QuoteSyncState 及其关联记录。保留 UserPreferences 和共享的 Channel、Asset、AssetPrice、FxRate，包括手工行情。
 8. 沿用交易写入的用户行锁，在同一事务清理交易及其回单、结案与操作记录，再清理其引用的个人计划和渠道。事务提交成功后返回各表删除计数；失败整笔回滚。
 9. 路由：`/api/portfolio/data/clear/`
 
@@ -238,8 +230,8 @@
 2. 创建 `components/settings/DataActions.vue`：卡片内「导出数据」「重算快照」「清空所有数据」三个按钮
 3. 「导出数据」点击直接调 `exportTransactions`，触发 CSV 下载，文件名 `transactions_YYYY-MM-DD.csv`
 4. 「清空所有数据」点击打开确认框：
-   - 先调 `GET /api/portfolio/data/stats/` 展示当前用户各类个人数据计数。预览与清空共用范围，实际删除数以提交成功的响应为准
-   - 确认框列出本账本将删除的交易、定投计划、渠道、快照和设置，并注明「保留资产字典及全部价格、汇率（含手工录入）」。有统计结果时同时显示对应条数。
+   - 先调 `GET /api/portfolio/data/stats/` 展示当前用户各类个人数据计数。预览与清空共用范围，实际删除数以提交成功的响应为准。`transaction_status_changes` 统计全部交易的状态记录，定投核对另计入 `sip_reconciliations`
+   - 确认框列出本账本将删除的交易、定投计划、渠道、快照和行情同步记录，按 `sync_states` 展示同步记录数，注明保留外观、同步开关、预置目录和共享行情。
    - 输入框提示「请输入『确认删除』」，输入完全匹配时启用「清空」按钮
    - 输入匹配后调 `clearData`，成功后跳转总览（此时总览为空状态）
 5. 「清空所有数据」按钮用危险色
@@ -249,6 +241,8 @@
 **共享数据保留验收**　在测试账本准备手工录入及自动同步的基金价格和汇率，让另一测试账本使用其中的手工值估值。清空第一个测试账本后，按资产或币种对、日期核对原记录的数值和来源，四类记录均可查，另一账本按原值估值。
 
 ### 步 7 验收记录
+
+2026-12-16，已核对清空预览中的行情同步记录和保留说明。隔离数据库测试验证清空后账号外观、开关与共享行情保留，旧任务也不能恢复已删除的同步状态。下方为分表前的验收记录。
 
 2026-12-15，在 Chrome 159 和本机隔离 PostgreSQL 17.12 上验证导出、清空和双账本隔离。首轮独立审查发现部分赎回沿用了申请汇率。修复后第二轮独立复审通过，另验 1,003 笔跨批次导出和三次异率成交。
 
@@ -267,22 +261,16 @@ CSV 按流水顺序导出当前账本的全部交易，每笔申请一行，共 
 
 ## 步 8：外观设置
 
-**后端**：无，纯前端。
-
-**前端**：
-1. `localStorage` 键 `preferes-ui`，存储 JSON：`{ theme: "system" | "light" | "dark", greenUp: boolean }`
-2. 默认值：`{ theme: "system", greenUp: false }`（默认红涨绿跌）
-3. 创建 `components/settings/AppearanceCard.vue`：一张卡片，两行设置
-4. 主题行：三选一（跟随系统 / 浅色 / 深色），用分段按钮或 radio group
-5. 绿涨红跌行：开关，默认关闭（红涨绿跌）
-6. 修改后即时写入 localStorage，同时更新 `<html>` 的 `data-theme` 属性与 CSS 变量
-7. 主题为 `system` 时监听 `prefers-color-scheme` 变化
-8. 绿涨红跌切换时交换 `--rise` 与 `--fall` CSS 变量值
-9. `composables/useAppearance.ts` 封装读写逻辑，页面挂载时从 localStorage 读取并应用
-
-**验证**：切换为深色，页面立即变暗，刷新后仍为深色；切换绿涨红跌，总览页涨跌色互换。
+1. `AppearanceCard.vue` 提供跟随系统、浅色和深色三选一，并提供绿涨红跌开关。默认跟随系统、红涨绿跌。
+2. `stores/preferences.ts` 与数据源卡片共用账号偏好。修改时立即预览，单独提交 `theme` 或 `green_up`。保存成功后缓存该账号的外观。保存失败则回退并核对服务端。
+3. `useAppearance.ts` 监听当前设备主题，更新根节点的主题与涨跌颜色。只有选择跟随系统时才响应设备主题变化。
+4. 入口页预览已认证账号的缓存。登录、窗口恢复焦点或同账号其他标签页修改外观时重新读取服务端。禁用存储不影响保存和跨设备恢复。
 
 ### 步 8 验收记录
+
+2026-12-16，验证按账号预览、跨会话恢复、不同账号之间的隔离、请求乱序、回执缺失、禁用本地存储和读取失败后的重试。登录后的设置页可读主题和配色，刷新后未出现加载错误。
+
+以下记录对应早期仅保存在浏览器的实现。
 
 2026-12-15，Chrome 159 访问生产构建，在本机隔离 PostgreSQL 17.12 测试库验证外观设置。独立复审核对 16 种初始条件和 960 次切换，均通过。
 

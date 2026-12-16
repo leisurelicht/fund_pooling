@@ -27,7 +27,9 @@
 | PostgreSQL | Asset、AssetPrice、Channel、UserChannel、Transaction、SIPPlan、DailySnapshot |
 
 `channels` 维护渠道目录和个人配置。`market_data` 维护跨账户复用的资产、产品规则、交易日历、价格、汇率和行情源。
-`portfolio` 按个人渠道归集交易与定投，根据持仓和历史缺口选择要同步的行情，并在行情写入的同一事务中回填快照。
+[用户偏好](../preferences/preferences-design.md)维护当前账号的外观与行情同步开关。
+`portfolio` 按个人渠道记录交易、重放持仓，并汇总需要同步的行情和记录同步结果。[定投](../sips/sips-design.md)维护计划和排期，实际扣款关联账本交易。
+[快照](../snapshots/snapshots-design.md)保存日结与收益，在行情写入的同一事务中修复受影响的历史记录。
 这样多个用户持有同一产品时也只维护一份报价，同时各自的交易、持仓及同步状态保持隔离。详见[市场数据设计](../market-data/market-data-design.md)。
 
 | 模型 | 职责 | 带用户外键 |
@@ -38,9 +40,11 @@
 | Channel | 全局预置平台的标准名称和类型 | 否 |
 | UserChannel | 个人渠道、别名、默认与归档状态 | 是 |
 | Transaction | 一笔买卖/分红/初始持仓的事实记录 | 是 |
+| TransactionStatusChange | 普通交易与定投实扣共用的状态历史，记录原交易及可选的补位交易 | 否，随原交易归属 |
 | SIPPlan | 定投意向（仅基金） | 是 |
 | DailySnapshot | 用户每日资产定格 | 是 |
-| UserSettings | 用户级开关（价格同步、汇率同步） | 是 |
+| UserPreferences | 账号级主题、涨跌配色、价格和汇率同步开关 | 是 |
+| QuoteSyncState | 当前账本最近同步的成功时间与失败明细 | 是 |
 
 ---
 
@@ -48,7 +52,7 @@
 
 ### 3.1 关系总览
 
-开发阶段从空库直接建立市场数据和渠道，再建立依赖两者的个人账本。这样共享资产和渠道可独立使用，重建账本时也能保留共享目录。账本负责维护跨应用的定投排期记录，日结时同时保存估值依据、逐日收支及待补行情，保证后续补价可以定位受影响的快照。
+开发阶段从空库建立市场数据和渠道。先建立定投计划，再建立交易及关联交易的扣款历史，使双向关联都有数据库约束。快照仅引用用户与共享市场数据，重建时可以保留交易、账号偏好和行情同步状态。日结同时保存估值依据、逐日收支及待补行情，以便补价时定位受影响的日期。
 
 - 资产、价格、汇率和预置平台属于共享数据。
 - 个人渠道、交易、定投和快照都属于各自用户。交易与定投通过个人渠道识别账本中的具体平台。
@@ -325,19 +329,16 @@ UI 必须成对录入：选「转出」时指定目标渠道与场所，系统�
 **汇率缺失时**：从未同步过汇率的外币资产，折算结果为空，持仓显示「—」并提示缺少汇率，
 不允许按 1:1 顶替。
 
-### 3.11 UserSettings
+### 3.11 账号偏好与行情同步状态
 
-| 字段 | 说明 |
-|---|---|
-| user | OneToOne，CASCADE |
-| price_sync_enabled | 价格自动同步开关，默认开 |
-| fx_sync_enabled | 汇率自动同步开关，默认开 |
-| price_synced_at / fx_synced_at | 价格、汇率最后一次成功同步时间 |
-| last_sync_failures | JSON，最近一次同步的失败清单（资产代码、日期、原因） |
-| updated_at | |
+账号偏好和同步状态分别与用户一对一关联。两者由不同主体写入，分开保存能防止任务结果覆盖用户修改，也能在清空账本时保留用户选择。
 
-**为什么不塞进环境变量**：开关是用户运行时的偏好，改一次就要重启服务不合理。
-单人使用也用行存，是为了「删除用户时一并清理」和「以后多用户零改动」。
+| 归属 | 内容 | 生命周期 |
+|---|---|---|
+| 用户偏好 | 主题、涨跌配色、价格同步和汇率同步开关 | 登录后跨设备读取，首次修改时保存。清空账本后仍保留 |
+| 个人账本 | 价格与汇率最后成功同步的时间、最近一次失败的资产、日期与原因 | 同步任务负责写入。清空账本后重新开始记录 |
+
+首次读取使用默认值，不产生记录。删除账号时两份数据一起清理。
 
 ### 3.12 交易日历
 
@@ -471,7 +472,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 | 项 | 约定 |
 |---|---|
-| 路径 | 个人账本使用 `/api/portfolio/`，渠道使用 `/api/channels/`，共享行情使用 `/api/market-data/`，统一带尾斜杠 |
+| 路径 | 个人账本使用 `/api/portfolio/`，渠道使用 `/api/channels/`，共享行情使用 `/api/market-data/`，定投使用 `/api/sips/`，快照使用 `/api/snapshots/`，用户偏好使用 `/api/preferences/`，统一带尾斜杠 |
 | 鉴权 | Session Cookie；写操作校验 `X-CSRFToken` |
 | 列表 | 一律分页，结构见 5.2 |
 | 日期 | `YYYY-MM-DD`，自然日，不做时区换算 |
@@ -506,7 +507,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 - **`ordering` 白名单**：`market_value`、`holding_gain`、`holding_gain_pct`、`asset_name`、
   `shares`、`channel_name`；写法 `field` / `-field`；缺省 `-market_value`。
 - **`include_zero`**：默认 false；为 true 时附带 0 份额的行，不计入 totals。
-- **时间序列接口不分页**：`/snapshots/` 与 `/api/market-data/assets/{code}/prices/` 是区间数据，按 `from` / `to`
+- **时间序列接口不分页**：`/api/snapshots/` 与 `/api/market-data/assets/{code}/prices/` 是区间数据，按 `from` / `to`
   一次返回，不套分页结构——一年 365 个点翻页拼不起来。
 - **待确认列表单独请求**：`/transactions/?status=pending`，同样分页；与流水表分开取，
   避免「待确认区」受流水页大小影响。
@@ -532,7 +533,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 ### 5.4 端点
 
-> 渠道和市场数据使用表中的完整路径。其余账本资源统一使用 `/api/portfolio` 前缀。
+> 渠道、市场数据、定投、快照和用户偏好使用表中的完整路径。其余账本资源统一使用 `/api/portfolio` 前缀。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -562,15 +563,16 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | GET / POST | `/api/market-data/fx-rates/` | 按币种对分页读取汇率和来源；手工写入同日汇率 |
 | DELETE | `/api/market-data/assets/{code}/prices/?date=&kind=` | 删除手工价格行；之后同步会把它当缺失重新拉取 |
 | DELETE | `/api/market-data/fx-rates/?date=&base=&quote=` | 删除手工汇率行，语义同上 |
-| GET | `/settings/` | 读取数据源开关与最后同步时间 |
-| PATCH | `/settings/` | 修改价格 / 汇率同步开关 |
+| GET | `/api/preferences/` | 读取当前账号的外观和数据源开关 |
+| PATCH | `/api/preferences/` | 只修改提交的偏好 |
+| GET | `/sync-status/` | 读取当前账本的同步时间和最近失败清单 |
 | GET | `/export/transactions/` | 导出流水 CSV（含原币金额、成交汇率、场所） |
 | GET | `/data/stats/` | 清空前只读预览当前用户将删除的个人数据计数，共享行情不在范围内 |
 | POST | `/data/clear/` | 按确认口令清空当前用户的账本数据。共享资产、基金价格和汇率全部保留，含自动同步及手工录入的记录 |
-| POST | `/snapshots/recalculate/` | 按区间重算快照，显式触发 |
-| GET/POST | `/sip-plans/` | 定投计划（分页）/ 新建 |
-| PATCH | `/sip-plans/{id}/` | 暂停、恢复、修改 |
-| GET | `/snapshots/?from=&to=` | 资产走势区间 |
+| POST | `/api/snapshots/recalculate/` | 按区间重算快照，显式触发 |
+| GET/POST | `/api/sips/` | 定投计划（分页）/ 新建 |
+| PATCH | `/api/sips/{id}/` | 暂停、恢复、修改 |
+| GET | `/api/snapshots/?from=&to=` | 资产走势区间 |
 
 **资产详情为什么合并成一个接口**：分开请求会出现「资产已拿到、价格还在路上」的中间态，
 前端要处理两套 loading；合并后一次到位，数据天然一致。
@@ -591,11 +593,11 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | 同端点登记延期余量全部取消 | `outcome=cancel_remainder`、`cancelled_on`、原申请版本、请求幂等键。单独保存结案结果，原成交回单保留 |
 | 同端点确认场外赎回净款 | 全额及分次成交均可传原币金额 `net_proceeds`。显式 `fee: null` 表示本次回单未提供赎回费，此时必填净款。费用已知时可省略净款，由本次毛额减费用得出。净款和已知费用均为非负数，零是有效值 |
 | `POST /transactions/` 的补充字段 | `realized_gain`（仅 opening_balance） |
-| `POST /sip-plans/` | `asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`（daily 可空）、`on_non_trading`（默认 postpone）、`start_date`、`end_type`、`end_count` / `end_date` |
+| `POST /api/sips/` | `asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`（daily 可空）、`on_non_trading`（默认 postpone）、`start_date`、`end_type`、`end_count` / `end_date` |
 | `POST /api/market-data/assets/` | `code`、`name`、`type`、`currency`、`market`、`is_listed`、`manager` / `risk_level` 可空 |
 | `POST /api/market-data/assets/{code}/prices/` | `date`、`kind`、`price`；同日 auto 行就地升级为 manual |
 | `POST /api/market-data/fx-rates/` | `date`、`base`、`quote`、`rate` |
-| `PATCH /settings/` | `price_sync_enabled` / `fx_sync_enabled`，至少一个 |
+| `PATCH /api/preferences/` | 主题、涨跌配色、价格或汇率同步开关，至少一项 |
 | `POST /data/clear/` | `confirm_text`，必须与约定口令一致 |
 
 **场外买入（手工与定投）**：待确认时，未知的 `shares` 和 `nav` 返回 null。首次确认时合并本次提交与交易已有的值，任一项仍缺即返回 400，保持 pending 和全额在途。两项齐全后写入确认日期并转为 confirmed。
@@ -661,10 +663,9 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 外加推导字段：`next_deduction_date`、`total_invested`（只计已确认）、`due_unconfirmed`
 （到期未确认的笔数）、`last_skip_reason`（如海外休市）和 `last_skip_scheduled_date`（对应期次的原定扣款日）。按次数结束的计划另返回 `confirmed_count`（已确认笔数）和 `pending_count`（全部待确认笔数），供卡片展示进度。名额占满或下次实际扣款日超过截止日时，`next_deduction_date` 为空。
 
-**设置**
+**账号偏好与同步状态**
 
-`price_sync_enabled`、`fx_sync_enabled`、`price_synced_at`、`fx_synced_at`、
-`last_sync_failures`（失败清单，可空）。
+偏好接口返回当前账号的四项选择。账本单独返回两项最后成功时间和最近的失败清单，从未同步时返回空时间与空清单。同步状态只读。
 
 **同步结果**
 
@@ -852,3 +853,5 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | v55 | 2026-12-16 | 将共享平台和个人渠道分开，减少重复维护，同时保护用户私有名称及历史交易归属。 |
 | v56 | 2026-12-16 | 独立维护跨账本的市场数据和价格接口，按用户选择同步范围并在写入时修复依赖，避免重复报价或泄露个人持仓。 |
 | v57 | 2026-12-16 | 明确开发阶段按应用初始化的依赖顺序，直接记录定投和快照依据，减少旧库升级与推断逻辑。 |
+| v58 | 2026-12-16 | 明确定投和快照的职责、接口与建表顺序，保证计划、交易和收益记录的归属一致。 |
+| v59 | 2026-12-16 | 将账号偏好与行情任务结果分别建模，避免跨设备编辑与清空账本影响彼此。 |

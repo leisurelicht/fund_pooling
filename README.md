@@ -26,7 +26,10 @@ Django + Vue 3 + PostgreSQL 的全栈项目骨架，使用 **uv** 管理 Python 
 │  ├── /api/auth/   → 登录与会话                                                         │
 │  ├── /api/channels/  → 预置目录、个人渠道及归档管理                                     │
 │  ├── /api/market-data/ → 共享资产、价格与汇率                                          │
-│  ├── /api/portfolio/ → 持仓、交易、定投、快照与按需同步                                 │
+│  ├── /api/sips/      → 定投计划、排期与执行进度                                         │
+│  ├── /api/snapshots/ → 每日快照查询与区间重算                                           │
+│  ├── /api/preferences/ → 账号外观与行情同步开关                                         │
+│  ├── /api/portfolio/ → 持仓、交易、行情同步与任务状态                                   │
 │  ├── /admin/      → Django Admin                                                         │
 │  └── /static/     → WhiteNoise（Vue 资源 + admin 静态文件）                               │
 └───────────────────────────────────────┬──────────────────────────────────────────────────┘
@@ -64,11 +67,14 @@ fund_pooling/
 │   ├── config/                # Django 配置：settings / urls / wsgi / asgi
 │   ├── core/                  # 健康检查、系统信息、SPA 兜底
 │   ├── accounts/              # 登录与会话
+│   ├── preferences/           # 每个账号的主题、涨跌配色和行情同步开关
 │   ├── channels/              # 用户购买渠道及 /api/channels/ 接口
 │   ├── market_data/           # 资产字典、产品规则、交易日历、行情源及共享报价
+│   ├── sips/                  # 定投计划、排期、扣款名额、对账与调度命令
+│   ├── snapshots/             # 日结、区间收益、重算、行情依赖与回补
 │   ├── portfolio/             # 个人账本
 │   │   ├── models/            # 数据模型
-│   │   ├── domain/            # 估值、持仓、定投和快照计算
+│   │   ├── domain/            # 交易重放、持仓和估值
 │   │   ├── quotes/            # 按持仓、定投和快照缺口同步行情
 │   │   ├── transactions/      # 流水查询、录入、确认、转移和撤销
 │   │   ├── views/             # 按业务拆分的接口
@@ -406,15 +412,37 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 `/api/market-data/` 搜索资产和维护手工报价。个人资产详情和按持仓同步仍由 `/api/portfolio/`
 提供。清空单个账本会保留共享行情。Django Admin 可维护资产和公告，价格与汇率仅供核查。
 
+### 定投与快照
+
+[定投](docs/sips/sips-design.md)通过 `/api/sips/` 管理计划。自动扣款和手工补记共用账本中的交易，
+仍从 `/api/portfolio/transactions/` 确认或撤销。调度命令为 `generate_sip_orders`。
+
+[快照](docs/snapshots/snapshots-design.md)通过 `/api/snapshots/` 读取每日结果，设置页通过
+`/api/snapshots/recalculate/` 重算指定区间。`settle_snapshot` 负责日结，行情变更会在同一事务内修复相关快照。
+前端按应用直接引用 `api/sips.ts`、`api/snapshots.ts` 和各自的类型文件。
+
+### 账号偏好和同步记录
+
+[用户偏好](docs/preferences/preferences-design.md)通过 `/api/preferences/` 读取和部分更新。主题、涨跌配色和两个行情同步开关随账号保存。登录同一账号的其他设备在打开页面或切回窗口时读取最新值。
+
+`/api/portfolio/sync-status/` 只读最近的同步时间和失败项。清空账本会删除这份记录，保留账号偏好和共享行情。详见[偏好接口与测试](docs/preferences/preferences-implement.md)。
+
 ### 开发库初始化
 
-当前版本以空 PostgreSQL 数据库为起点。运行 `python manage.py migrate` 或启动 Web 容器后，
-`channels` 和 `market_data` 分别创建渠道目录及 5 张共享市场表，`portfolio` 随后创建
-13 张账本表、外键和定投触发器。每个业务应用只有一份 `0001_initial`。
+当前版本以空 PostgreSQL 数据库为起点。在 `backend/` 运行 `uv run python manage.py migrate` 或启动 Web 容器。
+下列六个业务应用共创建 21 张表，另有账号与 Django 自带应用的表。
 
-**旧开发库需重建或切换到新空库。** 旧库可能已经登记了同名迁移，直接运行 `migrate` 或使用
-`--fake` 都无法把旧表结构变成当前结构。详见[市场数据设计](docs/market-data/market-data-design.md)
-与[初始化和验证](docs/market-data/market-data-implement.md)。
+| 应用 | 表数 | 建表依赖 |
+|---|---:|---|
+| `preferences` | 1 | 仅引用用户，独立于账本和共享市场数据 |
+| `channels` | 2 | 用户，含预置平台初始化 |
+| `market_data` | 5 | 共享市场数据独立安装 |
+| `sips` | 5 | 先建计划、排期和缺汇率记录。交易表就绪后再建扣款名额和对账记录 |
+| `portfolio` | 5 | 交易引用用户、个人渠道、资产和定投计划，状态变更关联原交易和可选的补位交易。同步状态只引用用户 |
+| `snapshots` | 3 | 仅依赖用户和共享市场数据，可独立重建 |
+
+`sips.0001_initial` → `portfolio.0001_initial` → `sips.0002_deduction_history` 的顺序让计划和交易之间的双向引用都有数据库外键约束。完整初始化请执行全部迁移。
+旧开发库应重建或切换到空库，直接跳过同名迁移会留下不一致的表结构。详见[初始化和验证](docs/market-data/market-data-implement.md)。
 
 ## 10. 测试与检查
 

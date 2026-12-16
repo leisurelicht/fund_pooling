@@ -18,7 +18,7 @@
 ## 步 1：定投列表接口
 
 **后端**：
-1. `views/sips.py` 加 `SIPPlanListView`（GET），序列化返回分页列表，含推导字段
+1. `sips/views.py` 加 `SIPPlanListView`（GET），序列化返回分页列表，含推导字段
 2. 每行字段按架构 §5.5：`id`、`asset_code` / `asset_name`、`channel_id` / `channel_name`、`amount`、`frequency`、`deduction_day`、`on_non_trading`、`start_date`、`end_type` / `end_count` / `end_date`、`status`
 3. 推导字段（不落库）：
    - `next_deduction_date`：沿原周期并结合最近恢复日和交易日历推导。计划已暂停或结束、按次数计划名额已占满，或按日期计划的下一实际扣款日晚于截止日时，返回 null
@@ -27,10 +27,10 @@
    - `due_unconfirmed`：该计划生成、仍为 pending 且预计份额确认日早于今天的笔数。预计日期与 04-transactions 步 3 共用同一套产品规则和交易日历。
    - `last_skip_reason`、`last_skip_scheduled_date`：最近一期未执行的原因（如 `overseas_holiday`、`postpone_exceeded`）及该期原定扣款日，无对应期次时均为 null
 4. 默认按 `status` 排序（active 在前），同状态按 `next_deduction_date` 升序
-5. 路由：`/api/portfolio/sip-plans/`（GET）。为补记入口支持按资产、渠道筛选当前用户的计划，筛选在分页前执行，包括匹配的已暂停及已结束计划，以便补录真实的历史扣款。
+5. 路由：`/api/sips/`（GET）。为补记入口支持按资产、渠道筛选当前用户的计划，筛选在分页前执行，包括匹配的已暂停及已结束计划，以便补录真实的历史扣款。
 
 **前端**：
-1. `api/portfolio/sips.ts` 复用 `fetchSipPlans`，支持筛选和分页，返回 `Paginated<SIPPlan>`。计划选择器读取 `results` 并可翻页。
+1. `api/sips.ts` 使用 `fetchSipPlans`，支持筛选和分页，返回 `types/sips.ts` 定义的 `SIPPlansResponse`。计划选择器读取 `results` 并可翻页。
 2. `composables/useSIPPlans.ts` 封装，进入页面时拉取
 3. 布局：卡片网格（minmax 自适应），每张卡片固定四行（见步 2）
 
@@ -88,7 +88,7 @@
 ## 步 3：新建/编辑计划的请求体与浮层
 
 **后端**：
-1. 在 `views/sips.py` 的 `SIPPlanListView.post` 中创建计划，按以下规则校验。
+1. 在 `sips/views.py` 的 `SIPPlanListView.post` 中创建计划，按以下规则校验。
    - `asset_code`：必须存在且 status != liquidated
    - `channel_id`：必须属于当前用户且未归档
    - `amount > 0`
@@ -99,8 +99,8 @@
    - `end_type` in `[unlimited, by_count, by_date]`
    - `end_count`：`end_type=by_count` 时必填、正整数
    - `end_date`：`end_type=by_date` 时必填、不早于 start_date
-2. `views/sips.py` 加 `SIPPlanUpdateView`（PATCH），允许修改：`amount`、`frequency`、`deduction_day`、`on_non_trading`、`end_type` / `end_count` / `end_date`；`asset_code` 与 `channel_id` 不可改（修改需删了重建）
-3. 路由：`/api/portfolio/sip-plans/`（POST）、`/api/portfolio/sip-plans/{id}/`（PATCH）
+2. `sips/views.py` 加 `SIPPlanUpdateView`（PATCH），允许修改：`amount`、`frequency`、`deduction_day`、`on_non_trading`、`end_type` / `end_count` / `end_date`；`asset_code` 与 `channel_id` 不可改（修改需删了重建）
+3. 路由：`/api/sips/`（POST）、`/api/sips/{id}/`（PATCH）
 4. 请求体格式按架构 §5.4.1：`asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`、`on_non_trading`、`start_date`、`end_type`、`end_count` / `end_date`
 
 **前端**：
@@ -115,7 +115,7 @@
    - 起始日（日期选择器）
    - 结束条件（三选一：不限 / 按次数 / 到某日）；按次数时显示次数输入；到某日时显示「截止日（含当天）」日期选择
 3. 编辑时预填已有数据；`asset_code` 与 `channel_id` 只读灰显
-4. 提交时走 `POST /api/portfolio/sip-plans/`（新建）或 `PATCH /api/portfolio/sip-plans/{id}/`（编辑）
+4. 提交时走 `POST /api/sips/`（新建）或 `PATCH /api/sips/{id}/`（编辑）
 5. 成功后关闭浮层并刷新列表
 6. 表单校验：金额 > 0、起始日合理、结束条件字段配套完整；前端校验先行，服务端校验再报错
 
@@ -154,7 +154,7 @@
    - `active`：显示 `[暂停] [修改] [结束]`
    - `paused`：显示 `[恢复] [修改] [结束]`
    - `ended`：只显示状态标签「已结束」，按钮全部隐藏；卡片整体降低不透明度或置灰
-2. 暂停、恢复、结束调用 `PATCH /api/portfolio/sip-plans/{id}/`，body 只传 `{ status: "paused" }` 等
+2. 暂停、恢复、结束调用 `PATCH /api/sips/{id}/`，body 只传 `{ status: "paused" }` 等
 3. 状态胶囊标签：
    - `active`：绿色（或主色）胶囊「● 进行中」
    - `paused`：黄色/橙色胶囊「● 已暂停」

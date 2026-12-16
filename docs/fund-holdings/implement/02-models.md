@@ -16,8 +16,8 @@
 ## 步 1：创建 app 并注册
 
 **后端**：
-1. `market_data` 管理资产、产品规则、价格、汇率和休市日期，`channels` 管理预置与个人渠道，`portfolio` 管理账本。
-2. 核对 `config/settings.py` 的 `INSTALLED_APPS` 已注册三个应用。
+1. `market_data` 管理资产、产品规则、价格、汇率和休市日期，`channels` 管理预置与个人渠道，`preferences` 保存账号外观和同步开关，`portfolio` 记录交易与同步状态，`sips` 管理定投与对账，`snapshots` 管理快照与历史行情依赖。
+2. 核对 `config/settings.py` 的 `INSTALLED_APPS` 已注册上述六个应用。
 
 **前端**：无。
 
@@ -108,7 +108,7 @@
 1. 按架构 §3.7：`user/asset/channel FK`；`amount DECIMAL`；`frequency`（daily/weekly/biweekly/monthly）；`deduction_day`（可空）；`on_non_trading`（postpone/skip，默认 postpone）；`start_date`；`end_type`（unlimited/by_count/by_date）；`end_count/end_date` 可空；`status`（active/paused/ended）；审计字段
 2. 索引：`(user, status)`
 
-定投计划另存可空日期 `last_resumed_on`，仅在从暂停恢复时由服务端写入。首次启用的计划留空，`start_date` 继续用作周期起点。
+定投归属 `sips`。计划、排期版本和缺汇率记录先于交易建表，扣款名额和对账记录在交易建表后创建。`portfolio.TransactionStatusChange` 保存普通流水和定投实扣的状态历史，对账关联具体变更。计划另存可空日期 `last_resumed_on`，仅在从暂停恢复时由服务端写入。首次启用的计划留空，`start_date` 继续用作周期起点。
 
 **前端**：无。
 
@@ -116,23 +116,24 @@
 
 ---
 
-## 步 8：DailySnapshot、UserSettings、TradingHoliday
+## 步 8：DailySnapshot、UserPreferences、QuoteSyncState、TradingHoliday
 
 **后端**：
-1. `DailySnapshot`：`user FK`；`date`；7 个 CNY 金额字段 + `daily_gain_pct`、`missing_price`、`missing_fx`、`daily_gain_reason`；约束 `(user, date)` 唯一
-2. `UserSettings`：`user OneToOne`；`price_sync_enabled BOOL`、`fx_sync_enabled BOOL`、`price_synced_at/fx_synced_at` 可空、`last_sync_failures JSON` 可空
-3. `TradingHoliday`：`date UNIQUE`、`name`，保留手工维护的日期。自动排期仍按交易日历与交易所公告判断，当前不读取该表
+1. `snapshots.DailySnapshot`：`user FK`；`date`；7 个 CNY 金额字段 + `daily_gain_pct`、`missing_price`、`missing_fx`、`daily_gain_reason`；约束 `(user, date)` 唯一
+2. `preferences.UserPreferences` 每位用户至多一条，存储价格和汇率同步开关、主题及涨跌配色。主题有数据库取值约束。
+3. `portfolio.QuoteSyncState` 每位用户至多一条，独立保存上次成功的价格和汇率同步时间以及最近失败清单。时间可空，清单默认为空数组。
+4. `market_data.TradingHoliday`：`date UNIQUE`、`name`，保留手工维护的日期。自动排期仍按交易日历与交易所公告判断，当前不读取该表
 
 **前端**：无。
 
-**验证**：三张表可建可查。
+四张表均应可建可查。仅读取偏好与同步状态时，两张表均不应生成默认记录。
 
 ---
 
 ## 步 9：Admin 注册
 
 **后端**：
-1. `market_data/admin.py`、`channels/admin.py`、`portfolio/admin.py` 分别注册各自的模型，每张表 `list_display` 包含关键字段，`list_filter` 按用户/资产/状态/类型，`search_fields` 按名称/代码
+1. `market_data`、`channels`、`preferences`、`portfolio`、`sips` 和 `snapshots` 各自注册后台管理。行情同步状态只读。定投和快照的内部历史、行情依赖由业务流程维护。
 2. 交易列表默认按 `trade_date` 倒序
 3. Asset 的 `type`/`currency`/`market` 用下拉
 
@@ -156,11 +157,11 @@
 
 ## 新增模型需求
 
-以下模型包含在市场数据和账本的初始迁移中。交易确认接口在 04 步 3 接入，快照行情依赖的写入与回补在 02.5 步 5 接入。
+以下模型包含在各自应用的初始迁移中。交易确认接口在 04 步 3 接入，快照行情依赖的写入与回补在 02.5 步 5 接入。
 
 - **产品规则**　支持可选的产品截止时间、确认周期与开放日历。为净值和收盘价分别提供适用的应公布日期规则，包含产品正常披露时差。优先使用产品专属规则，缺少时使用产品类型与市场默认值。通过已有 Asset 后台维护专属规则，按生效日期选用，并保留公告依据。变更后按历史日期重放仍取当时的规则。接入样本时分别核对确认周期和披露日历；初期可用已核实的规则维护样本产品。
 - **场外有效申请日**　交易增加可空的 `effective_application_date`。保留既有实扣日和实际确认日，没有可核实的 T 时留空。
 - **延期赎回余量取消**　延期余量单独取消时，保存关联原申请的唯一结案记录，含平台取消日、释放份额、请求幂等键。每张成交回单仍须有正成交份额。回放历史占用时按取消日释放，原成交日期及净款始终从成交回单读取。
 - **快照待补行情**　为需要补行情的快照记录缺少的资产、价格类型与价格所属日，或币种对与汇率日期。价格暂用旧值也保留依赖，直到重算取得应有价格。区分当日估值缺口与仅前序估值待补导致的收益缺口，供 02.5 步 5 定位回补范围。日结时保存估值依据和逐日收支，补价时按已记录的依赖查找快照。
 
-**迁移验收**　独立安装市场数据可直接维护共享资产。完整安装后，交易、定投与快照价格依赖直接指向共享资产，交易和定投引用个人渠道。卸载账本会移除其定投触发器，保留共享资产和个人渠道。重新安装后，计划排期和产品市场变更均可记录。
+**迁移验收**　独立安装市场数据可直接维护共享资产。完整安装后，交易、定投与快照价格依赖直接指向共享资产，交易和定投引用个人渠道。回退定投初始迁移会先回退依赖它的账本和扣款历史，再移除定投触发器，保留共享资产和个人渠道。重新安装后，计划排期和产品市场变更均可记录。单独回退和重装快照应用时，交易、账号偏好及同步状态保持不变。独立重装偏好应用时，账本最近的同步结果仍可查。

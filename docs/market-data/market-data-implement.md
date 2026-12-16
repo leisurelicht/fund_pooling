@@ -8,9 +8,12 @@
 | `backend/market_data/calendar.py`、`services/disclosure.py` | 开市日、时区、披露日期及缺口 |
 | `backend/market_data/providers/` | 获取及校验基金净值、未复权收盘价和外汇参考价 |
 | `backend/market_data/services/quotes.py` | 调用 `store_quotes`、`delete_manual_price`、`delete_manual_rate` 时先取得事务锁，统一检查来源和保存报价 |
+| `backend/preferences/` | 管理每个账号的价格、汇率同步开关和外观 |
 | `backend/portfolio/quotes/sync.py` | 选取当前用户的持仓、定投和快照缺口，记录同步结果 |
-| `backend/portfolio/apps.py`、`domain/snapshots.py` | 应用启动时订阅 `quotes_changed`。`repair_changed_quotes` 在报价写入后、事务提交前根据快照依赖修复估值和收益 |
-| `frontend/src/api/marketData.ts`、`frontend/src/types/marketData.ts` | 行情接口及类型。资产详情、同步开关与同步结果仍归账本 |
+| `backend/sips/deductions.py` | 返回美元定投的备汇日期及缺汇率的历史实扣日 |
+| `backend/snapshots/quote_gaps.py` | 查询快照中仍待补齐的价格、汇率日期及估值依据 |
+| `backend/snapshots/apps.py`、`backend/snapshots/repairs.py` | 应用启动时订阅 `quotes_changed`。`repair_changed_quotes` 在报价写入后、事务提交前根据快照依赖修复估值和收益 |
+| `frontend/src/api/marketData.ts`、`frontend/src/types/marketData.ts` | 行情接口及类型。资产详情与同步结果归账本，开关由 `api/preferences.ts` 维护 |
 
 价格与汇率在 Django Admin 中只读，手工写入从行情页面进入。新增来源或批量导入也应使用统一写入入口，避免直接更新报价而遗漏快照依赖。涉及账户锁的操作先取得市场数据锁，沿用日结和区间重算的加锁顺序。
 
@@ -26,26 +29,32 @@
 | `/api/market-data/price-list/?code=…` | GET 区间内各类报价，包含参考净值 |
 | `/api/market-data/fx-rates/` | GET 汇率列表，POST 手工汇率，DELETE 删除手工汇率 |
 | `/api/portfolio/assets/{code}/`、`/api/portfolio/asset-detail/?code=…` | GET 当前用户的资产详情 |
+| `/api/preferences/` | GET 读取行情开关和外观，PATCH 部分更新。详见[用户偏好](../preferences/preferences-implement.md) |
+| `/api/portfolio/sync-status/` | GET 读取最近成功时间与失败清单 |
 | `/api/portfolio/assets/sync/` | POST 按当前用户设置同步。GET 仍可查询代码为 `sync` 的资产详情 |
 
 两种价格查询都使用 `from`、`to`，曲线可选 `kind`。手工删除自动行情返回 409。
 
 ## 空库初始化
 
-本项目处于开发阶段。三个业务应用各维护一份初始迁移。新环境使用空 PostgreSQL 数据库。在 `backend/` 执行 `uv run python manage.py migrate`，或启动会自动迁移的 Web 容器。
+本项目处于开发阶段。六个业务应用共维护七份建表迁移，定投分两步安装。新环境使用空 PostgreSQL 数据库。在 `backend/` 执行 `uv run python manage.py migrate`，或启动会自动迁移的 Web 容器。
 
 | 迁移 | 前置条件 | 直接创建的对象 |
 |---|---|---|
+| `preferences.0001_initial` | 用户模型 | 账号偏好，独立于账本同步状态 |
 | `market_data.0001_initial` | 无 | 资产、产品规则、价格、汇率、休市日共 5 张表。产品规则、价格引用共享资产 |
 | `channels.0001_initial` | 用户模型 | 平台目录与个人渠道共 2 张表，按预置名单初始化公共平台 |
-| `portfolio.0001_initial` | 用户模型、渠道和市场数据 | 13 张账本表。交易、定投和价格依赖引用 `market_data_asset`，交易和定投引用 `channels_userchannel`。安装计划变更和资产市场或状态变更触发器 |
+| `sips.0001_initial` | 用户、渠道和市场数据 | 计划、排期和缺汇率记录。安装计划与资产变更触发器及其函数 |
+| `portfolio.0001_initial` | 用户、渠道、市场数据和定投计划 | 交易、交易状态变更、赎回回单、余量取消和行情同步状态。交易直接关联计划、个人渠道和共享资产 |
+| `sips.0002_deduction_history` | 定投计划与交易 | 扣款名额和对账记录，关联交易和交易状态变更 |
+| `snapshots.0001_initial` | 用户和市场数据 | 每日快照以及价格、汇率依赖。价格依赖关联共享资产 |
 
-市场数据和渠道可以分别安装。卸载账本时先移除两个定投触发器和三个相关函数，再移除账本表。独立市场表仍可正常读写。重新创建账本会重新安装触发器。
+完整初始化按依赖关系执行全部迁移，共 21 张业务表、27 处外键。定投拆成两步以保证交易与计划间的外键能直接建立。快照表可独立安装，行情回补由快照应用注册。两个排期触发器都由定投应用安装，回退其初始迁移时会先移除触发器和三个函数，再移除计划表。共享市场数据可以独立读写。
 
-已有旧版应用迁移记录的开发环境应切换到空库或重建。当前版本没有跨版本升级路径，不能通过跳过迁移或伪造应用状态完成切换。卸载账本会删除个人交易和定投，验证时使用独立测试库。
+开发库使用新空库或重建。直接复用已登记旧迁移的库会导致模型与实际表结构不一致。卸载定投会连带回退依赖它的交易表，涉及回退的验证只在独立测试库执行。
 
 ## 验证
 
 1. 在 `backend/` 运行 `uv run python manage.py makemigrations --check --dry-run` 和 `uv run python manage.py migrate --plan`。用 `uv run python manage.py sqlmigrate market_data 0001` 核对共享表的创建语句。
-2. 执行 `uv run python manage.py test channels.tests.test_migration market_data portfolio.tests.test_migration portfolio.tests.test_quote_sync portfolio.tests.test_snapshot_dependencies portfolio.tests.test_snapshot_quotes`。测试核对真实外键、触发器、卸载和重新安装顺序、按账本回补行情与事务回滚。
+2. 执行 `uv run python manage.py test preferences channels.tests.test_migration market_data portfolio.tests.test_sync_status portfolio.tests.test_migration portfolio.tests.test_quote_sync sips.tests.test_migration snapshots.tests.test_migration snapshots.tests.test_dependencies snapshots.tests.test_quotes snapshots.tests.test_recalculate`。测试核对真实外键、触发器、卸载和重新安装顺序、按账本回补行情与事务回滚。
 3. 在根目录运行 `make lint`，在 `frontend/` 运行 `npm test` 和 `npm run build`，核对资产搜索、特殊代码、价格与汇率请求，以及个人详情和同步路由。
