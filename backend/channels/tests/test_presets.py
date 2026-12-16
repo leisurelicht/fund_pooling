@@ -14,8 +14,9 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import Channel, UserChannel
+from market_data.models import Asset
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Asset, SIPPlan, Transaction
+from portfolio.models import DailySnapshot, SIPPlan, Transaction
 
 
 class PresetTests(TestCase):
@@ -257,8 +258,12 @@ class PresetTests(TestCase):
         """演示账本可重复生成，复用个人配置，不将私有名称发布到目录。"""
         platform, _ = Channel.objects.get_or_create(name="南方基金", defaults={"type": "direct"})
         mine = UserChannel.objects.create(user=self.owner, preset=platform, name="我的南方")
-        for _ in range(2):
-            call_command("seed_demo_holdings", username=self.owner.username, stdout=StringIO())
+        for reset in (False, False, True):
+            call_command(
+                "seed_demo_holdings", username=self.owner.username, reset=reset, stdout=StringIO()
+            )
+            snapshot = DailySnapshot.objects.get(user=self.owner)
+            self.assertIn(snapshot.date.isoformat(), snapshot.return_inputs)
         self.assertEqual(self.owner.channels.count(), 4)
         self.assertTrue(mine.transactions.exists())
         self.assertTrue(self.owner.channels.get(is_default=True))

@@ -28,7 +28,7 @@ class ChannelMigrationTests(TransactionTestCase):
         self.assertNotIn(UserChannel._meta.db_table, tables)
 
         MigrationExecutor(connection).migrate([("channels", "0001_initial")])
-        self.assertEqual(Channel.objects.count(), 16)
+        self.assertEqual(Channel.objects.count(), len(PRESETS))
         self.assertEqual(tuple(Channel.objects.order_by("pk").values_list("name", "type")), PRESETS)
         self.assertFalse(UserChannel.objects.exists())
 
