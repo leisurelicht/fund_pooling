@@ -30,8 +30,9 @@ from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
+from market_data.calendar import SHANGHAI
 from portfolio.domain.snapshots import settle_day
-from portfolio.domain.valuation import SHANGHAI, settlement_cutoff
+from portfolio.domain.valuation import settlement_cutoff
 from portfolio.quotes.sync import sync_quotes
 
 

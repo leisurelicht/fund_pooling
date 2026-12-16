@@ -13,7 +13,8 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import UserChannel
-from portfolio.models import Asset, SIPPlan, Transaction
+from market_data.models import Asset
+from portfolio.models import SIPPlan, Transaction
 
 
 class PlanWriteTests(TestCase):

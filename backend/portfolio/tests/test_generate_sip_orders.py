@@ -19,19 +19,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.locks import lock_user
+from market_data.calendar import SHANGHAI, Calendar
+from market_data.models import Asset, AssetRule, FxRate
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.sip_quota import assign_slot
 from portfolio.domain.sips import DueDeduction
-from portfolio.domain.valuation import SHANGHAI, Calendar
-from portfolio.models import (
-    Asset,
-    AssetRule,
-    FxRate,
-    SIPPlan,
-    SIPStatusChange,
-    Transaction,
-    UserSettings,
-)
+from portfolio.models import SIPPlan, SIPStatusChange, Transaction, UserSettings
 from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
@@ -313,7 +306,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         )
         previous = self.mon - timedelta(days=3)
         with patch(
-            "portfolio.quotes.sources.usd_cny_rates", return_value={previous: Decimal(7)}
+            "market_data.providers.sources.usd_cny_rates", return_value={previous: Decimal(7)}
         ) as rates:
             call_command("settle_snapshot", "--sync", "--date", str(previous), stdout=StringIO())
             rates.assert_called_once_with({previous})
@@ -333,7 +326,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.plan.fx_skips.get().amount, 500)
         settings = UserSettings.objects.create(user=self.user, fx_sync_enabled=False)
         with patch(
-            "portfolio.quotes.sources.usd_cny_rates",
+            "market_data.providers.sources.usd_cny_rates",
             return_value={self.mon: Decimal(7), self.tue: Decimal(8)},
         ) as rates:
             call_command("settle_snapshot", "--sync", "--date", str(self.tue), stdout=StringIO())
@@ -350,8 +343,8 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         run_day(following)
         self.assertEqual(self.plan.transactions.get(trade_date=following).amount, 800)
 
-    def test_legacy_fx_skip_and_daily_card(self) -> None:
-        """A daily miss is visible and legacy skips without an amount use the plan amount."""
+    def test_daily_fx_skip_uses_saved_amount(self) -> None:
+        """Show a missed daily deduction and use its original amount after a plan edit."""
         self.asset.currency = "USD"
         self.asset.save(update_fields=["currency"])
         self.plan = SIPPlan.objects.create(
@@ -367,7 +360,9 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         self.assertTrue(row["show_last_skip"])
         self.assertEqual(row["last_skip_reason"], "fx_unavailable")
         self.assertEqual(row["next_deduction_date"], str(self.wed))
-        self.plan.fx_skips.update(amount=None)
+        self.assertEqual(self.plan.fx_skips.get().amount, 300)
+        self.plan.amount = 450
+        self.plan.save(update_fields=["amount"])
         FxRate.objects.create(base="USD", quote="CNY", date=self.tue, rate=7)
         run_day(self.tue)
         self.assertEqual(self.plan.transactions.get().amount, 300)
@@ -1129,8 +1124,8 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
             run_day(date(2026, 12, 14))
             self.assertEqual(before.transactions.filter(status="pending").count(), 1)
 
-    def test_unnumbered_old_releases_are_adopted_on_their_own_dates(self) -> None:
-        """Two old voids share candidate vacancy IDs. Only the earlier void can supply C."""
+    def test_releases_become_available_on_their_own_dates(self) -> None:
+        """A later cancellation cannot supply the earlier scheduled payment."""
         plan = self.november_plan(2)
         originals = []
         for paid, voided in [
@@ -1145,7 +1140,10 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
                 return_value=datetime.combine(voided, time(12), SHANGHAI),
             ):
                 event = SIPStatusChange.objects.create(
-                    transaction=old, previous_status="pending", new_status="voided"
+                    transaction=old,
+                    previous_status="pending",
+                    new_status="voided",
+                    quota_slot=uuid4(),
                 )
             originals.append((old, event))
         run_day(self.mon)

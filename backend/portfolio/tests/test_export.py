@@ -14,7 +14,8 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
-from portfolio.models import Asset, RedemptionReceipt, Transaction
+from market_data.models import Asset
+from portfolio.models import RedemptionReceipt, Transaction
 from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
@@ -153,6 +154,7 @@ class ExportTests(ConfirmationBook, TestCase):
         sale = self.order("sell", shares=80, amount=999, fee=10, nav=10)
         first = RedemptionReceipt.objects.create(
             transaction=sale,
+            result_version=sale.updated_at,
             client_request_id=uuid4(),
             confirm_date=self.tue,
             shares=50,
@@ -172,6 +174,7 @@ class ExportTests(ConfirmationBook, TestCase):
         self.assertEqual(outcome(), ["pending", "80.0000", "400.01", "8.0001", "0.00", "400.00"])
         second = RedemptionReceipt.objects.create(
             transaction=sale,
+            result_version=sale.updated_at,
             client_request_id=uuid4(),
             confirm_date=self.thu,
             shares=30,

@@ -1,4 +1,4 @@
-"""持仓域的测试：交易日历与持仓重放。"""
+"""持仓重放与账户快照结算。"""
 
 import datetime as dt
 from decimal import Decimal
@@ -6,77 +6,13 @@ from typing import Any
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 
 from channels.models import UserChannel
-from portfolio.domain import CalendarExpiredError, is_trading_day
+from market_data.models import Asset, AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions
 from portfolio.management.commands.settle_snapshot import Command
-from portfolio.models import Asset, AssetPrice, DailySnapshot, FxRate, Transaction
-
-
-class TradingDayTests(SimpleTestCase):
-    """交易日历：CN 走数据包，US 按 NYSE 规则。"""
-
-    def test_weekend_is_not_trading_day(self) -> None:
-        """周六 / 周日两个市场都休市。"""
-        for date in (dt.date(2026, 4, 4), dt.date(2026, 4, 5)):
-            with self.subTest(date=date):
-                self.assertFalse(is_trading_day("CN", date))
-                self.assertFalse(is_trading_day("US", date))
-
-    def test_cn_holiday_and_workday(self) -> None:
-        """元旦休市，节后第一个工作日开市。"""
-        self.assertFalse(is_trading_day("CN", dt.date(2026, 1, 1)))
-        self.assertTrue(is_trading_day("CN", dt.date(2026, 1, 5)))
-
-    def test_us_holidays(self) -> None:
-        """独立日观察日、感恩节、Good Friday 都休市。"""
-        cases = {
-            dt.date(2026, 7, 3): "独立日观察日",
-            dt.date(2026, 11, 26): "感恩节",
-            dt.date(2026, 4, 3): "Good Friday",
-        }
-        for date, label in cases.items():
-            with self.subTest(holiday=label):
-                self.assertFalse(is_trading_day("US", date))
-
-    def test_us_regular_weekday(self) -> None:
-        """普通工作日开市（Good Friday 前一天）。"""
-        self.assertTrue(is_trading_day("US", dt.date(2026, 4, 2)))
-
-    def test_unknown_market_falls_back_to_cn(self) -> None:
-        """未知市场按 CN 规则处理。"""
-        self.assertFalse(is_trading_day("XX", dt.date(2026, 1, 1)))
-
-    def test_expired_calendar_raises(self) -> None:
-        """数据包不覆盖的年份必须明确失败，不能当交易日。"""
-        with self.assertRaises(CalendarExpiredError):
-            is_trading_day("CN", dt.date(2099, 1, 5))
-
-    def test_coverage_and_weekday_fallback(self) -> None:
-        """2027 年合法假日与周末补班仍休市；2028 年周末和工作日均报告降级。"""
-        for iso, expected in (
-            ("2027-02-05", (False, False)),
-            ("2027-02-14", (False, False)),
-            ("2027-02-15", (True, False)),
-            ("2027-12-31", (True, False)),
-            ("2028-01-01", (False, True)),
-            ("2028-01-02", (False, True)),
-            ("2028-01-03", (True, True)),
-        ):
-            with self.subTest(iso=iso):
-                self.assertEqual(
-                    is_trading_day("CN", dt.date.fromisoformat(iso), with_status=True), expected
-                )
-        holiday = dt.date(2028, 1, 17)  # NYSE 的 MLK Day 不受国内日历降级影响。
-        self.assertEqual(is_trading_day("CN", holiday, with_status=True), (True, True))
-        self.assertEqual(is_trading_day("US", holiday, with_status=True), (False, False))
-
-
-# ---------------------------------------------------------------------------
-# 持仓重放测试
-# ---------------------------------------------------------------------------
+from portfolio.models import DailySnapshot, Transaction
 
 
 class PositionReplayTests(TestCase):

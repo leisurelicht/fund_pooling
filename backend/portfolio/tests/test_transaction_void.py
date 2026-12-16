@@ -8,22 +8,15 @@ from typing import Any
 from uuid import uuid4
 
 from django.contrib.auth.models import User
-from django.db import connection, connections
-from django.db.migrations.executor import MigrationExecutor
+from django.db import connections
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from market_data.models import AssetPrice
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.snapshots import settle_day
-from portfolio.models import (
-    AssetPrice,
-    DailySnapshot,
-    SIPPlan,
-    SIPReconciliation,
-    SIPStatusChange,
-    Transaction,
-)
+from portfolio.models import DailySnapshot, SIPPlan, SIPReconciliation, Transaction
 from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
@@ -54,14 +47,14 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
                 trade_date=self.mon - timedelta(days=n + 1),
             )
 
-    def debit(self, day: date) -> Transaction:
+    def debit(self, day: date, *, amount: int = 500) -> Transaction:
         """Post an actual platform debit through the normal plan-linked entry flow."""
         response = self.client.post(
             reverse("portfolio:transaction-create"),
             {
                 "type": "buy",
                 "venue": "otc",
-                "amount": 500,
+                "amount": amount,
                 "trade_date": str(day),
                 "sip_plan_id": self.plan.pk,
                 "asset_code": self.asset.code,
@@ -465,35 +458,23 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(a.status_changes.get(pk=aid).replacement_id, c.pk)
         self.assertEqual(b.status_changes.get(pk=bid).replacement_id, a.pk)
 
-    def test_ambiguous_legacy_debits_require_explicit_counterpart(self) -> None:
-        """Imported activity has no slot ID; expose only the plan's newly booked candidates."""
-        self.plan.transactions.filter(trade_date=self.mon - timedelta(days=11)).delete()
-        original = self.order("buy", amount=500, source="sip", sip_plan=self.plan, status="voided")
-        change = SIPStatusChange.objects.create(
-            transaction=original, previous_status="pending", new_status="voided"
-        )
-        candidates = [
-            self.order("buy", amount=500, source="sip", sip_plan=self.plan, trade_date=day)
-            for day in (self.tue, self.thu)
-        ]
-        result = self.action(original, "restore", void_id=change.pk)
+    def test_unlimited_release_does_not_identify_a_later_counted_payment(self) -> None:
+        """Changing a plan's target does not make an unrelated payment a replacement."""
+        self.plan.end_type = "unlimited"
+        self.plan.end_count = None
+        self.plan.save()
+        original = self.debit(self.mon)
+        void_id = self.action(original, "void").json()["restorable_void_id"]
+        self.assertIsNone(original.status_changes.get(pk=void_id).quota_slot)
+        self.plan.end_type = "by_count"
+        self.plan.end_count = 12
+        self.plan.save()
+        self.debit(self.tue)
+        result = self.action(original, "restore", void_id=void_id)
         self.assertEqual(result.status_code, 409)
-        review = result.json()
-        self.assertIsNone(review["replacement"])
-        self.assertEqual([c["id"] for c in review["candidates"]], [tx.pk for tx in candidates])
-        self.assertTrue(review["can_reconcile"])
-        chosen = review["candidates"][1]
-        data = dict(
-            void_id=change.pk,
-            original_version=review["original"]["version"],
-            replacement_id=chosen["id"],
-            replacement_version=chosen["version"],
-            decision="original_only",
-            client_request_id=str(uuid4()),
-        )
-        self.assertEqual(self.action(original, "restore", **data).status_code, 200)
-        self.assertEqual(SIPReconciliation.objects.get().reviewed_replacement_id, candidates[1].pk)
-        self.assertEqual(self.plan.transactions.filter(status="pending").count(), 2)
+        self.assertIsNone(result.json()["replacement"])
+        self.assertEqual(result.json()["candidates"], [])
+        self.assertFalse(result.json()["can_reconcile"])
 
     def test_verified_overage_requires_fresh_review_after_another_void(self) -> None:
         """Both roles can be voided again; only explicit fresh consent returns the count to 13."""
@@ -528,90 +509,6 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(
             self.action(a, "restore", **(req | {"decision": "replacement_only"})).status_code, 200
         )
-
-    def legacy_debit(self, day: date, *, status: str = "pending", amount: int = 500) -> Transaction:
-        """Import an older debit before the plan has durable slot identities."""
-        return self.order(
-            "buy", amount=amount, source="sip", sip_plan=self.plan, trade_date=day, status=status
-        )
-
-    def old_void(self, order: Transaction) -> SIPStatusChange:
-        """Store the old proof of a pending-to-void transition."""
-        Transaction.objects.filter(pk=order.pk).update(status="voided")
-        return SIPStatusChange.objects.create(
-            transaction=order, previous_status="pending", new_status="voided"
-        )
-
-    def test_mixed_legacy_and_current_releases_reconcile_independently(self) -> None:
-        """The old full book paired A with B before X ever released the slot now held by Y."""
-        self.plan.end_count = 13
-        self.plan.save(update_fields=["end_count"])
-        x = self.legacy_debit(self.mon, amount=200)
-        a = self.legacy_debit(self.tue, amount=300)
-        va = self.old_void(a)
-        b = self.legacy_debit(self.wed, amount=400)
-        self.check_live_occupant(a, va.pk, b)
-        vx = self.action(x, "void").json()["restorable_void_id"]
-        y = self.debit(self.thu)
-        for original, release, replacement in [(a, va.pk, b), (x, vx, y)]:
-            req = self.check_live_occupant(original, release, replacement)
-            self.assertEqual(
-                self.action(
-                    original, "restore", **(req | {"decision": "original_only"})
-                ).status_code,
-                200,
-            )
-            self.assertEqual(
-                SIPReconciliation.objects.get(change_id=release).reviewed_replacement_id,
-                replacement.pk,
-            )
-        self.assertEqual(load_ledger(self.user, self.fri).in_transit, 500)
-        self.assertEqual(self.plan.transactions.filter(status="pending").count(), 2)
-
-    def test_legacy_restored_occupant_was_once_a_replacement(self) -> None:
-        """B's previous occupancy does not suppress its later documented restoration."""
-        x = self.legacy_debit(self.mon)
-        vx = self.old_void(x)
-        b = self.legacy_debit(self.tue)
-        vx.replacement = b
-        vx.save(update_fields=["replacement"])
-        vb = self.old_void(b)
-        a = self.legacy_debit(self.wed)
-        vb.replacement = a
-        vb.save(update_fields=["replacement"])
-        va = self.old_void(a)
-        self.plan.transactions.filter(pk=b.pk).update(status="pending")
-        SIPStatusChange.objects.create(
-            transaction=b, previous_status="voided", new_status="pending"
-        )
-        req = self.check_live_occupant(a, va.pk, b)
-        self.assertEqual(
-            self.action(a, "restore", **(req | {"decision": "replacement_only"})).status_code, 200
-        )
-        self.assertEqual(
-            a.status_changes.get(pk=va.pk).reconciliation.reviewed_replacement_id, b.pk
-        )
-
-    def test_contemporaneous_legacy_debits_cannot_claim_one_slot_twice(self) -> None:
-        """After resolving one ambiguous old pair, keep the other open slot for the other debit."""
-        self.plan.end_count = 13
-        self.plan.save(update_fields=["end_count"])
-        a = self.legacy_debit(self.mon)
-        x = self.legacy_debit(self.tue)
-        va, vx = self.old_void(a), self.old_void(x)
-        b, y = self.legacy_debit(self.wed), self.legacy_debit(self.thu)
-        preview = self.action(a, "restore", void_id=va.pk).json()
-        self.assertEqual([tx["id"] for tx in preview["candidates"]], [b.pk, y.pk])
-        req = dict(
-            void_id=va.pk,
-            replacement_id=b.pk,
-            original_version=preview["original"]["version"],
-            replacement_version=preview["candidates"][0]["version"],
-            decision="both",
-            client_request_id=str(uuid4()),
-        )
-        self.assertEqual(self.action(a, "restore", **req).status_code, 200)
-        self.check_live_occupant(x, vx.pk, y)
 
     def swapped_pair(self) -> tuple[Transaction, Transaction]:
         """A/C were verified together, and B subsequently took C's slot."""
@@ -744,61 +641,14 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
             release = self.action(order, "void").json()["restorable_void_id"]
             self.review_partners(order, release, [partner], "both")
 
-    def migrated_paid_chain(self) -> tuple[Transaction, Transaction, Transaction, int]:
-        """Create B→A→C and the A/C two-payment statement using only 0008 tables."""
-        old = [("portfolio", "0008_receipt_request_fingerprint")]
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-        executor.migrate(old)
-        apps = executor.loader.project_state(old).apps
-        old_order = apps.get_model("portfolio", "Transaction")
-        change = apps.get_model("portfolio", "SIPStatusChange")
-        statement = apps.get_model("portfolio", "SIPReconciliation")
-
-        def paid(day: date, amount: int) -> Any:
-            return old_order.objects.create(
-                user_id=self.user.pk,
-                asset_id=self.asset.pk,
-                channel_id=self.bank.pk,
-                sip_plan_id=self.plan.pk,
-                source="sip",
-                type="buy",
-                venue="otc",
-                status="pending",
-                trade_date=day,
-                amount=amount,
-            )
-
-        def transition(row: Any, initial: str, final: str) -> Any:
-            old_order.objects.filter(pk=row.pk).update(status=final)
-            return change.objects.create(
-                transaction_id=row.pk, previous_status=initial, new_status=final
-            )
-
-        try:
-            b = paid(self.mon, 300)
-            vb = transition(b, "pending", "voided")
-            a = paid(self.tue, 400)
-            vb.replacement_id = a.pk
-            vb.save(update_fields=["replacement"])
-            va = transition(a, "pending", "voided")
-            c = paid(self.wed, 500)
-            va.replacement_id = c.pk
-            va.save(update_fields=["replacement"])
-            transition(a, "voided", "pending")
-            statement.objects.create(change_id=va.pk, decision="both", client_request_id=uuid4())
-        finally:
-            MigrationExecutor(connection).migrate(latest)
-        return (
-            Transaction.objects.get(pk=a.pk),
-            Transaction.objects.get(pk=b.pk),
-            Transaction.objects.get(pk=c.pk),
-            vb.pk,
-        )
-
-    def check_migrated_statement(self, *, preview: bool) -> None:
-        """Reverify C/A, reject a forged A choice, and settle B against the actual C."""
-        a, b, c, vb = self.migrated_paid_chain()
+    def check_paid_chain(self, *, preview: bool) -> None:
+        """Trace B → A → C through real bookings, verifying the two independent debits A/C."""
+        b = self.debit(self.mon, amount=300)
+        vb = self.action(b, "void").json()["restorable_void_id"]
+        a = self.debit(self.tue, amount=400)
+        va = self.action(a, "void").json()["restorable_void_id"]
+        c = self.debit(self.wed, amount=500)
+        self.review_partners(a, va, [c], "both")
         prior = SIPReconciliation.objects.get()
         before = dict(self.plan.slots.values_list("transaction_id", "slot"))
         self.assertEqual(before, {a.pk: prior.original_slot, c.pk: prior.replacement_slot})
@@ -824,88 +674,13 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         )
         self.assertEqual(actual, [("pending", 300), ("pending", 400), ("voided", 500)])
 
-    def test_0008_verified_payments_after_open_review(self) -> None:
-        """A prior conflict preview and closing it preserve the same migrated counterpart."""
-        self.check_migrated_statement(preview=True)
+    def test_verified_payments_after_open_review(self) -> None:
+        """A prior conflict preview and closing it preserve the same paid counterpart."""
+        self.check_paid_chain(preview=True)
 
-    def test_0008_verified_payments_before_any_preview(self) -> None:
-        """The first mutation retains the migrated pair without relying on a client preflight."""
-        self.check_migrated_statement(preview=False)
-
-    def test_old_statement_follows_explicit_edges_up_to_the_statement_time(self) -> None:
-        """A→B→C predates A's statement; the paid party was C and the first link stays B."""
-        a = self.legacy_debit(self.mon)
-        va = self.old_void(a)
-        b = self.legacy_debit(self.tue)
-        va.replacement = b
-        va.save(update_fields=["replacement"])
-        vb = self.old_void(b)
-        c = self.legacy_debit(self.wed)
-        vb.replacement = c
-        vb.save(update_fields=["replacement"])
-        self.plan.transactions.filter(pk=a.pk).update(status="pending")
-        SIPStatusChange.objects.create(
-            transaction=a, previous_status="voided", new_status="pending"
-        )
-        audit = SIPReconciliation.objects.create(
-            change=va, decision="both", client_request_id=uuid4()
-        )
-        vc = self.action(c, "void").json()["restorable_void_id"]
-        self.review_partners(c, vc, [a], "both")
-        audit.refresh_from_db()
-        self.assertEqual(audit.reviewed_replacement_id, c.pk)
-        self.assertEqual(audit.change.replacement_id, b.pk)
-        self.check_live_occupant(b, vb.pk, c)
-
-    def test_old_statement_follows_a_proven_later_replacement(self) -> None:
-        """A/C were reviewed, then D explicitly took C's place before the upgrade."""
-        a = self.legacy_debit(self.mon)
-        va = self.old_void(a)
-        c = self.legacy_debit(self.tue)
-        va.replacement = c
-        va.save(update_fields=["replacement"])
-        self.plan.transactions.filter(pk=a.pk).update(status="pending")
-        SIPStatusChange.objects.create(
-            transaction=a, previous_status="voided", new_status="pending"
-        )
-        audit = SIPReconciliation.objects.create(
-            change=va, decision="both", client_request_id=uuid4()
-        )
-        vc = self.old_void(c)
-        d = self.legacy_debit(self.wed)
-        vc.replacement = d
-        vc.save(update_fields=["replacement"])
-        latest = self.action(a, "void").json()["restorable_void_id"]
-        self.review_partners(a, latest, [d], "both")
-        audit.refresh_from_db()
-        self.assertEqual(audit.reviewed_replacement_id, c.pk)
-        self.assertEqual(audit.replacement_slot, d.installment_slot.slot)
-
-    def test_old_statement_does_not_identify_a_later_unproven_period(self) -> None:
-        """A later restoration of the same ID cannot prove where its first paid place went."""
-        a = self.legacy_debit(self.mon)
-        va = self.old_void(a)
-        c = self.legacy_debit(self.tue)
-        va.replacement = c
-        va.save(update_fields=["replacement"])
-        self.plan.transactions.filter(pk=a.pk).update(status="pending")
-        SIPStatusChange.objects.create(
-            transaction=a, previous_status="voided", new_status="pending"
-        )
-        audit = SIPReconciliation.objects.create(
-            change=va, decision="both", client_request_id=uuid4()
-        )
-        self.old_void(c)
-        self.plan.transactions.filter(pk=c.pk).update(status="pending")
-        SIPStatusChange.objects.create(
-            transaction=c, previous_status="voided", new_status="pending"
-        )
-        latest = self.action(a, "void").json()["restorable_void_id"]
-        response = self.action(a, "restore", void_id=latest)
-        self.assertEqual(response.status_code, 409)
-        self.assertIsNone(response.json()["replacement"])
-        audit.refresh_from_db()
-        self.assertIsNone(audit.replacement_slot)
+    def test_verified_payments_before_any_preview(self) -> None:
+        """The first mutation retains the verified pair without relying on a client preflight."""
+        self.check_paid_chain(preview=False)
 
     def test_competing_statements(self) -> None:
         """Two PostgreSQL connections reviewing one slot commit exactly one statement."""

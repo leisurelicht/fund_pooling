@@ -11,7 +11,8 @@ from django.urls import resolve, reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
-from portfolio.models import Asset, AssetPrice, FxRate, RedemptionReceipt, Transaction
+from market_data.models import Asset, AssetPrice, FxRate
+from portfolio.models import RedemptionReceipt, Transaction
 
 
 class AssetDetailTests(TestCase):
@@ -72,7 +73,7 @@ class AssetDetailTests(TestCase):
                 )
         with timezone.override("America/New_York"):
             detail = self.client.get(self.url).json()
-        catalog = self.client.get(reverse("portfolio:asset-list"), {"q": self.asset.code}).json()
+        catalog = self.client.get(reverse("market_data:asset-list"), {"q": self.asset.code}).json()
         self.assertEqual({k: detail[k] for k in catalog["results"][0]}, catalog["results"][0])
         self.assertEqual(
             (detail["holdings"], detail["recent_transactions"], detail["annualized_return"]),
@@ -226,6 +227,7 @@ class AssetDetailTests(TestCase):
         for shares, nav, remainder in ((2, 8, "defer"), (6, 10, "complete")):
             RedemptionReceipt.objects.create(
                 transaction=tx,
+                result_version=tx.updated_at,
                 client_request_id=uuid4(),
                 shares=shares,
                 nav=nav,
@@ -256,6 +258,7 @@ class AssetDetailTests(TestCase):
             )
             RedemptionReceipt.objects.create(
                 transaction=order,
+                result_version=order.updated_at,
                 client_request_id=uuid4(),
                 shares=2,
                 nav=9,
@@ -282,7 +285,7 @@ class AssetDetailTests(TestCase):
             url = reverse("portfolio:asset-detail", args=[code])
             self.assertEqual(self.client.get(url).status_code, 404)
             created = self.client.post(
-                reverse("portfolio:asset-list"),
+                reverse("market_data:asset-list"),
                 {"code": code, "name": "样例", "type": "other"},
                 content_type="application/json",
             )

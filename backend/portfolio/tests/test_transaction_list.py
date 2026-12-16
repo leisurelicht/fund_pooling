@@ -11,9 +11,9 @@ from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 
 from channels.models import UserChannel
+from market_data.models import Asset
 from portfolio.domain.ledger import load_ledger
 from portfolio.models import (
-    Asset,
     RedemptionCancellation,
     RedemptionReceipt,
     SIPPlan,
@@ -190,6 +190,7 @@ class TransactionListTests(TestCase):
         )
         RedemptionReceipt.objects.create(
             transaction=row,
+            result_version=row.updated_at,
             client_request_id=uuid4(),
             shares=50,
             nav=8,
@@ -214,6 +215,7 @@ class TransactionListTests(TestCase):
         )
         RedemptionReceipt.objects.create(
             transaction=row,
+            result_version=row.updated_at,
             client_request_id=uuid4(),
             shares=10,
             nav=9,

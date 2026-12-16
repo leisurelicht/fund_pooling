@@ -13,10 +13,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from market_data.calendar import SHANGHAI
+from market_data.models import Asset, AssetPrice, AssetRule, FxRate
+from market_data.services.quotes import store_quotes
 from portfolio.domain.position import calculate_positions
-from portfolio.domain.snapshots import settle_day, store_quotes
-from portfolio.domain.valuation import SHANGHAI
-from portfolio.models import Asset, AssetPrice, AssetRule, DailySnapshot, FxRate, Transaction
+from portfolio.domain.snapshots import settle_day
+from portfolio.models import DailySnapshot, Transaction
 
 
 class SnapshotQuoteTests(TestCase):

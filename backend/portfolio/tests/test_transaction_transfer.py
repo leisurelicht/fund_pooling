@@ -14,9 +14,10 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import UserChannel
+from market_data.models import Asset, FxRate
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import replay_balances
-from portfolio.models import Asset, FxRate, Transaction
+from portfolio.models import Transaction
 
 TRANSFER = "/api/portfolio/transactions/transfer/"
 ENTRY = "/api/portfolio/transactions/"

@@ -5,156 +5,17 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
-from portfolio.domain import nyse_core_close
+from market_data.models import Asset, AssetPrice, AssetRule, FxRate
+from market_data.providers import sources
+from market_data.services.quotes import store_quotes
 from portfolio.domain.position import calculate_positions
-from portfolio.domain.snapshots import settle_day, store_quotes
-from portfolio.domain.valuation import Calendar
-from portfolio.models import (
-    Asset,
-    AssetPrice,
-    AssetRule,
-    DailySnapshot,
-    FxRate,
-    Transaction,
-    UserSettings,
-)
-from portfolio.quotes import sources
+from portfolio.domain.snapshots import settle_day
+from portfolio.models import DailySnapshot, Transaction, UserSettings
 from portfolio.quotes.sync import sync_quotes
-
-
-class SourceTests(SimpleTestCase):
-    """Representative wire payloads contain both usable marks and misleading alternatives."""
-
-    day = date(2026, 12, 9)
-
-    def test_mainland_spring_festival_exchange_dates(self) -> None:
-        """The exchanges can close on a weekday outside the statutory holiday."""
-        calendar = Calendar()
-        for before, extra, reopening in [
-            (date(2004, 1, 16), [19, 20, 21], date(2004, 1, 29)),
-            (date(2005, 2, 4), [7, 8], date(2005, 2, 16)),
-            (date(2006, 1, 25), [26, 27], date(2006, 2, 6)),
-            (date(2024, 2, 8), [9], date(2024, 2, 19)),
-        ]:
-            with self.subTest(year=before.year):
-                self.assertTrue(calendar.is_open("CN", before))
-                self.assertTrue(calendar.is_open("CN", reopening))
-                for d in extra:
-                    day = before.replace(day=d)
-                    self.assertFalse(calendar.is_open("CN", day))
-                    self.assertFalse(calendar.is_open("CN_US", day))
-
-    def test_nyse_historical_holidays_and_special_closures(self) -> None:
-        """Juneteenth starts in 2022. Full-day closures override normal weekdays."""
-        for open_day in [date(2021, 6, 18), date(2021, 12, 31), date(2022, 6, 17)]:
-            self.assertEqual(nyse_core_close(open_day), time(16))
-        for closed in [
-            date(2004, 6, 11),
-            date(2007, 1, 2),
-            date(2012, 10, 29),
-            date(2012, 10, 30),
-            date(2018, 12, 5),
-            date(2022, 6, 20),  # Sunday holiday observed on Monday
-            date(2023, 6, 19),
-            date(2025, 1, 9),
-            date(2027, 6, 18),  # Saturday holiday observed on Friday
-        ]:
-            with self.subTest(day=closed):
-                self.assertIsNone(nyse_core_close(closed))
-                self.assertFalse(Calendar().is_open("CN_US", closed))
-
-    def test_nyse_core_session_uses_local_schedule_and_dst(self) -> None:
-        """Check core equity hours against NYSE dates, including observed holidays."""
-        for day, end, shanghai_hour in [
-            (date(2004, 11, 26), 13, 2),
-            (date(2025, 7, 3), 13, 1),
-            (date(2026, 7, 2), 16, 4),
-            (date(2026, 11, 25), 16, 5),
-            (date(2026, 11, 27), 13, 2),
-            (date(2026, 12, 24), 13, 2),
-            (date(2027, 11, 26), 13, 2),
-            (date(2028, 7, 3), 13, 1),
-        ]:
-            with self.subTest(day=day):
-                self.assertEqual(nyse_core_close(day), time(end))
-                at = datetime.combine(
-                    day + timedelta(days=1), time(shanghai_hour), tzinfo=sources.SHANGHAI
-                )
-                self.assertLess(Calendar.at(at - timedelta(minutes=1)).closed_through["US"], day)
-                self.assertEqual(Calendar.at(at).closed_through["US"], day)
-        for holiday in [
-            date(2026, 7, 3),
-            date(2026, 11, 26),
-            date(2026, 12, 25),
-            date(2027, 12, 24),
-        ]:
-            with self.subTest(holiday=holiday):
-                self.assertIsNone(nyse_core_close(holiday))
-                self.assertFalse(Calendar().is_open("CN_US", holiday))
-
-    def test_unit_nav_date_currency_and_precision(self) -> None:
-        """Decode the source's Shanghai midnight and do not read cumulative NAV or trade FX."""
-        js = (
-            'var fS_code="003718";var fS_name="易方达标普500指数美元汇A";'
-            'var Data_netWorthTrend=[{"x":1796745600000,"y":0.4413}];'
-            "var Data_ACWorthTrend=[[1796745600000,22.34]];"
-        )
-        profile = 'var fundCodeStr="003718"; var currency="美元";'
-        asset = Asset(code="003718", currency="USD")
-        with patch.object(sources, "_read", side_effect=[js, profile]):
-            self.assertEqual(
-                sources.fund_prices(asset, "nav", {self.day}), {self.day: Decimal("0.4413")}
-            )
-        asset.currency = "CNY"
-        for mismatch in [
-            profile,
-            profile.replace("美元", "港元"),
-            profile.replace("美元", ""),
-            profile.replace("003718", "161125"),
-        ]:
-            with patch.object(sources, "_read", side_effect=[js, mismatch]):
-                with self.assertRaises(sources.QuoteSourceError):
-                    sources.fund_prices(asset, "nav", {self.day})
-
-    def test_unadjusted_close_only(self) -> None:
-        """The third field of the unadjusted bar is the close in exchange currency."""
-        wire = (
-            '{"code":0,"data":{"sh510300":{"qt":{"sh510300":["1","沪深ETF","510300"]},'
-            '"day":[["2026-12-09","4.100","4.077"]],'
-            '"qfqday":[["2026-12-09","8.100","8.077"]]}}}'
-        )
-        with patch.object(sources, "_read", return_value=wire):
-            self.assertEqual(
-                sources.fund_prices(Asset(code="510300"), "close", {self.day}),
-                {self.day: Decimal("4.077")},
-            )
-
-    def test_ecb_requires_two_legs_from_the_same_day(self) -> None:
-        """Skip a missing USD leg and a mismatched EUR denominator without inventing FX."""
-        csv = (
-            "KEY,CURRENCY,TIME_PERIOD,OBS_VALUE\n"
-            "EXR.D.CNY.EUR.SP00.A,CNY,2026-12-09,7.2617\n"
-            "EXR.D.USD.CNY.SP00.A,USD,2026-12-09,1.0880\n"
-            "EXR.D.CNY.EUR.SP00.A,CNY,2026-12-11,7.2284\n"
-            "EXR.D.USD.EUR.SP00.A,USD,2026-12-11,1.0820\n"
-        )
-        latest = date(2026, 12, 11)
-        with patch.object(sources, "_read", return_value=csv):
-            self.assertEqual(
-                sources.usd_cny_rates({self.day, latest}), {latest: Decimal("6.680591")}
-            )
-
-    def test_ecb_target_holidays_and_publication_time(self) -> None:
-        """Good Friday, Easter Monday and the pre-release trading day use the preceding mark."""
-        self.assertEqual(sources.ecb_reference_day(date(2026, 4, 6)), date(2026, 4, 2))
-        self.assertEqual(
-            sources.latest_ecb_day(datetime(2026, 12, 11, 22, 59, tzinfo=sources.SHANGHAI)),
-            date(2026, 12, 10),
-        )
 
 
 class QuoteSyncTests(TestCase):
@@ -333,7 +194,7 @@ class SyncTargetTests(TestCase):
             sync_quotes(self.user, as_of=datetime(2026, 12, 9, 8, tzinfo=sources.SHANGHAI))
             pull.assert_called_once_with(self.asset, "nav", {self.tue})
 
-    def test_legacy_closed_position_and_per_user_fx(self) -> None:
+    def test_closed_position_and_per_user_fx(self) -> None:
         """Recover an old missing price and FX after sale; unrelated books are never requested."""
         self.asset.currency = "USD"
         self.asset.save(update_fields=["currency"])
@@ -342,10 +203,8 @@ class SyncTargetTests(TestCase):
         settle_day(self.user, self.mon)
         snap = DailySnapshot.objects.get(user=self.user)
         self.assertEqual((snap.missing_price, snap.missing_fx), (1, 1))
-        snap.price_dependencies.all().delete()
-        snap.fx_dependencies.all().delete()
-        snap.valuation_inputs = snap.return_inputs = None
-        snap.save(update_fields=["valuation_inputs", "return_inputs"])
+        self.assertTrue(snap.price_dependencies.exists())
+        self.assertTrue(snap.fx_dependencies.exists())
         self.order("sell", self.wed)
         other = User.objects.create_user("elsewhere", email="elsewhere@example.test")
         unrelated = Asset.objects.create(code="999999", type="index")
@@ -363,8 +222,7 @@ class SyncTargetTests(TestCase):
         )
         settle_day(other, self.mon)
         other_snap = DailySnapshot.objects.get(user=other)
-        other_snap.valuation_inputs = other_snap.return_inputs = None
-        other_snap.save(update_fields=["valuation_inputs", "return_inputs"])
+        self.assertTrue(other_snap.price_dependencies.exists())
         with (
             patch.object(
                 sources,
@@ -418,10 +276,8 @@ class SyncTargetTests(TestCase):
         self.asset.save(update_fields=["currency"])
         settle_day(self.user, self.mon)
         snap = DailySnapshot.objects.get(user=self.user)
-        snap.price_dependencies.all().delete()
-        snap.fx_dependencies.all().delete()
-        snap.valuation_inputs = snap.return_inputs = None
-        snap.save(update_fields=["valuation_inputs", "return_inputs"])
+        self.assertTrue(snap.price_dependencies.exists())
+        self.assertTrue(snap.fx_dependencies.exists())
         self.order("sell", self.tue)
         mark = AssetPrice.objects.create(
             asset=self.asset, kind="nav", date=self.mon, price=11, source="manual"
@@ -703,7 +559,6 @@ class SyncTargetTests(TestCase):
         settle_day(self.user, sat)
         snapshot = DailySnapshot.objects.get(user=self.user, date=sat)
         self.assertEqual(snapshot.missing_price, 1)
-        assert snapshot.return_inputs is not None
         self.assertEqual(snapshot.return_inputs[str(self.fri)]["openings"][0]["price"], "2.0603")
         store_quotes(
             prices=[
@@ -714,7 +569,6 @@ class SyncTargetTests(TestCase):
         self.assertEqual(
             (snapshot.missing_price, snapshot.total_market_value), (0, Decimal("2.07"))
         )
-        assert snapshot.return_inputs is not None
         self.assertEqual(snapshot.return_inputs[str(self.fri)]["openings"][0]["price"], "2.0727")
         self.assertEqual(
             calculate_positions(self.user, self.fri)[1].opening_market_value, Decimal("2.07")
@@ -726,7 +580,6 @@ class SyncTargetTests(TestCase):
             ]
         )
         snapshot.refresh_from_db()
-        assert snapshot.return_inputs is not None
         self.assertEqual(snapshot.return_inputs[str(self.fri)]["openings"][0]["price"], "2.1000")
         repaired = (
             snapshot.total_market_value,

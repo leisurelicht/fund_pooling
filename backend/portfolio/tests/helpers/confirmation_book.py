@@ -10,8 +10,9 @@ from django.test import Client
 from django.urls import reverse
 
 from channels.models import UserChannel
+from market_data.models import Asset
 from portfolio.domain.ledger import load_ledger
-from portfolio.models import Asset, Transaction
+from portfolio.models import Transaction
 
 
 class ConfirmationBook:

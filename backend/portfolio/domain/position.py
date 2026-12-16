@@ -17,19 +17,18 @@ from uuid import UUID
 from django.contrib.auth.models import User
 from django.utils import timezone
 
+from market_data.calendar import Calendar
+from market_data.models import Asset, AssetPrice, AssetRule, FxRate
+from market_data.services.disclosure import MAX_MISSED, disclosure_gaps
 from portfolio.domain.ledger import CENT, ZERO, Ledger, Settlement, load_ledger
 from portfolio.domain.valuation import (
-    MAX_MISSED,
-    Calendar,
     OpeningMark,
     QuoteGaps,
     ValuationMark,
-    disclosure_gaps,
     opening_value,
-    settlement_cutoff,
     valuation_instant,
 )
-from portfolio.models import Asset, AssetPrice, AssetRule, FxRate, Transaction
+from portfolio.models import Transaction
 
 if TYPE_CHECKING:
     from channels.models import UserChannel
@@ -339,10 +338,8 @@ def replay_balances(
 def _market_marks(
     balances: list[Balance],
     day: date,
-    recorded_by: datetime | None,
     *,
     as_of: datetime | None,
-    legacy_prices: bool,
 ) -> tuple[
     dict[tuple[int, str], OpeningMark],
     set[tuple[int, str]],
@@ -352,20 +349,15 @@ def _market_marks(
 ]:
     """Batch-load end-of-day quotes and separate overdue marks from possible later arrivals."""
     assets = {b.asset.pk: b.asset for b in balances}
-    price_records = AssetPrice.objects.all()
-    rate_records = FxRate.objects.all()
-    if recorded_by is not None:
-        price_records = price_records.filter(created_at__lte=recorded_by)
-        rate_records = rate_records.filter(created_at__lte=recorded_by)
     prices = {
         (p.asset_id, p.kind): p
-        for p in price_records.filter(asset_id__in=assets.keys(), date__lte=day)
+        for p in AssetPrice.objects.filter(asset_id__in=assets.keys(), date__lte=day)
         .order_by("asset_id", "kind", "-date")
         .distinct("asset_id", "kind")
     }
     fx_quotes = {
         r.base: r
-        for r in rate_records.filter(
+        for r in FxRate.objects.filter(
             base__in={b.asset.currency for b in balances if b.asset.currency != "CNY"},
             quote="CNY",
             date__lte=day,
@@ -396,8 +388,7 @@ def _market_marks(
             candidates, missed = disclosure_gaps(
                 asset, kind, day, prices.get(key), versions[asset.pk], calendars[kind]
             )
-            # Pre-0005 evidence is reconciled using its original non-expiring prices.
-            if missed >= MAX_MISSED and not legacy_prices:
+            if missed >= MAX_MISSED:
                 prices.pop(key, None)
             price = prices.get(key)
             fx = fx_quotes.get(asset.currency)
@@ -424,7 +415,6 @@ def calculate_positions(  # noqa: PLR0912, PLR0913
     include_zero: bool = False,
     group: str = "channel",
     ledger: Ledger | None = None,
-    legacy_prices: bool = False,
     as_of: datetime | None = None,
 ) -> tuple[list[PositionRow], PositionTotals]:
     """Replay each channel independently and optionally combine costs per asset and venue."""
@@ -454,11 +444,7 @@ def calculate_positions(  # noqa: PLR0912, PLR0913
     marks, provisional, prices, rates, expired = _market_marks(
         balances,
         day,
-        ledger.recorded_by,
-        as_of=valuation_instant(day, instant)
-        if ledger.recorded_by is None
-        else settlement_cutoff(day),
-        legacy_prices=legacy_prices,
+        as_of=valuation_instant(day, instant),
     )
     opening_keys = {
         (e.order.asset_id, e.order.venue)

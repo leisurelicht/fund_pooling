@@ -15,9 +15,10 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import UserChannel
+from market_data.models import Asset, AssetRule, FxRate
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.snapshots import settle_day
-from portfolio.models import Asset, AssetRule, FxRate, SIPPlan, SIPStatusChange, Transaction
+from portfolio.models import SIPPlan, SIPStatusChange, Transaction
 
 
 class TransactionEntryTests(TestCase):
@@ -43,35 +44,6 @@ class TransactionEntryTests(TestCase):
         )
         data.update(fields)
         return self.client.post(self.url, data, content_type="application/json")
-
-    def test_asset_creation_requires_a_json_object(self) -> None:
-        """Bad payloads reach DRF validation before any lookup on the submitted code."""
-        url = reverse("portfolio:asset-list")
-        for payload in ([], [1], "text", 1):
-            with self.subTest(payload=payload):
-                response = self.client.post(url, payload, content_type="application/json")
-                self.assertEqual(response.status_code, 400)
-        self.assertEqual(Asset.objects.count(), 1)
-
-    def test_exact_asset_code_precedes_paginated_fuzzy_results(self) -> None:
-        """An existing exact match stays selectable even when twenty earlier codes contain it."""
-        url = reverse("portfolio:asset-list")
-        codes = [f"{index:03}XYZ" for index in range(20)]
-        Asset.objects.bulk_create([Asset(code=code, type="index", name=code) for code in codes])
-        asset = {"code": "XYZ", "type": "bond", "name": "平台资产"}
-        self.assertEqual(
-            self.client.post(url, asset, content_type="application/json").status_code, 201
-        )
-        self.assertEqual(
-            self.client.post(url, asset, content_type="application/json").status_code, 409
-        )
-        first = self.client.get(url, {"q": "XYZ"}).json()
-        second = self.client.get(url, {"q": "XYZ", "page": "2"}).json()
-        self.assertEqual(first["count"], 21)
-        self.assertEqual(
-            [row["code"] for row in first["results"] + second["results"]], ["XYZ", *codes]
-        )
-        self.assertEqual(self.client.get(url, {"q": "LOF"}).json()["results"][0]["code"], "LOF")
 
     def test_opening_buy_sell_exchange_and_idempotency(self) -> None:
         """Currency conversion and round trips preserve paid costs and net sale proceeds."""

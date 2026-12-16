@@ -19,13 +19,13 @@ from rest_framework.views import APIView
 from accounts.locks import lock_user
 from channels.models import UserChannel
 from core.api import StandardPagination, current_user
+from market_data.calendar import SHANGHAI, is_trading_day
+from market_data.models import Asset
 from portfolio.api import fingerprint
-from portfolio.domain import is_trading_day
 from portfolio.domain.ledger_writes import LedgerConflict
-from portfolio.domain.sip_quota import adopt_legacy_slots, confirmed_target_reached
+from portfolio.domain.sip_quota import confirmed_target_reached
 from portfolio.domain.sips import PlanRow, sip_plan_rows
-from portfolio.domain.valuation import SHANGHAI
-from portfolio.models import Asset, SIPPlan
+from portfolio.models import SIPPlan
 from portfolio.serializers import (
     SIPCreateSerializer,
     SIPPlanFilterSerializer,
@@ -236,8 +236,6 @@ class SIPPlanUpdateView(APIView):
         changes = {k: v for k, v in inputs.validated_data.items() if getattr(plan, k) != v}
         if changes:
             target_changed = bool({"end_type", "end_count"} & changes.keys())
-            if target_changed:
-                adopt_legacy_slots(plan)
             for field, value in changes.items():
                 setattr(plan, field, value)
             if target_changed and confirmed_target_reached(plan):

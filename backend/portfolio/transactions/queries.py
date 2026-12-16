@@ -12,15 +12,12 @@ from django.db import models
 from django.db.models.functions import Coalesce
 from rest_framework import serializers
 
+from core.fields import ISODateField
 from portfolio.domain.applications import expected_confirm_date, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
 from portfolio.domain.position import replay_balances
 from portfolio.models import RedemptionReceipt, SIPStatusChange, Transaction
-from portfolio.serializers import (
-    AssetChannelFilterSerializer,
-    SnapshotRangeDateField,
-    TransactionRowSerializer,
-)
+from portfolio.serializers import AssetChannelFilterSerializer, TransactionRowSerializer
 
 
 class TransactionFilters(AssetChannelFilterSerializer):
@@ -31,8 +28,8 @@ class TransactionFilters(AssetChannelFilterSerializer):
     source = serializers.ChoiceField(choices=Transaction.Source.choices, required=False)  # type: ignore[assignment]
     venue = serializers.ChoiceField(choices=Transaction.Venue.choices, required=False)
     status = serializers.ChoiceField(choices=Transaction.Status.choices, required=False)
-    date_from = SnapshotRangeDateField(required=False)
-    date_to = SnapshotRangeDateField(required=False)
+    date_from = ISODateField(required=False)
+    date_to = ISODateField(required=False)
     ordering = serializers.ChoiceField(
         choices=["trade_date", "-trade_date", "amount", "-amount"], default="-trade_date"
     )

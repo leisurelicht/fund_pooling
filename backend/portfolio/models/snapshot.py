@@ -1,9 +1,9 @@
-"""每日快照、用户设置与交易日历补充。"""
+"""每日快照、估值依赖与用户设置。"""
 
 from django.conf import settings
 from django.db import models
 
-from portfolio.models.asset import Asset, AssetPrice
+from market_data.models import Asset, AssetPrice
 
 
 class DailySnapshot(models.Model):
@@ -35,10 +35,9 @@ class DailySnapshot(models.Model):
 
     daily_gain_reason = models.CharField(max_length=64, blank=True)
 
-    # Dated cash adjustments and opening marks frozen at settlement. Legacy rows
-    # populate these on their next explicit settlement.
-    valuation_inputs = models.JSONField(null=True, blank=True, editable=False)
-    return_inputs = models.JSONField(null=True, blank=True, editable=False)
+    # Freeze quote gaps and dated cash adjustments at every settlement.
+    valuation_inputs = models.JSONField(default=list, blank=True, editable=False)
+    return_inputs = models.JSONField(default=dict, blank=True, editable=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -141,20 +140,3 @@ class UserSettings(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.username} 设置"
-
-
-class TradingHoliday(models.Model):
-    """交易日历的补充数据：工作日但休市的日子。"""
-
-    date = models.DateField(unique=True)
-    name = models.CharField(max_length=32)
-
-    class Meta:
-        """按日期唯一排列。"""
-
-        verbose_name = "节假日"
-        verbose_name_plural = verbose_name
-        ordering = ["date"]
-
-    def __str__(self) -> str:
-        return f"{self.date} {self.name}"

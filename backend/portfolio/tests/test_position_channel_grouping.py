@@ -6,8 +6,9 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 
 from channels.models import UserChannel
+from market_data.models import Asset, AssetPrice
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Asset, AssetPrice, Transaction
+from portfolio.models import Transaction
 
 
 class ChannelNameInAssetGrouping(TestCase):

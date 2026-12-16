@@ -19,12 +19,13 @@ from rest_framework.views import APIView
 
 from accounts.locks import lock_user
 from channels.models import UserChannel
+from market_data.models import Asset
+from market_data.models.fx import rate_on
 from portfolio.domain.applications import effective_date_from_submission, starts_pending
 from portfolio.domain.ledger import CENT, ZERO, load_ledger
 from portfolio.domain.ledger_writes import LedgerConflict, validate_share_history
 from portfolio.domain.sip_quota import book_deduction, quota_full
-from portfolio.models import Asset, DailySnapshot, SIPPlan, Transaction
-from portfolio.models.fx import rate_on
+from portfolio.models import DailySnapshot, SIPPlan, Transaction
 from portfolio.serializers import (
     MAX_RECALCULATION_DAYS,
     SnapshotRangeSerializer,

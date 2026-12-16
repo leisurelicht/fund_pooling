@@ -6,9 +6,10 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from django.contrib.auth.models import User
-from django.db.models import Prefetch, Q
+from django.db.models import Q
 
-from portfolio.models import Asset, RedemptionReceipt, Transaction
+from market_data.models import Asset
+from portfolio.models import RedemptionReceipt, Transaction
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
@@ -55,7 +56,6 @@ class Ledger:
     """Accounting effects through a single closing date, expressed in CNY except settlements."""
 
     day: date
-    recorded_by: datetime | None = None
     settlements: list[Settlement] = field(default_factory=list)
     in_transit: Decimal = ZERO
     net_inflow: Decimal = ZERO
@@ -136,11 +136,7 @@ class Ledger:
                     reserve(receipt.confirm_date, receipt.created_at, -released)
                     remaining -= released
             cancellation = getattr(tx, "remainder_cancellation", None)
-            if (
-                cancellation
-                and cancellation.cancelled_on <= self.day
-                and (self.recorded_by is None or cancellation.created_at <= self.recorded_by)
-            ):
+            if cancellation and cancellation.cancelled_on <= self.day:
                 reserve(
                     cancellation.cancelled_on,
                     cancellation.created_at,
@@ -187,14 +183,9 @@ class Ledger:
                 self.transfer_fee += fee
 
 
-def load_ledger(
-    user: User, day: date, *, asset: Asset | None = None, recorded_by: datetime | None = None
-) -> Ledger:
+def load_ledger(user: User, day: date, *, asset: Asset | None = None) -> Ledger:
     """Replay non-void applications and settled receipts through day, in accounting order."""
-    ledger = Ledger(day, recorded_by=recorded_by)
-    receipts = RedemptionReceipt.objects.all()
-    if recorded_by is not None:
-        receipts = receipts.filter(created_at__lte=recorded_by)
+    ledger = Ledger(day)
     orders = (
         Transaction.objects.filter(
             Q(trade_date__lte=day)
@@ -205,11 +196,9 @@ def load_ledger(
         )
         .exclude(status=Transaction.Status.VOIDED)
         .select_related("asset", "channel__preset", "remainder_cancellation")
-        .prefetch_related(Prefetch("receipts", queryset=receipts))
+        .prefetch_related("receipts")
         .order_by("created_at", "pk")
     )
-    if recorded_by is not None:
-        orders = orders.filter(created_at__lte=recorded_by)
     if asset is not None:
         orders = orders.filter(asset=asset)
     for order in orders:

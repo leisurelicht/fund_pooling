@@ -7,10 +7,9 @@ from typing import Any
 from django.utils import timezone
 from rest_framework import serializers
 
-from portfolio.domain.valuation import SHANGHAI
+from core.fields import ISODateField
+from market_data.calendar import SHANGHAI
 from portfolio.models import DailySnapshot
-
-from .common import SnapshotRangeDateField
 
 MAX_RECALCULATION_DAYS = 365
 
@@ -18,8 +17,8 @@ MAX_RECALCULATION_DAYS = 365
 class SnapshotRangeSerializer(serializers.Serializer[Any]):
     """Inclusive date bounds selected by the owner of the book."""
 
-    from_date = SnapshotRangeDateField()
-    to_date = SnapshotRangeDateField()
+    from_date = ISODateField()
+    to_date = ISODateField()
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         """Limit the number of calendar days before opening a write transaction."""

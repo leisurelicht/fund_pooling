@@ -15,14 +15,9 @@ from portfolio.transactions.void import (
 from portfolio.views import (
     AssetDetailByCodeView,
     AssetDetailView,
-    AssetListCreateView,
-    AssetPriceListView,
-    AssetPriceRangeByCodeView,
-    AssetPriceRangeView,
     DataClearView,
     DataStatsView,
     ExportTransactionsView,
-    FxRateView,
     PositionListView,
     SettingsView,
     SIPPlanListView,
@@ -40,7 +35,6 @@ urlpatterns = [
     path("data/stats/", DataStatsView.as_view(), name="data-stats"),
     path("data/clear/", DataClearView.as_view(), name="data-clear"),
     path("export/transactions/", ExportTransactionsView.as_view(), name="export-transactions"),
-    path("fx-rates/", FxRateView.as_view(), name="fx-rate-list"),
     path("summary/", SummaryView.as_view(), name="summary"),
     path("snapshots/", SnapshotListView.as_view(), name="snapshot-list"),
     path("snapshots/recalculate/", SnapshotRecalculateView.as_view(), name="snapshot-recalculate"),
@@ -48,17 +42,7 @@ urlpatterns = [
     path("sip-plans/<int:pk>/", SIPPlanUpdateView.as_view(), name="sip-plan-update"),
     path("positions/", PositionListView.as_view(), name="position-list"),
     path("asset-detail/", AssetDetailByCodeView.as_view(), name="asset-detail-by-code"),
-    path("asset-detail/price-list/", AssetPriceListView.as_view(), name="asset-price-list"),
-    path(
-        "asset-detail/prices/",
-        AssetPriceRangeByCodeView.as_view(),
-        name="asset-prices-by-code",
-    ),
-    path("assets/", AssetListCreateView.as_view(), name="asset-list"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
-    re_path(
-        r"^assets/(?P<code>[\s\S]+)/prices/$", AssetPriceRangeView.as_view(), name="asset-prices"
-    ),
     # Previously issued paths can contain encoded slashes or newlines in a catalog code.
     re_path(r"^assets/(?P<code>[\s\S]+)/$", AssetDetailView.as_view(), name="asset-detail"),
     path("transactions/", TransactionListView.as_view(), name="transaction-create"),

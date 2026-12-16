@@ -5,7 +5,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from itertools import chain
 from typing import TypedDict
 
 from django.contrib.auth.models import User
@@ -13,27 +12,15 @@ from django.db import DatabaseError
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
+from market_data.calendar import ONE_DAY, SHANGHAI, Calendar
+from market_data.models import Asset, AssetPrice, AssetRule, FxRate
+from market_data.providers import sources
+from market_data.services.disclosure import MAX_MISSED, disclosure_dates, disclosure_gaps
+from market_data.services.quotes import store_quotes
 from portfolio.domain.ledger import ZERO, load_ledger
-from portfolio.domain.snapshots import (
-    HistoricalGaps,
-    pending_price_marks,
-    prepare_quote_gaps,
-    store_quotes,
-)
-from portfolio.domain.valuation import (
-    MAX_MISSED,
-    ONE_DAY,
-    Calendar,
-    QuoteGaps,
-    disclosure_dates,
-    disclosure_gaps,
-    valuation_instant,
-)
+from portfolio.domain.snapshots import pending_price_marks, repair_stored_quotes
+from portfolio.domain.valuation import valuation_instant
 from portfolio.models import (
-    Asset,
-    AssetPrice,
-    AssetRule,
-    FxRate,
     SIPPlan,
     SnapshotFxDependency,
     SnapshotPriceDependency,
@@ -41,7 +28,6 @@ from portfolio.models import (
     UserSettings,
 )
 from portfolio.models.sip import SIPMissingRate
-from portfolio.quotes import sources
 
 type HoldingIntervals = dict[int, list[tuple[date, date]]]
 
@@ -167,7 +153,7 @@ def _has_usable_price(
 def _price_target(
     asset: Asset, kind: str, as_of: datetime, periods: list[tuple[date, date]], gaps: set[date]
 ) -> PriceTarget:
-    day = as_of.astimezone(sources.SHANGHAI).date()
+    day = as_of.astimezone(SHANGHAI).date()
     versions = list(asset.rules.all())
 
     def needed(calendar: Calendar) -> ExposureDates:
@@ -237,7 +223,7 @@ def _opening_fallbacks(
         [],
         candidates_by_day,
         disclosure_dates(
-            asset, kind, as_of.astimezone(sources.SHANGHAI).date(), versions, Calendar.at(as_of)
+            asset, kind, as_of.astimezone(SHANGHAI).date(), versions, Calendar.at(as_of)
         ),
     ).gaps
     if not requested:
@@ -274,12 +260,8 @@ def _sync_price_kind(
     ]
 
 
-def _price_targets(
-    user: User, as_of: datetime, held: HoldingIntervals, legacy: QuoteGaps
-) -> Iterator[PriceTarget]:
+def _price_targets(user: User, as_of: datetime, held: HoldingIntervals) -> Iterator[PriceTarget]:
     gaps: dict[int, dict[str, set[date]]] = defaultdict(lambda: defaultdict(set))
-    for asset_id, kind, day in legacy.prices:
-        gaps[asset_id][kind].add(day)
     for asset_id, kind, day in (
         SnapshotPriceDependency.objects.filter(
             snapshot__user=user,
@@ -307,17 +289,15 @@ def _price_targets(
                 yield target
 
 
-def _sync_prices(user: User, as_of: datetime, held: HoldingIntervals, legacy: QuoteGaps) -> Batch:
+def _sync_prices(user: User, as_of: datetime, held: HoldingIntervals) -> Batch:
     batch = Batch()
-    for target in _price_targets(user, as_of, held, legacy):
+    for target in _price_targets(user, as_of, held):
         changed, missing = _sync_price_kind(target, as_of, held.get(target.asset.pk, []))
         batch.finish(target.asset.code, changed, missing)
     return batch
 
 
-def _outstanding_price_days(
-    user: User, target: PriceTarget, legacy: HistoricalGaps, as_of: datetime
-) -> set[date]:
+def _outstanding_price_days(user: User, target: PriceTarget, as_of: datetime) -> set[date]:
     """Report held-day obligations and the newest due mark for each independent valuation."""
     asset, kind = target.asset, target.kind
     required = target.held_required.copy()
@@ -329,7 +309,7 @@ def _outstanding_price_days(
     # is an independent failure. Other valuations may require different dates.
     covered = set()
     versions = list(asset.rules.all())
-    for day, mark in chain(legacy.marks, pending_price_marks(user, asset.pk, kind, extra)):
+    for day, mark in pending_price_marks(user, asset.pk, kind, extra):
         if (mark["asset"], mark["kind"]) != (asset.pk, kind):
             continue
         candidates = {date.fromisoformat(d) for d in mark["price_days"]}
@@ -376,9 +356,7 @@ def _sip_fx_days(user: User, today: date, latest: date) -> set[date]:
     return days
 
 
-def _fx_days(
-    user: User, held: HoldingIntervals, as_of: datetime, legacy: QuoteGaps, *, manual: bool
-) -> set[date]:
+def _fx_days(user: User, held: HoldingIntervals, as_of: datetime, *, manual: bool) -> set[date]:
     latest = sources.latest_ecb_day(as_of)
     days = _sip_fx_days(user, timezone.localdate(as_of), latest)
     if manual:
@@ -390,9 +368,6 @@ def _fx_days(
             while day >= first:
                 days.add(day)
                 day = sources.ecb_reference_day(day - ONE_DAY)
-    for base, quote, target in legacy.rates:
-        if (base, quote) == ("USD", "CNY"):
-            days.add(min(sources.ecb_reference_day(target), latest))
     for target in (
         SnapshotFxDependency.objects.filter(
             snapshot__user=user, base="USD", quote="CNY", date__lte=timezone.localdate(as_of)
@@ -443,30 +418,29 @@ def sync_quotes(
     day = timezone.localdate(as_of)
     enabled = settings.price_sync_enabled or settings.fx_sync_enabled
     held = _holding_intervals(user, day) if enabled else {}
-    legacy = prepare_quote_gaps(user, day) if enabled else QuoteGaps()
-    price = _sync_prices(user, as_of, held, legacy) if settings.price_sync_enabled else Batch()
+    if enabled:
+        repair_stored_quotes(user, day)
+    price = _sync_prices(user, as_of, held) if settings.price_sync_enabled else Batch()
     fx = (
-        _sync_fx(_fx_days(user, held, as_of, legacy, manual=manual))
+        _sync_fx(_fx_days(user, held, as_of, manual=manual))
         if settings.fx_sync_enabled
         else Batch()
     )
     # A newly stored mark may retire older alternative dates or restore another
     # source's baseline. Keep only omissions that still affect a held range or snapshot.
     if price.failures or fx.failures:
-        remaining = prepare_quote_gaps(user, day)
+        repair_stored_quotes(user, day)
         if price.failures:
             needed_prices = {
                 (target.asset.code, target.kind, d.isoformat())
-                for target in _price_targets(user, as_of, held, remaining)
-                for d in _outstanding_price_days(user, target, remaining, as_of)
+                for target in _price_targets(user, as_of, held)
+                for d in _outstanding_price_days(user, target, as_of)
             }
             price.failures = [
                 f for f in price.failures if (f["code"], f["kind"], f["date"]) in needed_prices
             ]
         if fx.failures:
-            needed_fx = {
-                d.isoformat() for d in _fx_days(user, held, as_of, remaining, manual=manual)
-            }
+            needed_fx = {d.isoformat() for d in _fx_days(user, held, as_of, manual=manual)}
             fx.failures = [f for f in fx.failures if f["date"] in needed_fx]
     finished = timezone.now()
     fields: dict[str, object] = {

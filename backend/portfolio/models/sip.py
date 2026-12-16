@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from portfolio.models.asset import Asset
+from market_data.models import Asset
 
 
 class SIPPlan(models.Model):
@@ -162,8 +162,8 @@ class SIPMissingRate(models.Model):
     plan = models.ForeignKey(SIPPlan, on_delete=models.CASCADE, related_name="fx_skips")
     scheduled = models.DateField()
     execution = models.DateField()
-    # 升级前的缺汇记录无法证明当期金额。重跑时仅新记录可以还原当期计划。
-    amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, editable=False)
+    # 缺汇后计划可能改额，补执行时仍使用原期金额。
+    amount = models.DecimalField(max_digits=14, decimal_places=2, editable=False)
 
     class Meta:
         """按最近原期查询，重复运行只记录一次。"""

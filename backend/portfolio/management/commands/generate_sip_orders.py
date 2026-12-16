@@ -11,12 +11,13 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from accounts.locks import lock_user
+from market_data.calendar import SHANGHAI
+from market_data.models import Asset
+from market_data.models.fx import rate_on
 from portfolio.domain.applications import effective_date_from_submission
 from portfolio.domain.sip_quota import HistoricalSlotTakenError, book_deduction
 from portfolio.domain.sips import PlanHistory, Schedule, sip_plan_rows
-from portfolio.domain.valuation import SHANGHAI
-from portfolio.models import Asset, SIPPlan, Transaction
-from portfolio.models.fx import rate_on
+from portfolio.models import SIPPlan, Transaction
 
 # Historical reruns have the same submission time as the Shanghai cron job.
 SIP_SUBMISSION_TIME = time(9)
@@ -75,15 +76,12 @@ def generate(user_id: int, plan_id: int, day: date) -> str:
         return "skipped"
     if Transaction.objects.filter(sip_plan=plan, trade_date=day).exists():
         return "skipped"
-    # A missing rate can outlive a plan edit. Use that period's initial
-    # amount unless this is a legacy observation without an amount.
+    # A missing rate can outlive a plan edit. Use that period's initial amount.
     amount = next(
         (
             missed.amount
             for missed in plan.fx_skips.all()
-            if missed.scheduled == due.period.scheduled
-            and missed.execution == day
-            and missed.amount is not None
+            if missed.scheduled == due.period.scheduled and missed.execution == day
         ),
         plan.amount,
     )

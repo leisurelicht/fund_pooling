@@ -15,8 +15,9 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import UserChannel
-from portfolio.models import Asset, Transaction, UserSettings
-from portfolio.quotes import sources
+from market_data.models import Asset
+from market_data.providers import sources
+from portfolio.models import Transaction, UserSettings
 
 
 class SettingsTests(TestCase):

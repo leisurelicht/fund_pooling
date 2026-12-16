@@ -17,10 +17,10 @@ from rest_framework.test import APIClient
 
 from accounts.locks import lock_user
 from channels.models import UserChannel
+from market_data.models import AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.snapshots import settle_day
 from portfolio.models import (
-    AssetPrice,
     DailySnapshot,
     RedemptionCancellation,
     SIPPlan,
@@ -33,7 +33,6 @@ from portfolio.models import (
     Transaction,
     UserSettings,
 )
-from portfolio.models.fx import FxRate
 from portfolio.models.sip import SIPMissingRate
 from portfolio.quotes.sync import sync_quotes
 from portfolio.tests.helpers.confirmation_book import ConfirmationBook
@@ -110,7 +109,9 @@ class DataTests(ConfirmationBook, TransactionTestCase):
             on_non_trading="postpone",
             end_type="unlimited",
         )
-        SIPMissingRate.objects.create(plan=plan, scheduled=self.thu, execution=self.thu)
+        SIPMissingRate.objects.create(
+            plan=plan, scheduled=self.thu, execution=self.thu, amount=plan.amount
+        )
         old = self.order("buy", amount=100, sip_plan=plan, source="sip", status="voided")
         new = self.order("buy", amount=100, sip_plan=plan, source="sip")
         change = SIPStatusChange.objects.create(
@@ -122,8 +123,8 @@ class DataTests(ConfirmationBook, TransactionTestCase):
             decision="replacement",
             client_request_id=uuid4(),
         )
-        SIPSlotOccupancy.objects.create(plan=plan, slot=uuid4(), transaction=new)
-        SIPSlotOccupancy.objects.create(plan=plan, slot=uuid4())
+        current = SIPSlotOccupancy.objects.create(plan=plan, slot=uuid4(), transaction=new)
+        SIPSlotOccupancy.objects.create(plan=plan, slot=uuid4(), successor=current.slot)
         UserSettings.objects.create(user=self.user)
         snap = DailySnapshot.objects.create(
             user=self.user,
@@ -261,7 +262,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
             return {self.fri: Decimal("7.1")}
 
         with patch(
-            "portfolio.quotes.sync.sources.usd_cny_rates", side_effect=clear_before_reply
+            "market_data.providers.sources.usd_cny_rates", side_effect=clear_before_reply
         ) as fx:
             sync_quotes(self.user)
         fx.assert_called_once()

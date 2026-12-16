@@ -1,1 +1,1 @@
-"""Public market data providers and ledger quote synchronization."""
+"""Quote synchronization for user holdings and outstanding snapshot gaps."""

@@ -13,10 +13,10 @@ from django.contrib.auth.models import User
 from django.db import models
 from django.utils import timezone
 
-from portfolio.domain import DECEMBER, SATURDAY
+from market_data.calendar import DECEMBER, ONE_DAY, SATURDAY, Calendar
+from market_data.models import Asset
 from portfolio.domain.applications import expected_confirm_date
-from portfolio.domain.valuation import ONE_DAY, Calendar
-from portfolio.models import Asset, SIPPlan, SIPScheduleWindow, Transaction
+from portfolio.models import SIPPlan, SIPScheduleWindow, Transaction
 
 type Terms = SIPPlan | SIPScheduleWindow
 

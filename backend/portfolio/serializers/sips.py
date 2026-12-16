@@ -9,10 +9,11 @@ from typing import Any
 
 from rest_framework import serializers
 
+from core.fields import ISODateField
 from portfolio.domain.sips import DAYS_PER_WEEK, LAST_MONTHLY_DAY, Period, PlanRow
 from portfolio.models import SIPPlan
 
-from .common import AssetChannelFilterSerializer, SnapshotRangeDateField
+from .common import AssetChannelFilterSerializer
 
 
 class SIPPlanFilterSerializer(AssetChannelFilterSerializer):
@@ -34,7 +35,7 @@ class SIPTermsSerializer(serializers.Serializer[SIPPlan]):
     end_count = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=2**31 - 1
     )
-    end_date = SnapshotRangeDateField(required=False, allow_null=True)
+    end_date = ISODateField(required=False, allow_null=True)
 
     def to_internal_value(self, data: Any) -> dict[str, Any]:
         """Reject unexpected writes and discard both inapplicable daily inputs before parsing."""
@@ -81,7 +82,7 @@ class SIPCreateSerializer(SIPTermsSerializer):
 
     asset_code = serializers.CharField(max_length=8)
     channel_id = serializers.IntegerField(min_value=1)
-    start_date = SnapshotRangeDateField()
+    start_date = ISODateField()
 
     def validate_start_date(self, value: date) -> date:
         """Accept historical starts from the ledger's supported lower bound."""

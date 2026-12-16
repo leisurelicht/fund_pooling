@@ -5,15 +5,10 @@ from portfolio.transactions.listing import TransactionListView, TransactionPagin
 from .assets import (
     AssetDetailByCodeView,
     AssetDetailView,
-    AssetListCreateView,
-    AssetPriceListView,
-    AssetPriceRangeByCodeView,
-    AssetPriceRangeView,
     SyncPricesView,
 )
 from .data import DataClearView, DataStatsView
 from .export import ExportTransactionsView
-from .fx_rates import FxRateView
 from .overview import (
     DEFAULT_ORDERING,
     ORDERING_FIELDS,
@@ -34,15 +29,10 @@ from .snapshots import SnapshotListView, SnapshotRecalculateView
 __all__ = [
     "AssetDetailByCodeView",
     "AssetDetailView",
-    "AssetListCreateView",
-    "AssetPriceListView",
-    "AssetPriceRangeByCodeView",
-    "AssetPriceRangeView",
     "DEFAULT_ORDERING",
     "DataClearView",
     "DataStatsView",
     "ExportTransactionsView",
-    "FxRateView",
     "ORDERING_FIELDS",
     "PositionListView",
     "PositionPagination",

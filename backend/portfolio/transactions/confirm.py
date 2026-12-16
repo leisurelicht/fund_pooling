@@ -131,7 +131,6 @@ class CancellationSerializer(serializers.ModelSerializer[RedemptionCancellation]
 class ConfirmationRow(TransactionListRowSerializer):
     """Confirmation detail includes each actual fill and any independent cancellation."""
 
-    version = serializers.DateTimeField(source="updated_at", read_only=True, allow_null=True)
     receipts = ReceiptSerializer(many=True, read_only=True)
     remainder_cancellation = CancellationSerializer(read_only=True, allow_null=True)
     recalculate_ranges = serializers.SerializerMethodField()
@@ -268,41 +267,6 @@ def confirm_buy(order: Transaction, data: dict[str, Any], plan: SIPPlan | None) 
     return day
 
 
-def matches_historical_receipt(
-    order: Transaction, receipt: RedemptionReceipt, data: dict[str, Any]
-) -> bool:
-    """Recognize a pre-fingerprint receipt from its verifiable platform facts."""
-    earlier = list(order.receipts.filter(pk__lt=receipt.pk))
-    balance = (order.shares or ZERO) - sum((r.shares for r in earlier), ZERO)
-    shares = data.get("shares", balance)
-    partial = shares < balance
-    defaults = {
-        name: Decimal(value) if value is not None else None
-        for name, value in receipt.legacy_defaults.items()
-    }
-    if not earlier and not partial and "fee" not in data and "fee" not in defaults:
-        return False
-    fee = data.get("fee", None if earlier or partial else defaults.get("fee"))
-    nav = data.get("nav", None if earlier else defaults.get("nav"))
-    fx = data.get("fx_rate", None if earlier else defaults.get("fx_rate"))
-    if fx is None and order.asset.currency == "CNY":
-        fx = Decimal(1)
-    net = data.get("net_proceeds")
-    if net is None and fee is not None:
-        net = receipt.amount - fee
-    expected_action = None if receipt.remainder == Remainder.COMPLETE else receipt.remainder
-    return (
-        data["outcome"] == "confirmed"
-        and not (earlier and "effective_application_date" in data)
-        and data.get("confirm_date") == receipt.confirm_date
-        and data.get("effective_application_date", order.effective_application_date)
-        == order.effective_application_date
-        and (shares, nav, fee, net, fx)
-        == (receipt.shares, receipt.nav, receipt.fee, proceeds(receipt), receipt.fx_rate)
-        and data.get("remainder_action") == expected_action
-    )
-
-
 def existing_redemption(order: Transaction, data: dict[str, Any]) -> Response | None:
     """Replay the accepted result before checking the current balance or application version."""
     key = data.get("client_request_id")
@@ -321,12 +285,7 @@ def existing_redemption(order: Transaction, data: dict[str, Any]) -> Response | 
     receipt = order.receipts.filter(client_request_id=key).first()
     if not receipt:
         return None
-    matches = (
-        receipt.request_fingerprint == fingerprint(data)
-        if receipt.request_fingerprint
-        else matches_historical_receipt(order, receipt, data)
-    )
-    if not matches:
+    if receipt.request_fingerprint != fingerprint(data):
         raise LedgerConflict("该回单幂等键已用于不同结果")
     # A retry after another fill or a cancellation must return the balance and version
     # produced by this receipt, without making such an old version writable again.
@@ -339,20 +298,8 @@ def existing_redemption(order: Transaction, data: dict[str, Any]) -> Response | 
     as_posted.status = PENDING if receipt.remainder == Remainder.DEFER else CONFIRMED
     as_posted.confirm_date = receipt.confirm_date if as_posted.status == CONFIRMED else None
     as_posted.nav = receipt.nav if len(fills) == 1 else None
-    current_result = (
-        not cancellation
-        and order.status == as_posted.status
-        and not order.receipts.filter(pk__gt=receipt.pk).exists()
-    )
-    version = receipt.result_version or (order.updated_at if current_result else None)
-    if version is not None:
-        as_posted.updated_at = version
-    result = ConfirmationRow(as_posted, context={"since": receipt.confirm_date}).data
-    if version is None:
-        # This historical receipt predates version capture. No writable version can be
-        # paired with its old balance; the detail endpoint provides the current pair.
-        result["version"] = None
-    return Response(result)
+    as_posted.updated_at = receipt.result_version
+    return Response(ConfirmationRow(as_posted, context={"since": receipt.confirm_date}).data)
 
 
 def summarize_fills(order: Transaction, fills: list[RedemptionReceipt]) -> None:
@@ -459,7 +406,7 @@ def add_fill(
     return day
 
 
-def legacy_full_retry(
+def unkeyed_full_retry(
     order: Transaction, data: dict[str, Any], fills: list[RedemptionReceipt]
 ) -> date:
     """An unkeyed retry can only refer to a single full execution."""
@@ -498,7 +445,7 @@ def record_outcome(order: Transaction, data: dict[str, Any], plan: SIPPlan | Non
         return confirm_buy(order, data, plan)
     fills = list(order.receipts.all())
     if order.status == CONFIRMED:
-        return legacy_full_retry(order, data, fills)
+        return unkeyed_full_retry(order, data, fills)
     remaining = (order.shares or ZERO) - sum((r.shares for r in fills), ZERO)
     if data["outcome"] == "cancel_remainder":
         return cancel_balance(order, data, fills, remaining)

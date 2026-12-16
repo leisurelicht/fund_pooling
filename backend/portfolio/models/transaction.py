@@ -8,7 +8,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
-from portfolio.models.asset import Asset
+from market_data.models import Asset
 
 # SIPPlan imported below as string reference "portfolio.SIPPlan"
 
@@ -272,9 +272,8 @@ class RedemptionReceipt(models.Model):
 
     transaction = models.ForeignKey(Transaction, on_delete=models.CASCADE, related_name="receipts")
     client_request_id = models.UUIDField()
-    legacy_defaults = models.JSONField(default=dict, editable=False)
-    request_fingerprint = models.CharField(max_length=64, blank=True, default="")
-    result_version = models.DateTimeField(null=True, editable=False)
+    request_fingerprint = models.CharField(max_length=64, editable=False)
+    result_version = models.DateTimeField(editable=False)
     confirm_date = models.DateField()
     shares = models.DecimalField(max_digits=18, decimal_places=4)
     nav = models.DecimalField(max_digits=12, decimal_places=4)
@@ -310,15 +309,6 @@ class RedemptionReceipt(models.Model):
     def __str__(self) -> str:
         return f"{self.transaction_id} {self.confirm_date} {self.shares}"
 
-    def save(self, **kwargs: Any) -> None:
-        """Capture verifiable application defaults for receipts imported without a request."""
-        if self._state.adding and not self.request_fingerprint:
-            self.legacy_defaults = {
-                name: str(value) if (value := getattr(self.transaction, name)) is not None else None
-                for name in ("nav", "fee", "fx_rate")
-            }
-        super().save(**kwargs)
-
 
 class RedemptionCancellation(models.Model):
     """延期赎回剩余申请单独结案，不形成成交或现金流。"""
@@ -345,7 +335,7 @@ class RedemptionCancellation(models.Model):
 
 
 class SIPSlotOccupancy(models.Model):
-    """A paid slot, a pre-upgrade vacancy, or a slot transferred by an explicit correction."""
+    """A current deduction or the destination of a slot transfer after a correction."""
 
     plan = models.ForeignKey("portfolio.SIPPlan", on_delete=models.CASCADE, related_name="slots")
     transaction = models.OneToOneField(
@@ -359,9 +349,12 @@ class SIPSlotOccupancy(models.Model):
 
         constraints = [
             models.CheckConstraint(
-                condition=Q(successor__isnull=True)
-                | (Q(transaction__isnull=True) & ~Q(successor=models.F("slot"))),
-                name="sip_slot_successor_is_distinct_and_unoccupied",
+                condition=Q(transaction__isnull=False, successor__isnull=True)
+                | (
+                    Q(transaction__isnull=True, successor__isnull=False)
+                    & ~Q(successor=models.F("slot"))
+                ),
+                name="sip_slot_has_debit_or_distinct_successor",
             )
         ]
 
@@ -376,7 +369,6 @@ class SIPStatusChange(models.Model):
         Transaction, on_delete=models.CASCADE, related_name="status_changes"
     )
     quota_slot = models.UUIDField(null=True, editable=False, db_index=True)
-    legacy_slot_options = models.JSONField(null=True, editable=False)
     released_capacity = models.BooleanField(default=True, editable=False)
     previous_status = models.CharField(max_length=12, choices=Transaction.Status.choices)
     new_status = models.CharField(max_length=12, choices=Transaction.Status.choices)

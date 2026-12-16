@@ -8,16 +8,16 @@ from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from market_data.models import Asset, AssetRule
 from portfolio.domain.applications import expected_confirm_date
 from portfolio.domain.ledger import load_ledger
-from portfolio.models import Asset, AssetRule, SIPPlan, SIPStatusChange, Transaction
+from portfolio.models import SIPPlan, SIPStatusChange, Transaction
 
 
 class SIPPlanListTests(TestCase):
@@ -768,72 +768,3 @@ class SIPPlanListTests(TestCase):
                 self.assertEqual(rows[had_room.pk]["next_scheduled_date"], "2026-12-12")
                 self.assertEqual(rows[monday.pk]["next_deduction_date"], "2026-12-14")
                 self.assertEqual(rows[monday.pk]["next_scheduled_date"], "2026-12-14")
-
-
-class SIPScheduleUpgradeTests(TransactionTestCase):
-    """旧库缺少排期和标的历史版本。升级保留真实流水以及未来可用期次。"""
-
-    def test_legacy_partial_update_cannot_prove_historical_terms(self) -> None:
-        """旧版仅保存扣款日时不会改变 updated_at，不能以该时间溯推当前排期。"""
-        executor = MigrationExecutor(connection)
-        previous = [("portfolio", "0006_quote_provider")]
-        latest = executor.loader.graph.leaf_nodes()
-        executor.migrate(previous)
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
-        old = executor.loader.project_state(previous).apps
-        user = User.objects.create_user("old-sip", email="old-sip@example.test")
-        assets = old.get_model("portfolio", "Asset").objects
-        asset = assets.create(code="OLD", type="qdii", market="US")
-        channel = old.get_model("channels", "UserChannel").objects.create(
-            user_id=user.pk, name="旧渠道"
-        )
-        owner = dict(user_id=user.pk, asset_id=asset.pk, channel_id=channel.pk)
-        plans = old.get_model("portfolio", "SIPPlan").objects
-        plan = plans.create(
-            **owner,
-            start_date=date(2024, 11, 18),
-            amount=500,
-            frequency="weekly",
-            deduction_day=5,
-            on_non_trading="skip",
-            end_type="by_count",
-            end_count=12,
-        )
-        stamp = datetime(2024, 11, 18, 8, tzinfo=UTC)
-        assets.filter(pk=asset.pk).update(updated_at=stamp)
-        plans.filter(pk=plan.pk).update(created_at=stamp, updated_at=stamp)
-        plan.deduction_day = 4
-        plan.save(update_fields=["deduction_day"])
-        orders = old.get_model("portfolio", "Transaction").objects
-        orders.create(
-            **owner,
-            sip_plan_id=plan.pk,
-            trade_date=date(2024, 11, 22),
-            status="confirmed",
-            type="buy",
-            source="sip",
-            venue="otc",
-            amount=500,
-            confirmed_amount=300,
-            shares=10,
-        )
-        before = list(orders.values())
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT clock_timestamp()")
-            upgrade_started = cursor.fetchone()[0]
-        MigrationExecutor(connection).migrate(latest)
-        self.assertGreaterEqual(
-            SIPPlan.objects.get(pk=plan.pk).schedule_known_since, upgrade_started
-        )
-        self.assertEqual(list(Transaction.objects.values()), before)
-        self.client.force_login(user)
-        with patch(
-            "portfolio.views.sips.timezone",
-            SimpleNamespace(localdate=lambda **_: date(2024, 11, 29)),
-        ):
-            row = self.client.get(reverse("portfolio:sip-plan-list")).json()["results"][0]
-        self.assertEqual((row["last_skip_reason"], row["last_skip_scheduled_date"]), (None, None))
-        self.assertEqual(
-            (row["confirmed_count"], row["total_invested"], row["next_deduction_date"]),
-            (1, "300.00", "2024-12-05"),
-        )

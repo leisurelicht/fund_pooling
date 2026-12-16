@@ -6,7 +6,7 @@
 用法：
     python manage.py seed_demo_holdings                  # 默认写入 Licht 账号
     python manage.py seed_demo_holdings --username testuser
-    python manage.py seed_demo_holdings --reset           # 先清空这三只基金再写入
+    python manage.py seed_demo_holdings --reset           # 重建这三只基金的交易并重新结算当天
 
 口径说明（与 App 资产详情页对齐）：
 - 三只基金均为场外（otc）人民币份额，净值取 nav，因此持仓重放会用 ``nav`` 计价。
@@ -33,14 +33,15 @@ from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.db import models, transaction
-from django.db.models import F
+from django.db import transaction
 from django.utils import timezone
 
 from channels.models import Channel, UserChannel
 from channels.services import promote_default
-from portfolio.domain.position import calculate_positions
-from portfolio.models import Asset, AssetPrice, DailySnapshot, Transaction
+from market_data.models import Asset, AssetPrice
+from market_data.services.quotes import lock_market_data, store_quotes
+from portfolio.domain.snapshots import settle_day
+from portfolio.models import DailySnapshot, Transaction
 
 
 @dataclass(frozen=True)
@@ -139,7 +140,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--reset",
             action="store_true",
-            help="先删除这三只基金在该账号下的交易记录，再重新写入",
+            help="重建该账号下三只演示基金的交易，并重新结算当天快照",
         )
 
     @transaction.atomic
@@ -148,6 +149,8 @@ class Command(BaseCommand):
         username: str = options["username"]
         reset: bool = options["reset"]
 
+        # Quote writers acquire the market lock before any account rows.
+        lock_market_data(writing=True)
         user_model = get_user_model()
         try:
             user = user_model.objects.select_for_update().get(username=username)
@@ -155,6 +158,7 @@ class Command(BaseCommand):
             raise CommandError(f"账号 {username!r} 不存在") from exc
 
         channels: list[UserChannel] = []
+        prices: list[AssetPrice] = []
 
         if reset:
             codes = [f.code for f in DEMO_FUNDS]
@@ -165,7 +169,15 @@ class Command(BaseCommand):
             channel = self._ensure_channel(user, fund.channel_name)
             channels.append(channel)
             asset = self._upsert_asset(fund)
-            self._upsert_price(asset, fund)
+            prices.append(
+                AssetPrice(
+                    asset=asset,
+                    date=fund.nav_date,
+                    kind=AssetPrice.Kind.NAV,
+                    price=fund.nav,
+                    source=AssetPrice.Source.MANUAL,
+                )
+            )
 
             self._upsert_opening_balance(user, asset, channel, fund)
 
@@ -184,7 +196,15 @@ class Command(BaseCommand):
                 f"成本 {fund.cost}{pending_note}{legacy_note}  渠道 {channel.display_name}"
             )
 
-        self._upsert_snapshot(user, reset=reset)
+        store_quotes(prices=prices)
+        today = timezone.localdate()
+        if reset or not DailySnapshot.objects.filter(user=user, date=today).exists():
+            settle_day(user, today, force=True)
+            self.stdout.write(f"  已结算 {today} 的快照")
+        else:
+            self.stdout.write(
+                self.style.WARNING(f"已存在 {today} 的快照，跳过（加 --reset 可更新）")
+            )
 
         names = "、".join(dict.fromkeys(c.display_name for c in channels))
         self.stdout.write(
@@ -233,15 +253,6 @@ class Command(BaseCommand):
             asset.name = fund.name
             asset.save(update_fields=["name"])
         return asset
-
-    def _upsert_price(self, asset: Asset, fund: DemoFund) -> None:
-        """写入该基金指定日期的最新净值（手工来源）。"""
-        AssetPrice.objects.update_or_create(
-            asset=asset,
-            date=fund.nav_date,
-            kind=AssetPrice.Kind.NAV,
-            defaults={"price": fund.nav, "source": AssetPrice.Source.MANUAL},
-        )
 
     def _upsert_opening_balance(
         self, user: Any, asset: Asset, channel: UserChannel, fund: DemoFund
@@ -379,75 +390,3 @@ class Command(BaseCommand):
                 source=Transaction.Source.SIP,
                 notes="定投确认中（演示数据）",
             )
-
-    def _upsert_snapshot(self, user: Any, *, reset: bool) -> None:
-        """写入今日快照，让总览页的累计收益与持仓口径一致。
-
-        总览的累计收益 / 成本基础读的是 ``DailySnapshot``，快照为空时会退化成
-        0.00，与持仓页对不上。这里按重放结果补一条今日快照。
-
-        已存在今日快照时默认跳过，避免覆盖真实结算结果；``--reset`` 只更新
-        由持仓与在途推导出来的字段，保留 daily_gain / daily_gain_pct / net_inflow
-        / daily_gain_reason 等由结算产生的字段，不整行删除。
-
-        ``in_transit`` 由未确认交易聚合而来，重算只会让它与当前在途一致，
-        因此也归入可重算字段。
-        """
-        today = timezone.localdate()
-
-        # include_zero=True 才能把已清仓持仓的已实现收益一并计入
-        rows, totals = calculate_positions(user, include_zero=True)
-        realized_gain = sum((r.realized_gain for r in rows), Decimal("0.00"))
-
-        # 在途口径见架构 §3.8：只算「钱已付、份额未确认」的买入，按交易日汇率折成 CNY
-        pending_total = Transaction.objects.filter(
-            user=user,
-            status=Transaction.Status.PENDING,
-            type=Transaction.Type.BUY,
-        ).aggregate(total=models.Sum(F("amount") * F("fx_rate")))["total"]
-        in_transit = (pending_total or Decimal("0.00")).quantize(Decimal("0.01"))
-
-        position_fields = {
-            "total_market_value": totals.market_value,
-            "remaining_cost": totals.remaining_cost,
-            "holding_gain": totals.holding_gain,
-            "realized_gain": realized_gain,
-            "in_transit": in_transit,
-            "missing_price": totals.missing_price,
-            "missing_fx": totals.missing_fx,
-        }
-
-        snapshot = DailySnapshot.objects.filter(user=user, date=today).first()
-
-        if snapshot is None:
-            has_previous = DailySnapshot.objects.filter(user=user, date__lt=today).exists()
-            DailySnapshot.objects.create(
-                user=user,
-                date=today,
-                # 简化口径：一期只把累计投入当作净流入，未按买卖日期区分，
-                # 也不含 pending 的在途部分；等 daily_gain 真正开始计算时需要补齐
-                net_inflow=totals.remaining_cost,
-                daily_gain=None,
-                daily_gain_pct=None,
-                daily_gain_reason="" if has_previous else "缺少前一交易日的快照",
-                **position_fields,
-            )
-            self.stdout.write(
-                f"  已写入 {today} 的快照：收益 {totals.holding_gain}，"
-                f"成本 {totals.remaining_cost}，在途 {in_transit}"
-            )
-            return
-
-        if not reset:
-            self.stdout.write(
-                self.style.WARNING(f"已存在 {today} 的快照，跳过（加 --reset 可更新）")
-            )
-            return
-
-        for field, value in position_fields.items():
-            setattr(snapshot, field, value)
-        snapshot.save(update_fields=list(position_fields))
-        self.stdout.write(
-            f"  已更新 {today} 快照的持仓字段："
-            f"收益 {totals.holding_gain}，成本 {totals.remaining_cost}"
-        )

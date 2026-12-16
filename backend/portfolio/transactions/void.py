@@ -25,9 +25,7 @@ from portfolio.domain.ledger import load_ledger
 from portfolio.domain.ledger_writes import Holding, LedgerConflict, check_share_events, holding_key
 from portfolio.domain.sip_quota import (
     Release,
-    adopt_legacy_slots,
     assign_slot,
-    bind_reviewed_slot,
     deductions,
     occupy,
     quota_full,
@@ -204,7 +202,6 @@ def apply_decision(
     """Apply one statement and store its exact response under the reviewed operation and key."""
     decision = DECISIONS[data["decision"]]
     changed = []
-    bind_reviewed_slot(change, replacement)
     if decision != SIPReconciliation.Decision.REPLACEMENT:
         swapped = void(replacement) if decision == SIPReconciliation.Decision.ORIGINAL else None
         transition(original, PENDING)
@@ -295,8 +292,6 @@ def restore_original(
             return review(
                 original, candidates, "流水或计划名额已变更，请重新核对", eligible=eligible
             )
-        adopt_legacy_slots(plan)
-        change.refresh_from_db()
         return apply_decision(plan, original, replacement, change, data)
     if busy:
         message = (
@@ -305,7 +300,6 @@ def restore_original(
             else "计划名额已满，请核对原笔与补位扣款"
         )
         return review(original, candidates, message, eligible=eligible)
-    adopt_legacy_slots(plan)
     transition(original, PENDING)
     assign_slot(plan, original, preferred=change.quota_slot)
     since = validate_changes(plan.user, [original])

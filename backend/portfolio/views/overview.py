@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from channels.models import UserChannel
 from core.api import current_user
+from market_data.calendar import Calendar
 from portfolio.domain.ledger import CENT, load_ledger
 from portfolio.domain.position import (
     PositionRow,
@@ -24,7 +25,6 @@ from portfolio.domain.position import (
 )
 from portfolio.domain.returns import ledger_return
 from portfolio.domain.snapshots import current_return
-from portfolio.domain.valuation import Calendar
 from portfolio.models import Transaction
 from portfolio.serializers import (
     PositionPaginatedResponseSerializer,

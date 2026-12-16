@@ -7,21 +7,11 @@ from functools import cached_property
 
 from django.db.models import Q
 
-from portfolio.domain.valuation import (
-    MAX_MISSED,
-    Calendar,
-    OpeningMark,
-    disclosure_gaps,
-    settlement_cutoff,
-)
-from portfolio.models import (
-    AssetPrice,
-    AssetRule,
-    DailySnapshot,
-    FxRate,
-    SnapshotFxDependency,
-    SnapshotPriceDependency,
-)
+from market_data.calendar import Calendar
+from market_data.models import AssetPrice, AssetRule, FxRate
+from market_data.services.disclosure import MAX_MISSED, disclosure_gaps
+from portfolio.domain.valuation import OpeningMark, settlement_cutoff
+from portfolio.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
 
 
 @dataclass
@@ -186,15 +176,11 @@ def _collect(
         "user_id", "date", "valuation_inputs", "return_inputs"
     )
     for user_id, day, valuation, inputs in snapshots.iterator():
-        if any(changes(day, mark) for mark in valuation or ()):
+        if any(changes(day, mark) for mark in valuation):
             affected[user_id, day] = True
-        elif (
-            inputs
-            and "legacy" not in inputs
-            and any(
-                changes(date.fromisoformat(target), mark)
-                for target, part in inputs.items()
-                for mark in part["openings"]
-            )
+        elif any(
+            changes(date.fromisoformat(target), mark)
+            for target, part in inputs.items()
+            for mark in part["openings"]
         ):
             affected.setdefault((user_id, day), False)

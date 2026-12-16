@@ -13,9 +13,10 @@ from django.test import TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from market_data.models import AssetPrice
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.snapshots import settle_day
-from portfolio.models import AssetPrice, DailySnapshot, SIPPlan, Transaction
+from portfolio.models import DailySnapshot, SIPPlan, Transaction
 from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 

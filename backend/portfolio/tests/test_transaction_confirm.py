@@ -12,15 +12,10 @@ from django.db import connections
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
+from market_data.models import AssetPrice, AssetRule
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.snapshots import settle_day
-from portfolio.models import (
-    AssetPrice,
-    AssetRule,
-    DailySnapshot,
-    SIPPlan,
-    Transaction,
-)
+from portfolio.models import DailySnapshot, SIPPlan, Transaction
 from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 
 
@@ -248,34 +243,23 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.post(another, outcome="failed", failed_on=self.thu).status_code, 200)
         self.assertEqual(self.holdings(self.fri), (20, 20, Decimal("-2138.5")))
 
-    def test_historical_deferred_receipt_retry_and_independent_cancellation(self) -> None:
-        """An older split receipt can lack a request hash, explicit net and parent totals."""
+    def test_deferred_receipt_retry_after_independent_cancellation(self) -> None:
+        """A replay keeps the balance and version of the accepted fill after cancellation."""
         sale = self.order("sell", shares=80, amount=None)
-        key = str(uuid4())
-        sale.receipts.create(
-            client_request_id=key,
-            confirm_date=self.wed,
-            shares=50,
-            nav=8,
-            amount=400,
-            fee=5,
-            fx_rate=1,
-            remainder="defer",
-        )
-        old = self.partial(sale, client_request_id=key, nav=8, net_proceeds=395)
-        prior = self.post(sale, **old).json()
+        request = self.partial(sale, nav=8, net_proceeds=395)
+        prior = self.post(sale, **request).json()
         self.assertEqual((prior["remaining_shares"], prior["net_proceeds"]), ("30.0000", "395.00"))
         detail = reverse("portfolio:transaction-detail", args=[sale.pk])
         current = self.client.get(detail).json()
         self.assertEqual(prior["version"], current["version"])
         self.assertEqual((current["amount"], current["nav"]), ("400.00", "8.0000"))
         self.assertEqual(
-            self.post(sale, **{k: v for k, v in old.items() if k != "shares"}).status_code, 409
+            self.post(sale, **{k: v for k, v in request.items() if k != "shares"}).status_code, 409
         )
         self.assertEqual(
-            self.post(sale, **{k: v for k, v in old.items() if k != "fee"}).status_code, 409
+            self.post(sale, **{k: v for k, v in request.items() if k != "fee"}).status_code, 409
         )
-        self.assertEqual(self.post(sale, **(old | {"net_proceeds": 390})).status_code, 409)
+        self.assertEqual(self.post(sale, **(request | {"net_proceeds": 390})).status_code, 409)
         closed = self.post(
             sale,
             outcome="cancel_remainder",
@@ -289,33 +273,20 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(
             (self.holdings(self.wed), self.holdings(self.fri)), ((50, 20, -395), (50, 50, 0))
         )
-        self.assertEqual(self.post(sale, **old).json(), prior | {"version": None})
+        self.assertEqual(self.post(sale, **request).json(), prior)
         self.assertEqual(self.client.get(detail).json()["version"], closed["version"])
 
-    def test_legacy_inherited_nav_survives_a_later_fill(self) -> None:
-        """Verify inherited NAV before and after closure, also with no intervening retry."""
+    def test_inherited_nav_survives_a_later_fill(self) -> None:
+        """A retry matches the original request even when the parent's NAV later changes."""
         for prior_retry in (True, False):
             sale = self.order("sell", shares=80, nav=8)
-            receipt = sale.receipts.create(
-                client_request_id=uuid4(),
-                confirm_date=self.wed,
-                shares=50,
-                nav=8,
-                amount=400,
-                net_proceeds=395,
-                fee=None,
-                fx_rate=1,
-                remainder="defer",
-            )
-            request = self.partial(
-                sale, client_request_id=str(receipt.client_request_id), net_proceeds=395
-            )
+            request = self.partial(sale, net_proceeds=395)
             del request["nav"], request["fee"]
+            first = self.post(sale, **request)
+            self.assertEqual(first.status_code, 200, first.content)
             if prior_retry:
-                self.assertEqual(self.post(sale, **request).status_code, 200)
-            version = self.client.get(
-                reverse("portfolio:transaction-detail", args=[sale.pk])
-            ).json()["version"]
+                self.assertEqual(self.post(sale, **request).json(), first.json())
+            version = first.json()["version"]
             final = self.post(
                 sale,
                 client_request_id=str(uuid4()),
@@ -331,7 +302,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
             self.assertEqual(replay.status_code, 200)
             self.assertEqual(
                 (replay.json()["remaining_shares"], replay.json()["nav"], replay.json()["version"]),
-                ("30.0000", "8.0000", None),
+                ("30.0000", "8.0000", version),
             )
             self.assertEqual(self.post(sale, **(request | {"nav": 9})).status_code, 409)
             self.assertEqual(sale.receipts.count(), 2)
@@ -339,26 +310,14 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
             sale.save(update_fields=["status"])
 
         unpriced = self.order("sell", shares=80)
-        receipt = unpriced.receipts.create(
-            client_request_id=uuid4(),
-            confirm_date=self.wed,
-            shares=50,
-            nav=8,
-            amount=400,
-            net_proceeds=395,
-            fee=None,
-            fx_rate=1,
-            remainder="defer",
-        )
-        request["client_request_id"] = str(receipt.client_request_id)
-        # A value added to the mutable parent later is not proof it was originally supplied.
-        unpriced.nav = Decimal(8)
-        unpriced.save()
-        self.assertEqual(self.post(unpriced, **request).status_code, 409)
-        self.assertEqual(self.post(unpriced, **(request | {"nav": 8})).status_code, 200)
+        explicit = self.partial(unpriced, nav=8)
+        self.assertEqual(self.post(unpriced, **explicit).status_code, 200)
+        # The first fill populated the parent NAV, but omitting that input changes the request.
+        del explicit["nav"]
+        self.assertEqual(self.post(unpriced, **explicit).status_code, 409)
 
-    def test_legacy_full_net_and_receipt_amount_sort(self) -> None:
-        """Old full fills accept their verifiable net and split fills sort by actual gross."""
+    def test_unkeyed_full_net_and_receipt_amount_sort(self) -> None:
+        """Full fills accept their verifiable net and split fills sort by actual gross."""
         single = self.order(
             "sell", shares=50, nav=8, amount=400, fee=5, status="confirmed", confirm_date=self.tue
         )
@@ -370,6 +329,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         )
         split = self.order("sell", shares=50, nav=10, amount=500, fee=10)
         split.receipts.create(
+            result_version=split.updated_at,
             client_request_id=uuid4(),
             confirm_date=self.tue,
             shares=20,

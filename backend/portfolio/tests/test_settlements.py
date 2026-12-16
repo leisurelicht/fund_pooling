@@ -7,22 +7,19 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
-from django.db import IntegrityError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from django.db import IntegrityError, transaction
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 
 from channels.models import UserChannel
+from market_data.models import Asset, AssetPrice, FxRate
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.returns import annualized_return
 from portfolio.management.commands.settle_snapshot import Command
 from portfolio.models import (
-    Asset,
-    AssetPrice,
     DailySnapshot,
-    FxRate,
     RedemptionCancellation,
     RedemptionReceipt,
     SIPPlan,
@@ -635,6 +632,7 @@ class SettlementExamples(TestCase):
         self.assertIsNone(order.fee)
         first = RedemptionReceipt.objects.create(
             transaction=order,
+            result_version=order.updated_at,
             client_request_id=uuid4(),
             confirm_date=self.second,
             shares=50,
@@ -660,6 +658,7 @@ class SettlementExamples(TestCase):
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.third, price=11)
         last = RedemptionReceipt.objects.create(
             transaction=order,
+            result_version=order.updated_at,
             client_request_id=uuid4(),
             confirm_date=self.third,
             shares=30,
@@ -699,6 +698,7 @@ class SettlementExamples(TestCase):
         order = self.order("sell", 300, 80, status="confirmed", fee=2, net_proceeds=298)
         RedemptionReceipt.objects.create(
             transaction=order,
+            result_version=order.updated_at,
             client_request_id=uuid4(),
             confirm_date=self.second,
             shares=30,
@@ -737,6 +737,7 @@ class SettlementExamples(TestCase):
         order = self.order("sell", 300, 80, fee=2, confirm_date=self.second)
         RedemptionReceipt.objects.create(
             transaction=order,
+            result_version=order.updated_at,
             client_request_id=uuid4(),
             confirm_date=self.second,
             shares=30,
@@ -839,6 +840,7 @@ class SettlementExamples(TestCase):
                 receipts.append(
                     RedemptionReceipt.objects.create(
                         transaction=sell,
+                        result_version=sell.updated_at,
                         client_request_id=uuid4(),
                         confirm_date=self.second,
                         shares=10,
@@ -980,101 +982,3 @@ class AnnualizedReturnExamples(SimpleTestCase):
         self.assertEqual(annualized_return(flows, day + timedelta(days=365), Decimal(1100)), 10)
         self.assertEqual(annualized_return(flows, day + timedelta(days=365), Decimal(800)), -20)
         self.assertIsNone(annualized_return(flows, day, Decimal(1100)))
-
-
-class SettlementMigrationTests(TransactionTestCase):
-    """Upgrade legacy confirmed, pending and voided orders in the isolated test database."""
-
-    before_settlements = [
-        ("portfolio", "0002_tradingholiday_channel_dailysnapshot_fxrate_sipplan_and_more")
-    ]
-    merged = [("portfolio", "0003_settlement_receipts_and_sip_history")]
-
-    def test_only_confirmed_otc_subscriptions_are_backfilled(self) -> None:
-        """Preserve historical fees, dates and statuses while migrating old full confirmations."""
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.before_settlements)
-        self.addCleanup(
-            lambda: MigrationExecutor(connection).migrate(executor.loader.graph.leaf_nodes())
-        )
-        old = executor.loader.project_state(self.before_settlements).apps
-        user = User.objects.create_user("pre-migration", email="before@example.test")
-        fund = old.get_model("portfolio", "Asset").objects.create(code="PRE0001", name="旧基金")
-        channel = old.get_model("channels", "UserChannel").objects.create(
-            user_id=user.pk, name="旧渠道"
-        )
-        orders = old.get_model("portfolio", "Transaction").objects
-        for status in ("confirmed", "pending", "voided"):
-            orders.create(
-                user_id=user.pk,
-                asset_id=fund.pk,
-                channel_id=channel.pk,
-                type="buy",
-                venue="otc",
-                status=status,
-                trade_date=date(2025, 1, 1),
-                amount=500,
-                shares=50,
-                fee=3,
-            )
-        sell = orders.create(
-            user_id=user.pk,
-            asset_id=fund.pk,
-            channel_id=channel.pk,
-            type="sell",
-            venue="otc",
-            status="confirmed",
-            trade_date=date(2025, 1, 2),
-            amount=100,
-            shares=10,
-            fee=0,
-        )
-        # The replay assertion below uses the current models and their related tables.
-        MigrationExecutor(connection).migrate(executor.loader.graph.leaf_nodes())
-        actual = {
-            t.status: (t.confirmed_amount, t.confirm_date, t.fee)
-            for t in Transaction.objects.filter(user=user, type="buy")
-        }
-        self.assertEqual(
-            actual,
-            {"confirmed": (500, None, 3), "pending": (None, None, 3), "voided": (None, None, 3)},
-        )
-        legacy_sell = Transaction.objects.get(pk=sell.pk)
-        self.assertEqual(
-            (legacy_sell.confirmed_amount, legacy_sell.net_proceeds, legacy_sell.fee),
-            (None, None, 0),
-        )
-        rows, _ = calculate_positions(user, date(2025, 1, 2))
-        self.assertEqual((rows[0].shares, rows[0].remaining_cost), (40, 400))
-
-    def test_existing_daily_schedules_are_normalized(self) -> None:
-        """既有每日计划的休市策略和扣款日统一，周定投的选择仍可照常执行。"""
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-        executor.migrate(self.before_settlements)
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
-        old = executor.loader.project_state(self.before_settlements).apps
-        user = User.objects.create_user("old-sip", email="old-sip@example.test")
-        asset = old.get_model("portfolio", "Asset").objects.create(code="PRE")
-        channel = old.get_model("channels", "UserChannel").objects.create(
-            user_id=user.pk, name="旧渠道"
-        )
-        plans = old.get_model("portfolio", "SIPPlan").objects
-        for frequency in ("daily", "weekly"):
-            plans.create(
-                user_id=user.pk,
-                asset_id=asset.pk,
-                channel_id=channel.pk,
-                frequency=frequency,
-                amount=100,
-                start_date=date(2025, 1, 1),
-                on_non_trading="skip",
-                deduction_day=2,
-            )
-        MigrationExecutor(connection).migrate(self.merged)
-        self.assertEqual(
-            set(SIPPlan.objects.values_list("frequency", "on_non_trading", "deduction_day")),
-            {("daily", "postpone", None), ("weekly", "skip", 2)},
-        )
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            SIPPlan.objects.filter(frequency="daily").update(on_non_trading="skip")
