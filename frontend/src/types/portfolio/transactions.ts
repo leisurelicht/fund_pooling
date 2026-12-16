@@ -1,4 +1,5 @@
-import type { AssetType, Currency, Paginated, Venue } from './common'
+import type { Paginated } from '@/types/pagination'
+import type { AssetType, Currency, Venue } from './common'
 import type { SnapshotRange } from './snapshots'
 
 export type TransactionType =

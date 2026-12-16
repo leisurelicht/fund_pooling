@@ -1,6 +1,7 @@
 import { request } from '../client'
 import { requiresCodeQuery } from '@/router/assetDetail'
-import type { Asset, AssetDetail, AssetPrice, ChartPriceKind, Paginated, PricePoint, SyncResult } from '@/types/portfolio'
+import type { Paginated } from '@/types/pagination'
+import type { Asset, AssetDetail, AssetPrice, ChartPriceKind, PricePoint, SyncResult } from '@/types/portfolio'
 
 export async function searchAssets(q: string, page = 1): Promise<Paginated<Asset>> {
   const params = new URLSearchParams()

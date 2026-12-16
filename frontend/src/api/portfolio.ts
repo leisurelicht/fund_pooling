@@ -1,5 +1,4 @@
 export * from './portfolio/assets'
-export * from './portfolio/channels'
 export * from './portfolio/positions'
 export * from './portfolio/settings'
 export * from './portfolio/sips'

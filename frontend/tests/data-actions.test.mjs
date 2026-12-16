@@ -98,6 +98,7 @@ test('统计明确展示删除范围与保留范围，不能靠多余空格或�
   assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['GET', '/api/portfolio/data/stats/']])
   assert.match(html, /128 条交易（含转移）.*3 个定投计划.*4 个渠道.*46 天快照和 1 条账本设置/s)
   assert.match(html, /赎回回单 2 条/)
+  assert.match(html, /预置渠道、个人别名和私有渠道。系统预置目录会保留/)
   assert.match(html, /保留资产字典及全部价格、汇率（含手工录入）/)
   assert.match(html, /此操作不可恢复/)
   assert.match(html, /class="primary-button danger" disabled/)

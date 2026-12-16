@@ -3,7 +3,6 @@
 
 export type * from './portfolio/common'
 export type * from './portfolio/assets'
-export type * from './portfolio/channels'
 export type * from './portfolio/positions'
 export type * from './portfolio/settings'
 export type * from './portfolio/sips'

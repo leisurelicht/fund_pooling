@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/api/client'
 import { createFxRate, deleteFxRate, fetchFxRates } from '@/api/portfolio'
-import type { FxRate, Paginated } from '@/types/portfolio'
+import type { Paginated } from '@/types/pagination'
+import type { FxRate } from '@/types/portfolio'
 import { shanghaiDate } from '@/utils/date'
 import { fixedDecimal, scaled } from '@/utils/decimal'
 
@@ -221,6 +222,16 @@ header { justify-content: space-between; margin-bottom: 8px; }
 header, nav, .actions { padding-inline-end: 20px; }
 h4 { margin: 0; font-size: 14px; color: var(--text-strong); }
 .ghost-button, .fx-rates > select { padding: 8px 10px; font-size: 13px; }
+.fx-rates > select {
+  appearance: none;
+  padding-right: 38px;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+}
+@media (forced-colors: active) {
+  .fx-rates > select { appearance: auto; background-image: none; }
+}
 p { color: var(--text-muted); margin: 10px 0 0; }
 p[role="alert"], .actions .danger { color: var(--error); }
 .notice { color: var(--ok); }

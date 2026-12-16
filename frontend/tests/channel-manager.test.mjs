@@ -7,7 +7,7 @@ import { createTestServer } from './helpers/vite.mjs'
 
 const server = await createTestServer()
 const { default: ChannelManager } = await server.ssrLoadModule('/src/components/settings/ChannelManager.vue')
-const first = { id: 1, name: '支付宝', type: 'third_party', is_default: true, is_archived: false, is_used: false }
+const first = { id: 1, preset_id: null, preset_name: null, alias: '', name: '支付宝', type: 'third_party', is_default: true, is_archived: false, is_used: false }
 const second = { ...first, id: 2, name: '天天基金', is_default: false }
 const archived = { ...second, id: 3, is_archived: true }
 
@@ -33,7 +33,7 @@ async function setup(t, fetch, initial = null) {
 
 test('设置页保留渠道类型、默认标签、归档行和分页操作', async t => {
   const { html } = await setup(t, null, page([first, second, archived], '/?page=2'))
-  assert.match(html, /新建渠道.*渠道列表.*支付宝.*第三方平台.*class="badge".*默认.*使用中.*天天基金.*class="archived".*天天基金.*已归档/s)
+  assert.match(html, /添加渠道.*渠道列表.*支付宝.*第三方平台.*class="badge".*默认.*使用中.*天天基金.*class="archived".*天天基金.*已归档/s)
   assert.equal(html.match(/class="badge"/g).length, 1)
   assert.match(html, /上一页.*下一页/s)
   assert.match(html, /第三方平台.*银行.*券商.*直销/s)
@@ -42,7 +42,7 @@ test('设置页保留渠道类型、默认标签、归档行和分页操作', as
 test('新建只发送有效的名称和类型，重复提交只写一次，再按服务端结果显示默认渠道', async t => {
   const rows = []
   const { form } = await setup(t, (url, { method, headers, body }) => {
-    assert.match(url.pathname, /\/portfolio\/channels\/$/)
+    assert.match(url.pathname, /\/channels\/$/)
     if (method === 'POST') {
       assert.equal(headers.get('X-CSRFToken'), 'test')
       const row = [first, second][rows.length]
@@ -60,7 +60,8 @@ test('新建只发送有效的名称和类型，重复提交只写一次，再�
   }
   assert.deepEqual(rows, [])
   for (const row of [first, second]) {
-    form.open()
+    await form.open()
+    form.switchSource('private')
     form.name.value = ' ' + row.name + ' '
     await Promise.all([form.save(), form.save()])
     assert.equal(form.savedId.value, row.id)
@@ -107,13 +108,13 @@ test('新建拒绝时显示字段错误，结果不明时提示先核对并仅�
   assert.deepEqual(form.result.value.results, [first])
 })
 
-test('默认与归档操作互斥，已归档只能改名或取消归档', async t => {
+test('默认与归档操作互斥，已归档只能编辑或取消归档', async t => {
   const { html } = await setup(t, null, page([first, second, archived]))
   const [a, b, c] = html.match(/<tr[^>]*>.*?<\/tr>/gs).slice(1)
-  assert.match(a, /改名.*归档/s)
+  assert.match(a, /编辑.*归档/s)
   assert.doesNotMatch(a, /设为默认|取消归档/)
-  assert.match(b, /改名.*设为默认.*归档/s)
-  assert.match(c, /改名.*取消归档/s)
+  assert.match(b, /编辑.*设为默认.*归档/s)
+  assert.match(c, /编辑.*取消归档/s)
   assert.doesNotMatch(c, /设为默认/)
 })
 
@@ -331,4 +332,170 @@ test('加载列表期间成功记账时丢弃已过期的可删除状态', async
   await form.load(1)
   assert.equal(reads, 2)
   assert.equal(form.result.value.results[0].is_used, true)
+})
+
+test('渠道接口独立挂载并保留筛选参数', async t => {
+  const api = await server.ssrLoadModule('/src/api/channels.ts')
+  const base = (server.config.env.VITE_API_BASE ?? '/api').replace(/\/$/, '')
+  const calls = []
+  await setup(t, (url, options) => {
+    calls.push([options.method ?? 'GET', url.pathname + url.search])
+    return Response.json({ id: 42 })
+  })
+  await api.fetchChannelPresets()
+  await api.fetchUserChannels({ include_archived: '0' })
+  await api.createUserChannel({ name: '银行', type: 'bank' })
+  await api.updateUserChannel(42, { is_default: true })
+  await api.deleteUserChannel(42)
+  assert.deepEqual(calls, [
+    ['GET', base + '/channels/presets/'],
+    ['GET', base + '/channels/?include_archived=0'],
+    ['POST', base + '/channels/'],
+    ['PATCH', base + '/channels/42/'],
+    ['DELETE', base + '/channels/42/'],
+  ])
+})
+
+const preset = { id: 87, name: '招商银行', type: 'bank', user_channel_id: null, is_archived: false }
+const subscription = {
+  ...first, id: 21, preset_id: preset.id, preset_name: preset.name, type: 'bank',
+  name: '工资卡', alias: '工资卡',
+}
+
+test('添加预置平台后按个人渠道 ID 编辑和清空别名，不发送共享名称或类型', async t => {
+  const calls = []
+  let current = subscription
+  const { form, html } = await setup(t, (url, { method, body }) => {
+    if (method === 'GET') return Response.json(page([current]))
+    const payload = JSON.parse(body)
+    calls.push([url.pathname.split('/channels/')[1], method, payload])
+    current = { ...subscription, alias: payload.alias, name: payload.alias || preset.name }
+    return Response.json(current)
+  }, page([subscription, second]))
+  assert.match(html, /工资卡.*预置 · 招商银行.*别名.*私有渠道/s)
+  await form.open()
+  assert.equal(form.source.value, 'preset')
+  await form.save()
+  assert.equal(calls.length, 0)
+  form.selectPreset(preset)
+  form.name.value = ' 工资卡 '
+  await Promise.all([form.save(), form.save()])
+  assert.equal(form.savedId.value, 21)
+  await form.open(current)
+  assert.equal(form.name.value, '工资卡')
+  form.name.value = '   '
+  await form.save()
+  assert.equal(form.result.value.results[0].name, '招商银行')
+  assert.deepEqual(calls, [
+    ['', 'POST', { preset_id: 87, alias: '工资卡' }],
+    ['21/', 'PATCH', { alias: '' }],
+  ])
+})
+
+test('目录中已添加项不可重复提交，恢复归档只更新旧绑定的状态', async t => {
+  const calls = []
+  const { form } = await setup(t, (url, { method, body }) => {
+    if (method === 'GET') return Response.json(page([subscription]))
+    calls.push([url.pathname.split('/channels/')[1], method, JSON.parse(body)])
+    return Response.json(subscription)
+  })
+  await form.open()
+  form.selectPreset({ ...preset, user_channel_id: 21 })
+  await form.save()
+  assert.equal(calls.length, 0)
+  form.selectPreset(null)
+  form.selectPreset({ ...preset, user_channel_id: 21, is_archived: true })
+  assert.equal(form.submitText.value, '恢复渠道')
+  await form.save()
+  assert.match(form.notice.value, /已恢复.*工资卡/)
+  assert.deepEqual(calls, [['21/', 'PATCH', { is_archived: false }]])
+})
+
+test('目录冲突会重读个人列表并清空选择，切换私有模式不会泄露上一次选择', async t => {
+  const calls = []
+  const { form } = await setup(t, (_, { method, body }) => {
+    if (method === 'GET') return Response.json(page([subscription]))
+    calls.push(JSON.parse(body))
+    if (calls.length === 1) return Response.json({ detail: '已添加该预置渠道' }, { status: 409 })
+    return Response.json(first)
+  })
+  await form.open()
+  form.selectPreset(preset)
+  await form.save()
+  await setImmediate()
+  assert.equal(form.formError.value, '已添加该预置渠道')
+  assert.equal(form.selected.value, null)
+  assert.equal(form.result.value.results[0].id, 21)
+  form.selectPreset(preset)
+  form.name.value = '旧别名'
+  form.switchSource('private')
+  assert.equal(form.name.value, '')
+  assert.equal(form.selected.value, null)
+  form.name.value = '备用账户'
+  form.type.value = 'direct'
+  await form.save()
+  assert.deepEqual(calls, [{ preset_id: 87 }, { name: '备用账户', type: 'direct' }])
+})
+
+test('预置列表按名称和类别搜索，已添加、可恢复的渠道有明确标记', async t => {
+  const { default: Picker } = await server.ssrLoadModule('/src/components/settings/ChannelPresetPicker.vue')
+  const rows = [preset, { ...preset, id: 88, user_channel_id: 7, name: '甲银行' },
+    { ...preset, id: 89, user_channel_id: 8, name: '天天基金', type: 'third_party', is_archived: true }]
+  let state
+  let attempts = 0
+  const changes = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.match(url, /\/channels\/presets\/$/)
+    if (++attempts === 1) throw new Error('offline')
+    return Response.json(rows)
+  })
+  const html = await renderToString(h({
+    ...Picker,
+    async setup(props, ctx) {
+      state = Picker.setup(props, ctx)
+      await state.load()
+      assert.match(state.error.value, /加载失败/)
+      await state.load()
+      return state
+    },
+  }, { selected: preset, busy: false, onSelect: row => changes.push(row) }))
+  assert.match(html, /天天基金.*已归档.*招商银行.*disabled.*甲银行.*已添加/s)
+  state.search('招商')
+  assert.deepEqual(state.groups.value.flatMap(g => g.items.map(i => i.id)), [87])
+  state.search('第三方')
+  assert.deepEqual(state.groups.value.flatMap(g => g.items.map(i => i.id)), [89])
+  assert.deepEqual(changes, [null])
+})
+
+test('私有与预置同名时下拉选项仍能识别两条个人记录', async t => {
+  const { default: Dropdown } = await server.ssrLoadModule('/src/components/shared/ChannelDropdown.vue')
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(page([subscription, { ...second, name: subscription.name }])))
+  const html = await renderToString(h({
+    ...Dropdown,
+    async setup(props, ctx) {
+      const state = Dropdown.setup(props, ctx)
+      await state.load()
+      return state
+    },
+  }))
+  assert.match(html, /value="21".*工资卡（预置 #21）.*value="2".*工资卡（私有 #2）/s)
+  assert.doesNotMatch(html, /value="87"/)
+})
+
+test('旧私有渠道可补全缺失类型，编辑时保留个人 ID', async t => {
+  let change
+  const prior = { ...second, type: '' }
+  const { form, html } = await setup(t, (_, { method, body }) => {
+    if (method === 'GET') return Response.json(page([second]))
+    change = JSON.parse(body)
+    return Response.json(second)
+  }, page([prior]))
+  assert.match(html, /未分类/)
+  await form.open(prior)
+  assert.equal(form.canSave.value, false)
+  form.type.value = 'third_party'
+  await form.save()
+  assert.deepEqual(change, { name: second.name, type: 'third_party' })
+  assert.equal(form.savedId.value, prior.id)
 })

@@ -1,4 +1,5 @@
-import type { Currency, Paginated } from './common'
+import type { Paginated } from '@/types/pagination'
+import type { Currency } from './common'
 
 export type SipFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly'
 

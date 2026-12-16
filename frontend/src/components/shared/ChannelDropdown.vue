@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { Channel } from '@/types/portfolio'
-import { fetchChannels } from '@/api/portfolio'
+import type { UserChannel } from '@/types/channels'
+import { fetchUserChannels } from '@/api/channels'
 
 const props = withDefaults(defineProps<{
   inputId?: string
@@ -17,12 +17,23 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [id: number | null]
   invalidFilter: []
-  select: [channel: Channel | null]
+  select: [channel: UserChannel | null]
 }>()
 
 let active = true
 onBeforeUnmount(() => { active = false })
-const channels = ref<Channel[]>([])
+const channels = ref<UserChannel[]>([])
+// 预置平台与同名私有渠道可以并存，始终用账本 ID 区分选项。
+const duplicateNames = computed(() => {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const row of channels.value) {
+    if (seen.has(row.name)) duplicates.add(row.name)
+    seen.add(row.name)
+  }
+  return duplicates
+})
+
 const loading = ref(false)
 
 const error = ref('')
@@ -49,10 +60,10 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const choices: Channel[] = []
+    const choices: UserChannel[] = []
     let page = 1
     while (true) {
-      const data = await fetchChannels({
+      const data = await fetchUserChannels({
         include_archived: props.filterMode || props.archivedOnly ? '1' : '0', page: String(page),
       })
       if (!active) return
@@ -88,11 +99,12 @@ onMounted(load)
       {{ error ? '加载失败' : '加载中…' }}
     </option>
     <option v-for="ch in channels" :key="ch.id" :value="ch.id">
-      {{ ch.name }}{{ ch.is_default ? '（默认）' : '' }}{{ ch.is_archived ? '（已归档）' : '' }}
+      {{ ch.name }}{{ duplicateNames.has(ch.name) ? `（${ch.preset_id ? '预置' : '私有'} #${ch.id}）` : '' }}{{ ch.is_default ? '（默认）' : '' }}{{ ch.is_archived ? '（已归档）' : '' }}
     </option>
   </select>
   <p v-if="error" role="alert">{{ error }} <button type="button" @click="load">重试</button></p>
   <p v-else-if="archivedOnly && !loading && !channels.length" role="status">暂无已归档渠道。</p>
+  <p v-else-if="loaded && !filterMode && !channels.length" role="status">请先在「设置 → 渠道管理」添加渠道。</p>
 </template>
 
 <style scoped>

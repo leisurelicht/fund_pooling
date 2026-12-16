@@ -23,14 +23,12 @@ test('统一入口保留资产详情别名、特殊代码、持仓和流水分�
   await api.fetchAssetDetail('A/B')
   await api.fetchSummary()
   await api.fetchPositions({ group: 'channel' })
-  await api.fetchChannels({ include_archived: '0' })
   await api.fetchPending({ asset_code: 'ABC' })
   assert.deepEqual(calls.map(call => call.path), [
     '/portfolio/assets/000001/',
     '/portfolio/asset-detail/?code=A%2FB',
     '/portfolio/summary/',
     '/portfolio/positions/?group=channel',
-    '/portfolio/channels/?include_archived=0',
     '/portfolio/transactions/?page_size=5&asset_code=ABC&status=pending',
   ])
 })

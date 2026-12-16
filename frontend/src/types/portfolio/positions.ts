@@ -1,4 +1,5 @@
-import type { AssetType, Currency, Paginated, Venue } from './common'
+import type { Paginated } from '@/types/pagination'
+import type { AssetType, Currency, Venue } from './common'
 
 export interface Position {
   asset_code: string

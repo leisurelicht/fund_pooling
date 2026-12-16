@@ -1,5 +1,6 @@
 import { request, requestRaw } from '../client'
-import type { ClearResult, FxRate, Paginated, UserSettings } from '@/types/portfolio'
+import type { Paginated } from '@/types/pagination'
+import type { ClearResult, FxRate, UserSettings } from '@/types/portfolio'
 
 export function fetchSettings(): Promise<UserSettings> {
   return request('/portfolio/settings/')

@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch, type InjectionKey } from 'vue'
 import { createTransaction, fetchEntryRate, fetchHoldingOptions } from '@/api/portfolio'
-import type { Asset, Channel, HoldingAction, HoldingOption, Transaction, Venue } from '@/types/portfolio'
+import type { UserChannel } from '@/types/channels'
+import type { Asset, HoldingAction, HoldingOption, Transaction, Venue } from '@/types/portfolio'
 import { shanghaiDate } from '@/utils/date'
 import { createRequestId } from '@/utils/requestId'
 import { tradePreview } from '@/utils/tradePreview'
@@ -13,7 +14,7 @@ type EntryKind = 'buy' | 'sell' | 'opening_balance' | HoldingAction | ''
 
 function emptyForm() {
   return {
-    asset: null as Asset | null, channel: null as Channel | null, sip_plan_id: null as number | null,
+    asset: null as Asset | null, channel: null as UserChannel | null, sip_plan_id: null as number | null,
     archivedDeduction: false,
     venue: 'otc' as Venue, trade_date: shanghaiDate(), amount: '', shares: '', nav: '', fee: '',
     fx_rate: '', realized_gain: '', effective_application_date: '', submitted_at: '', notes: '',
