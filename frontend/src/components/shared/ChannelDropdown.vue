@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Channel } from '@/types/portfolio'
 import { fetchChannels } from '@/api/portfolio'
 
@@ -7,6 +7,8 @@ const props = withDefaults(defineProps<{
   inputId?: string
   modelValue?: number | null
   archivedOnly?: boolean
+  /** 筛选模式不应用组件默认样式，由父组件通过 :deep(select) 统一控制。 */
+  filterMode?: boolean
 }>(), {
   modelValue: null,
   archivedOnly: false,
@@ -14,6 +16,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [id: number | null]
+  invalidFilter: []
   select: [channel: Channel | null]
 }>()
 
@@ -23,6 +26,17 @@ const channels = ref<Channel[]>([])
 const loading = ref(false)
 
 const error = ref('')
+const loaded = ref(false)
+
+const invalidFilter = computed(() => props.filterMode && loaded.value && props.modelValue != null
+  && !channels.value.some(channel => channel.id === props.modelValue))
+
+function validateFilter() {
+  if (invalidFilter.value) emit('invalidFilter')
+}
+
+// 浏览器前进、后退可能只改变查询参数，不会重新挂载下拉框。
+watch(() => props.modelValue, validateFilter)
 
 function select(id: number | null) {
   const channel = channels.value.find(option => option.id === id) ?? null
@@ -31,6 +45,7 @@ function select(id: number | null) {
 }
 
 async function load() {
+  loaded.value = false
   loading.value = true
   error.value = ''
   try {
@@ -38,15 +53,17 @@ async function load() {
     let page = 1
     while (true) {
       const data = await fetchChannels({
-        include_archived: props.archivedOnly ? '1' : '0', page: String(page),
+        include_archived: props.filterMode || props.archivedOnly ? '1' : '0', page: String(page),
       })
       if (!active) return
       choices.push(...data.results)
       if (!data.next) break
       page++
     }
-    channels.value = choices.filter(ch => ch.is_archived === props.archivedOnly)
-    if (props.modelValue != null) select(props.modelValue)
+    channels.value = props.filterMode ? choices : choices.filter(ch => ch.is_archived === props.archivedOnly)
+    loaded.value = true
+    if (props.filterMode) validateFilter()
+    else if (props.modelValue != null) select(props.modelValue)
   } catch {
     error.value = '渠道加载失败。'
   } finally {
@@ -59,12 +76,17 @@ onMounted(load)
 <template>
   <select
     :id="inputId"
-    class="ch-dropdown"
-    :value="modelValue ?? ''"
+    :class="{ 'ch-dropdown': !filterMode }"
+    :value="invalidFilter ? '' : (modelValue ?? '')"
     :disabled="loading"
     @change="select(Number(($event.target as HTMLSelectElement).value))"
   >
-    <option value="" disabled>{{ archivedOnly ? '选择已归档渠道' : '选择渠道' }}</option>
+    <option v-if="filterMode" value="">全部渠道</option>
+    <option v-else value="" disabled>{{ archivedOnly ? '选择已归档渠道' : '选择渠道' }}</option>
+    <option v-if="filterMode && modelValue != null && !loaded"
+            :value="modelValue" disabled>
+      {{ error ? '加载失败' : '加载中…' }}
+    </option>
     <option v-for="ch in channels" :key="ch.id" :value="ch.id">
       {{ ch.name }}{{ ch.is_default ? '（默认）' : '' }}{{ ch.is_archived ? '（已归档）' : '' }}
     </option>

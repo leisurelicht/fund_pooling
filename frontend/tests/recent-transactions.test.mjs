@@ -84,10 +84,10 @@ test('含换行的资产代码在交易筛选框和 API 请求中都与同名单
   })
   await router.push('/transactions?asset=A%0AB')
   const multiline = await renderToString(createSSRApp(TransactionsView).use(router))
-  assert.match(multiline, /<textarea[^>]*rows="2"[^>]*>A\nB<\/textarea>/)
+  assert.match(multiline, /id="transaction-asset"[^>]*>A↵B<\/button>/)
   await router.push('/transactions?asset_code=AB')
   const single = await renderToString(createSSRApp(TransactionsView).use(router))
-  assert.match(single, /资产代码\s*<input[^>]*value="AB"/)
+  assert.match(single, /id="transaction-asset"[^>]*>AB<\/button>/)
   assert.deepEqual(requests, ['A\nB', 'AB'])
 })
 
@@ -109,7 +109,7 @@ test('查看全部预填资产代码，仅筛选交易流水，翻页和排序�
     },
   }).use(router)
   const page = await renderToString(app)
-  assert.match(page, /<details[^>]*open.*资产代码\s*<input[^>]*value="A\/B\+C"/)
+  assert.match(page, /<button[^>]*aria-expanded="true".*id="transaction-asset"[^>]*>A\/B\+C<\/button>/s)
   assert.deepEqual(requests, [{ asset_code: 'A/B+C', page_size: '20' }, { page_size: '5', page: '1', status: 'pending' }])
   await view.setParam('page', '2')
   assert.deepEqual(router.currentRoute.value.query, { asset: 'A/B+C', page: '2' })
@@ -117,6 +117,12 @@ test('查看全部预填资产代码，仅筛选交易流水，翻页和排序�
   assert.deepEqual(view.params.value, { asset_code: 'A/B+C', ordering: 'amount' })
   await view.setParam('asset_code', '')
   assert.deepEqual(router.currentRoute.value.query, { ordering: 'amount' })
+  await router.push('/transactions?channel_id=99&date_from=2026-12-16&asset=A&source=sip&page=3&ordering=amount#list')
+  await view.clearInvalidChannel()
+  assert.deepEqual(router.currentRoute.value.query, {
+    date_from: '2026-12-16', asset: 'A', source: 'sip', ordering: 'amount',
+  })
+  assert.equal(router.currentRoute.value.hash, '#list')
   await router.push('/transactions?asset=A&asset_code=B&page=3&source=sip&form=transfer')
   assert.equal(view.params.value.asset_code, 'B')
   await view.setParam('asset_code', 'C')

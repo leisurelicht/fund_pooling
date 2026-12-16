@@ -200,6 +200,55 @@ test('普通录入只显示未归档项，补记入口只显示归档项，均�
   assert.deepEqual(requests, [['0', '1'], ['0', '2'], ['1', '1'], ['1', '2']])
 })
 
+test('交易筛选按名称列出全部渠道，保留历史选择，切换和清空时才更新条件', async t => {
+  const { default: Dropdown } = await server.ssrLoadModule('/src/components/shared/ChannelDropdown.vue')
+  t.mock.method(globalThis, 'fetch', async path => {
+    const params = new URL(path, 'http://local').searchParams
+    assert.equal(params.get('include_archived'), '1')
+    return Response.json(params.get('page') === '1' ? page([first], '/?page=2') : page([archived]))
+  })
+  const changes = []
+  let state
+  const html = await renderToString(h({
+    ...Dropdown,
+    async setup(props, ctx) {
+      state = Dropdown.setup(props, ctx)
+      await state.load()
+      return state
+    },
+  }, { filterMode: true, modelValue: 3, 'onUpdate:modelValue': id => changes.push(id) }))
+  assert.match(html, /<option value=""[^>]*>全部渠道.*支付宝.*天天基金（已归档）/s)
+  assert.deepEqual(changes, [])
+  state.select(1)
+  state.select(0)
+  assert.deepEqual(changes, [1, null])
+})
+
+test('交易筛选仅在全部渠道加载成功后报告失效 ID，加载失败不清除条件', async t => {
+  const { default: Dropdown } = await server.ssrLoadModule('/src/components/shared/ChannelDropdown.vue')
+  let fail = true
+  let invalid = 0
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path.includes('page=1')) return Response.json(page([first], '/?page=2'))
+    if (fail) throw new Error('offline')
+    return Response.json(page([archived]))
+  })
+  const html = await renderToString(h({
+    ...Dropdown,
+    async setup(props, ctx) {
+      const state = Dropdown.setup(props, ctx)
+      await state.load()
+      assert.equal(invalid, 0)
+      fail = false
+      await state.load()
+      return state
+    },
+  }, { filterMode: true, modelValue: 99, onInvalidFilter: () => invalid++ }))
+  assert.equal(invalid, 1)
+  assert.match(html, /全部渠道/)
+  assert.doesNotMatch(html, /渠道不可用|value="99"/)
+})
+
 test('有引用的渠道只展示已使用，未引用的同名渠道需二次确认才发送删除请求', async t => {
   const used = { ...second, is_used: true }
   const calls = []

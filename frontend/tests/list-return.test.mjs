@@ -50,7 +50,7 @@ async function mountList(t, path, { legacy, disabled, respond } = {}) {
     } } },
     { path: '/transactions', name: 'transactions', component: { setup(props, context) {
       state.tx = Transactions.setup(props, context)
-      return () => h('div', { ref: 'table' }, [h('div', { ref: 'pendingTable' }), h('details', { ref: 'moreFilters' })])
+      return () => h('div', { ref: 'table' }, [h('div', { ref: 'pendingTable' })])
     } } },
     { path: '/assets/:code?', name: 'asset-detail', component: { setup(props, context) {
       state.detail = Detail.setup(props, context)
@@ -150,7 +150,7 @@ test('交易浏览器后退保留特殊代码与组合筛选，待确认和流�
   const expected = { ...state.tx.params.value, page_size: '20' }
   assert.equal(expected.asset_code, 'A/B\n+')
   await state.tx.loadPending(2)
-  state.tx.moreFilters.value.open = false
+  state.tx.filtersOpen.value = false
   Object.assign(state.tx.table.value, { scrollTop: 85, scrollLeft: 50 })
   state.tx.pendingTable.value.scrollLeft = 123
   window.scrollY = 68

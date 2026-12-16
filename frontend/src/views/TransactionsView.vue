@@ -13,6 +13,8 @@ import { ledgerReceipt, publishLedgerReceipt } from '@/stores/ledger'
 import type { LedgerReceipt, TransactionReceipt } from '@/types/portfolio'
 import { useRoute, useRouter } from 'vue-router'
 import TransferForm from '@/components/transactions/TransferForm.vue'
+import AssetFilter from '@/components/transactions/AssetFilter.vue'
+import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/utils/numberDisplay'
 import { missingShares, rowActions, statusName, typeNames } from '@/components/transactions/transactionDisplay'
@@ -30,15 +32,19 @@ function closeTransfer() {
 const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
 const table = useTemplateRef<HTMLElement>('table')
 const pendingTable = useTemplateRef<HTMLElement>('pendingTable')
-const moreFilters = useTemplateRef<HTMLDetailsElement>('moreFilters')
 const { saved, restoreWhenReady } = useListReturn('transactions', table, () => ({
-  pendingPage: pendingPage.value, filtersOpen: moreFilters.value?.open,
+  pendingPage: pendingPage.value, filtersOpen: filtersOpen.value,
 }), pendingTable)
 const showMore = computed(() => Boolean(params.value.status || params.value.venue || params.value.asset_code || params.value.channel_id))
 const filtersOpen = ref(typeof saved?.filtersOpen === 'boolean' ? saved.filtersOpen : showMore.value)
 watch(showMore, open => { filtersOpen.value = open })
-// A single-line input silently strips line breaks from legacy asset codes.
-const assetCodeLines = computed(() => (params.value.asset_code ?? '').split(/\r\n?|\n/).length)
+function clearInvalidChannel() {
+  const query = { ...route.query }
+  delete query.channel_id
+  delete query.page
+  return router.replace({ query, hash: route.hash })
+}
+
 const initialPending = typeof saved?.pendingPage === 'number' && Number.isSafeInteger(saved.pendingPage)
   && saved.pendingPage > 0 ? saved.pendingPage : 1
 const {
@@ -165,29 +171,44 @@ function sortState(field: string) {
       </label>
       <label>开始日期<input type="date" :value="params.date_from || ''" :max="params.date_to" @change="setParam('date_from', inputValue($event))" /></label>
       <label>结束日期<input type="date" :value="params.date_to || ''" :min="params.date_from" @change="setParam('date_to', inputValue($event))" /></label>
-      <details ref="moreFilters" :open="filtersOpen">
-        <summary>更多筛选</summary>
-        <div class="more">
-          <label>状态
-            <select aria-label="状态" :value="params.status || ''" @change="setParam('status', inputValue($event))">
-              <option value="">全部状态</option><option value="pending">待确认</option><option value="confirmed">已确认</option>
-              <option value="voided">已作废</option><option value="failed">失败</option>
-            </select>
-          </label>
-          <label>场所
-            <select aria-label="场所" :value="params.venue || ''" @change="setParam('venue', inputValue($event))">
-              <option value="">全部场所</option><option value="exchange">场内</option><option value="otc">场外</option>
-            </select>
-          </label>
-          <label>资产代码
-            <textarea v-if="assetCodeLines > 1" :rows="Math.min(assetCodeLines, 8)" :value="params.asset_code"
-                      @change="setParam('asset_code', inputValue($event))" />
-            <input v-else :value="params.asset_code || ''" @change="setParam('asset_code', inputValue($event))" />
-          </label>
-          <label>渠道 ID<input type="number" min="1" :value="params.channel_id || ''" @change="setParam('channel_id', inputValue($event))" /></label>
+      <div class="filter-actions">
+        <button class="filter-toggle" type="button" :aria-expanded="filtersOpen"
+                aria-controls="transaction-more-filters" @click="filtersOpen = !filtersOpen">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
+            <circle cx="9" cy="7" r="3" /><circle cx="15" cy="17" r="3" />
+          </svg>
+          更多筛选
+        </button>
+        <button v-if="Object.keys(params).length" type="button" class="ghost-button" @click="reset">重置</button>
+      </div>
+      <div v-show="filtersOpen" id="transaction-more-filters" class="more">
+        <label>状态
+          <select aria-label="状态" :value="params.status || ''" @change="setParam('status', inputValue($event))">
+            <option value="">全部状态</option><option value="pending">待确认</option><option value="confirmed">已确认</option>
+            <option value="voided">已作废</option><option value="failed">失败</option>
+          </select>
+        </label>
+        <label>场所
+          <select aria-label="场所" :value="params.venue || ''" @change="setParam('venue', inputValue($event))">
+            <option value="">全部场所</option><option value="exchange">场内</option><option value="otc">场外</option>
+          </select>
+        </label>
+        <div class="filter-field">
+          <label for="transaction-asset">资产</label>
+          <AssetFilter v-if="filtersOpen" :code="params.asset_code"
+                       :name="result?.results.find(row => row.asset_code === params.asset_code)?.asset_name"
+                       @change="setParam('asset_code', $event)" />
         </div>
-      </details>
-      <button v-if="Object.keys(params).length" type="button" class="ghost-button" @click="reset">重置</button>
+        <div class="filter-field">
+          <label for="transaction-channel">渠道</label>
+          <ChannelDropdown v-if="filtersOpen || params.channel_id" input-id="transaction-channel" filter-mode
+                           :model-value="params.channel_id ? Number(params.channel_id) : null"
+                           @invalid-filter="clearInvalidChannel"
+                           @update:model-value="setParam('channel_id', $event == null ? '' : String($event))" />
+        </div>
+      </div>
     </form>
     <section :aria-busy="loading" aria-label="交易流水">
       <p v-if="loading" role="status">加载中…</p>
@@ -253,13 +274,131 @@ h2 { margin: 0 0 16px; font-size: 24px; color: var(--text-strong); }
 .pending-panel h3 span { color: var(--text-muted); font-weight: normal; }
 .pending-table { overflow: auto; background: var(--surface); }
 .pending-table th, .pending-table td { padding: 6px 10px; }
-.filters, .more, nav { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
-.filters { margin-bottom: 16px; }
-.filters label { display: grid; gap: 4px; color: var(--text-muted); font-size: 12px; }
-.filters input, .filters textarea, .filters select, nav button { padding: 6px 9px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
-input, textarea { max-width: 10rem; }
-summary { font-size: 13px; cursor: pointer; }
-.more { margin-top: 8px; }
+.filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.filters label, .filter-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.filters :deep(:is(input, select)) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-strong);
+  font-size: 14px;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.filters :deep(:is(input, select)) { height: 38px; }
+.filters :deep(:is(select, .asset-trigger)) {
+  appearance: none;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%236b809e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 38px;
+}
+
+@media (forced-colors: active) {
+  .filters :deep(select) { appearance: auto; background-image: none; }
+}
+.filters :deep(:is(input, select)):hover { border-color: var(--border-strong); }
+.filters :deep(:is(input, select)):focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.filter-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.filter-actions button {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.filter-toggle::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.filter-toggle:hover, .filter-toggle[aria-expanded="true"] { border-color: currentColor; }
+.filter-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+
+.more {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: start;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 1024px) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
+  }
+
+  .filter-actions { grid-column: 1 / -1; }
+  .more { row-gap: 12px; }
+}
+
+@media (max-width: 768px) {
+  :global(.app-main:has(> .transactions)) { padding-inline: 16px; }
+  .filter-toggle { flex: 1; }
+  .filters :deep(:is(input, select)) { padding-left: 6px; }
+}
+
+@media (max-width: 360px) {
+  .filters { grid-template-columns: minmax(0, 1fr); }
+}
+
+nav { display: flex; flex-wrap: wrap; }
+nav button { padding: 6px 9px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
 .table-wrap { max-height: max(240px, calc(100vh - 285px)); overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 th, td { padding: 10px; text-align: left; border-bottom: 1px solid var(--border); }
