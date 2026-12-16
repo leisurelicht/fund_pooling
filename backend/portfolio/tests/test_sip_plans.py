@@ -784,7 +784,7 @@ class SIPScheduleUpgradeTests(TransactionTestCase):
         user = User.objects.create_user("old-sip", email="old-sip@example.test")
         assets = old.get_model("portfolio", "Asset").objects
         asset = assets.create(code="OLD", type="qdii", market="US")
-        channel = old.get_model("portfolio", "Channel").objects.create(
+        channel = old.get_model("channels", "UserChannel").objects.create(
             user_id=user.pk, name="旧渠道"
         )
         owner = dict(user_id=user.pk, asset_id=asset.pk, channel_id=channel.pk)

@@ -1,151 +1,82 @@
-"""渠道迁移保留已有账本和授权。"""
+"""渠道建表、初始化和空目录恢复。"""
 
-from datetime import date
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from typing import Any
 
-from django.contrib.admin.models import CHANGE, LogEntry
-from django.contrib.auth.models import Group, Permission, User
-from django.contrib.contenttypes.models import ContentType
-from django.db import IntegrityError, connection, transaction
+from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.db import connection, connections
 from django.db.migrations.executor import MigrationExecutor
-from django.db.models.deletion import ProtectedError
 from django.test import TransactionTestCase
 
 from channels.models import Channel, UserChannel
+from channels.presets.v1 import PRESETS
 from portfolio.models import SIPPlan, Transaction
 
 
 class ChannelMigrationTests(TransactionTestCase):
-    """从拆分前的版本升级。"""
+    """从空库建表与清空后恢复应得到相同的预置目录。"""
 
-    def test_existing_references_and_grants(self) -> None:
-        """保留渠道主键、交易、定投和权限关联。"""
-        executor = MigrationExecutor(connection)
-        latest = executor.loader.graph.leaf_nodes()
-        previous = [("portfolio", "0012_snapshot_close_and_sip_amount")]
-        executor.migrate([("channels", None)])
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
-        old = executor.loader.project_state(previous).apps
-        user = User.objects.create_user("upgrade-channel", email="upgrade@example.test")
-        content = ContentType.objects.get(app_label="portfolio", model="channel")
-        permission = Permission.objects.get(content_type=content, codename="change_channel")
-        group = Group.objects.create(name="渠道维护")
-        group.permissions.add(permission)
-        user.groups.add(group)
-        direct = Permission.objects.get(content_type=content, codename="view_channel")
-        user.user_permissions.add(direct)
-        channels = old.get_model("portfolio", "Channel").objects
-        active = channels.create(
-            user_id=user.pk, type="third_party", name="支付宝", is_default=True
-        )
-        archived = channels.create(user_id=user.pk, type="bank", name="银行", is_archived=True)
-        log = LogEntry.objects.create(
-            user=user,
-            content_type=content,
-            object_id=str(active.pk),
-            object_repr=active.name,
-            action_flag=CHANGE,
-        )
-        asset = old.get_model("portfolio", "Asset").objects.create(code="CH")
-        day = date(2026, 1, 5)
-        order = old.get_model("portfolio", "Transaction").objects.create(
-            user_id=user.pk,
-            asset_id=asset.pk,
-            channel_id=archived.pk,
-            type="buy",
-            venue="otc",
-            trade_date=day,
-            amount=100,
-        )
-        plan = old.get_model("portfolio", "SIPPlan").objects.create(
-            user_id=user.pk,
-            asset_id=asset.pk,
-            channel_id=active.pk,
-            frequency="daily",
-            start_date=day,
-            amount=100,
-        )
+    def test_initial_catalog_without_post_migrate(self) -> None:
+        """回退到没有渠道表时信号应跳过，重建时迁移本身即写入预置平台。"""
+        self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
+        call_command("migrate", "channels", "zero", interactive=False, verbosity=0)
+        tables = connection.introspection.table_names()
+        self.assertNotIn(Channel._meta.db_table, tables)
+        self.assertNotIn(UserChannel._meta.db_table, tables)
 
-        MigrationExecutor(connection).migrate(latest)
-        self.assert_upgraded(log, active.pk, archived.pk, order.pk, plan.pk)
+        MigrationExecutor(connection).migrate([("channels", "0001_initial")])
+        self.assertEqual(Channel.objects.count(), 16)
+        self.assertEqual(tuple(Channel.objects.order_by("pk").values_list("name", "type")), PRESETS)
+        self.assertFalse(UserChannel.objects.exists())
 
-        # 回退时没有目录表，仍须保留新建渠道的有效名称和类型。
-        custom = UserChannel.objects.create(
-            user=user, preset=Channel.objects.get(name="支付宝"), name="我的支付"
-        )
-        plain = UserChannel.objects.create(user=user, preset=Channel.objects.get(name="招商银行"))
-        MigrationExecutor(connection).migrate([("channels", None)])
-        content.refresh_from_db()
-        self.assertEqual(content.app_label, "portfolio")
-        self.assertEqual(
-            old.get_model("portfolio", "Transaction").objects.get(pk=order.pk).channel.pk,
-            archived.pk,
-        )
-        self.assertEqual(
-            old.get_model("portfolio", "SIPPlan").objects.get(pk=plan.pk).channel.pk, active.pk
-        )
-        self.assertEqual(channels.get(pk=custom.pk).name, "我的支付")
-        self.assertEqual(channels.get(pk=custom.pk).type, "third_party")
-        self.assertEqual(channels.get(pk=plain.pk).name, "招商银行")
-        self.assertEqual(channels.get(pk=plain.pk).type, "bank")
-        self.assert_channel_foreign_keys("portfolio_channel")
-
-    def assert_channel_foreign_keys(self, table: str) -> None:
-        """直接检查物理外键，避免只验证 ORM 能读到关联记录。"""
+    def test_channel_foreign_keys(self) -> None:
+        """交易和定投只引用个人渠道，个人渠道关联用户和可选的预置平台。"""
         with connection.cursor() as cursor:
-            for model in (Transaction, SIPPlan):
+            for model, column, target in (
+                (Transaction, "channel_id", UserChannel),
+                (SIPPlan, "channel_id", UserChannel),
+                (UserChannel, "preset_id", Channel),
+                (UserChannel, "user_id", User),
+            ):
                 constraints = connection.introspection.get_constraints(cursor, model._meta.db_table)
                 self.assertIn(
-                    (table, "id"),
-                    [
-                        c["foreign_key"]
-                        for c in constraints.values()
-                        if c["columns"] == ["channel_id"]
-                    ],
+                    (target._meta.db_table, "id"),
+                    [c["foreign_key"] for c in constraints.values() if c["columns"] == [column]],
                 )
 
-    def assert_upgraded(
-        self,
-        log: LogEntry,
-        active_id: int,
-        archived_id: int,
-        order_id: int,
-        plan_id: int,
-    ) -> None:
-        """旧授权只迁到个人渠道，预置目录不继承授权或私有名称。"""
-        user = log.user
-        log.refresh_from_db()
-        content = log.content_type
-        assert content is not None
-        self.assertEqual(UserChannel.objects.get(user=user, is_default=True).pk, active_id)
-        self.assertEqual(UserChannel.objects.get(user=user, is_archived=True).pk, archived_id)
-        self.assertEqual(Transaction.objects.get(pk=order_id).channel.pk, archived_id)
-        self.assertEqual(SIPPlan.objects.get(pk=plan_id).channel.pk, active_id)
-        self.assertEqual(content.app_label, "channels")
-        self.assertEqual(content.model, "userchannel")
-        self.assertTrue(user.has_perm("channels.change_userchannel"))
-        self.assertTrue(user.has_perm("channels.view_userchannel"))
-        self.assertFalse(user.has_perm("channels.change_channel"))
-        self.assertFalse(user.has_perm("channels.view_channel"))
-        self.assertFalse(UserChannel.objects.exclude(preset=None).exists())
-        self.assertFalse(Channel.objects.filter(name="银行").exists())
-        self.assertTrue(Channel.objects.filter(name="支付宝").exists())
-        self.assertEqual(log.get_edited_object(), UserChannel.objects.get(pk=active_id))
-        self.assertEqual(UserChannel.objects.get(pk=active_id).sip_plans.get().pk, plan_id)
-        self.assertEqual(UserChannel.objects.get(pk=archived_id).transactions.get().pk, order_id)
-        for pk in (active_id, archived_id):
-            with self.assertRaises(ProtectedError):
-                UserChannel.objects.get(pk=pk).delete()
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            UserChannel.objects.create(user=user, name="重复默认", type="bank", is_default=True)
-        self.assert_channel_foreign_keys(UserChannel._meta.db_table)
-        with connection.cursor() as cursor:
-            constraints = connection.introspection.get_constraints(
-                cursor, UserChannel._meta.db_table
-            )
-            fks = {
-                tuple(c["columns"]): c["foreign_key"]
-                for c in constraints.values()
-                if c["foreign_key"]
-            }
-            self.assertEqual(fks[("preset_id",)], (Channel._meta.db_table, "id"))
-            self.assertEqual(fks[("user_id",)], (User._meta.db_table, "id"))
+    def test_flush_and_admin_changes(self) -> None:
+        """flush 恢复初始目录，之后的 migrate 保留后台改名、删除和新增。"""
+        call_command("flush", interactive=False, verbosity=0)
+        self.assertEqual(tuple(Channel.objects.order_by("pk").values_list("name", "type")), PRESETS)
+        Channel.objects.filter(name="支付宝").delete()
+        Channel.objects.filter(name="招商银行").update(name="自定义银行")
+        Channel.objects.create(name="新平台", type="direct")
+        expected = list(Channel.objects.values_list("pk", "name", "type"))
+        call_command("migrate", interactive=False, verbosity=0)
+        self.assertEqual(list(Channel.objects.values_list("pk", "name", "type")), expected)
+
+    def test_concurrent_recovery(self) -> None:
+        """两次 migrate 都读到空目录后再同时插入，双方都应成功且每个平台只有一份。"""
+        Channel.objects.all().delete()
+        inserting = Barrier(2)
+
+        def synchronize(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
+            if sql.startswith(f'INSERT INTO "{Channel._meta.db_table}"'):
+                inserting.wait(timeout=10)
+            return execute(sql, *args)
+
+        def restore() -> None:
+            try:
+                with connection.execute_wrapper(synchronize):
+                    call_command("migrate", interactive=False, verbosity=0)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            workers = [pool.submit(restore) for _ in range(2)]
+            for worker in workers:
+                worker.result(timeout=15)
+        self.assertCountEqual(Channel.objects.values_list("name", "type"), PRESETS)

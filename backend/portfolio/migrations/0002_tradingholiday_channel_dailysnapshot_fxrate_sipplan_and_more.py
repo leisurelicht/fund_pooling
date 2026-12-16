@@ -9,6 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
+        ('channels', '0001_initial'),
         ('portfolio', '0001_initial'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -25,24 +26,6 @@ class Migration(migrations.Migration):
                 'verbose_name': '节假日',
                 'verbose_name_plural': '节假日',
                 'ordering': ['date'],
-            },
-        ),
-        migrations.CreateModel(
-            name='Channel',
-            fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('name', models.CharField(max_length=64)),
-                ('type', models.CharField(choices=[('third_party', '第三方平台'), ('bank', '银行'), ('broker', '券商'), ('direct', '直销')], max_length=16)),
-                ('is_default', models.BooleanField(default=False)),
-                ('is_archived', models.BooleanField(default=False)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('updated_at', models.DateTimeField(auto_now=True)),
-                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='channels', to=settings.AUTH_USER_MODEL)),
-            ],
-            options={
-                'verbose_name': '渠道',
-                'verbose_name_plural': '渠道',
-                'ordering': ['-is_default', 'name'],
             },
         ),
         migrations.CreateModel(
@@ -104,7 +87,7 @@ class Migration(migrations.Migration):
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
                 ('asset', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='sip_plans', to='portfolio.asset')),
-                ('channel', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='sip_plans', to='portfolio.channel')),
+                ('channel', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='sip_plans', to='channels.userchannel')),
                 ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='sip_plans', to=settings.AUTH_USER_MODEL)),
             ],
             options={
@@ -135,7 +118,7 @@ class Migration(migrations.Migration):
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
                 ('asset', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='transactions', to='portfolio.asset')),
-                ('channel', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='transactions', to='portfolio.channel')),
+                ('channel', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='transactions', to='channels.userchannel')),
                 ('sip_plan', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='transactions', to='portfolio.sipplan')),
                 ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='transactions', to=settings.AUTH_USER_MODEL)),
             ],
@@ -179,10 +162,6 @@ class Migration(migrations.Migration):
                 'ordering': ['asset', '-date', 'kind'],
                 'constraints': [models.UniqueConstraint(fields=('asset', 'date', 'kind'), name='unique_asset_price')],
             },
-        ),
-        migrations.AddConstraint(
-            model_name='channel',
-            constraint=models.UniqueConstraint(condition=models.Q(('is_default', True)), fields=('user',), name='unique_default_channel_per_user'),
         ),
         migrations.AddConstraint(
             model_name='dailysnapshot',

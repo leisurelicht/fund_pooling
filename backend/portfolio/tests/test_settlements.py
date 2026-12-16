@@ -1000,7 +1000,7 @@ class SettlementMigrationTests(TransactionTestCase):
         old = executor.loader.project_state(self.before_settlements).apps
         user = User.objects.create_user("pre-migration", email="before@example.test")
         fund = old.get_model("portfolio", "Asset").objects.create(code="PRE0001", name="旧基金")
-        channel = old.get_model("portfolio", "Channel").objects.create(
+        channel = old.get_model("channels", "UserChannel").objects.create(
             user_id=user.pk, name="旧渠道"
         )
         orders = old.get_model("portfolio", "Transaction").objects
@@ -1056,7 +1056,7 @@ class SettlementMigrationTests(TransactionTestCase):
         old = executor.loader.project_state(self.before_settlements).apps
         user = User.objects.create_user("old-sip", email="old-sip@example.test")
         asset = old.get_model("portfolio", "Asset").objects.create(code="PRE")
-        channel = old.get_model("portfolio", "Channel").objects.create(
+        channel = old.get_model("channels", "UserChannel").objects.create(
             user_id=user.pk, name="旧渠道"
         )
         plans = old.get_model("portfolio", "SIPPlan").objects

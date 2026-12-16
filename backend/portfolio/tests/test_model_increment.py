@@ -154,7 +154,9 @@ class IncrementMigrationTests(TransactionTestCase):
         old = executor.loader.project_state(previous).apps
         user = User.objects.create_user("upgrade-snapshots", email="upgrade-snapshots@example.test")
         asset = old.get_model("portfolio", "Asset").objects.create(code="OLDUSD", currency="USD")
-        channel = old.get_model("portfolio", "Channel").objects.create(user_id=user.pk, name="银行")
+        channel = old.get_model("channels", "UserChannel").objects.create(
+            user_id=user.pk, name="银行"
+        )
         plan = old.get_model("portfolio", "SIPPlan").objects.create(
             user_id=user.pk,
             asset_id=asset.pk,
@@ -202,7 +204,9 @@ class IncrementMigrationTests(TransactionTestCase):
         old = executor.loader.project_state(previous).apps
         user = User.objects.create_user("old-rule-account", email="old-rule@example.test")
         asset = old.get_model("portfolio", "Asset").objects.create(code="PRE")
-        channel = old.get_model("portfolio", "Channel").objects.create(user_id=user.pk, name="银行")
+        channel = old.get_model("channels", "UserChannel").objects.create(
+            user_id=user.pk, name="银行"
+        )
         common = dict(user_id=user.pk, asset_id=asset.pk, channel_id=channel.pk, venue="otc")
         paid, confirmed = date(2026, 1, 2), date(2026, 1, 6)
         orders = old.get_model("portfolio", "Transaction").objects
@@ -288,7 +292,7 @@ class IncrementMigrationTests(TransactionTestCase):
         for day, p in ((fri, 10), (mon, 11), (tue, 12)):
             old_prices.create(asset_id=asset.pk, date=day, kind="nav", price=p)
         for owner in (user, ambiguous):
-            channel = historical.get_model("portfolio", "Channel").objects.create(
+            channel = historical.get_model("channels", "UserChannel").objects.create(
                 user_id=owner.pk, name="直销"
             )
             order = dict(
@@ -355,10 +359,10 @@ class IncrementMigrationTests(TransactionTestCase):
         cash = Asset.objects.create(code="BASE")
         fund = Asset.objects.create(code="USD", currency="USD")
         other_fund = Asset.objects.create(code="OTHER")
-        channel = historical.get_model("portfolio", "Channel").objects.create(
+        channel = historical.get_model("channels", "UserChannel").objects.create(
             user_id=user.pk, name="账户"
         )
-        other_channel = historical.get_model("portfolio", "Channel").objects.create(
+        other_channel = historical.get_model("channels", "UserChannel").objects.create(
             user_id=other.pk, name="账户"
         )
         order = dict(type="buy", status="confirmed", venue="otc")
@@ -508,7 +512,7 @@ class IncrementMigrationTests(TransactionTestCase):
             "portfolio", "DailySnapshot"
         )
         user = User.objects.create_user("old-fx-gap", email="fx@example.test")
-        channel = historical.get_model("portfolio", "Channel").objects.create(
+        channel = historical.get_model("channels", "UserChannel").objects.create(
             user_id=user.pk, name="测试账户"
         )
         foreign = Asset.objects.create(code="FOREIGN", currency="USD")
@@ -589,7 +593,7 @@ class IncrementMigrationTests(TransactionTestCase):
         cases = []
         for entry, closing_nav in ((wed, 12), (thu, 10)):
             user = User.objects.create_user(str(entry), email=f"{entry}@example.test")
-            channel = historical.get_model("portfolio", "Channel").objects.create(
+            channel = historical.get_model("channels", "UserChannel").objects.create(
                 user_id=user.pk, name="旧账本"
             )
             fund = Asset.objects.create(code=f"OPEN-{entry.day}")
@@ -733,7 +737,7 @@ class IncrementMigrationTests(TransactionTestCase):
         for book in ("same", "between", "edited", "deleted", "first"):
             user = User.objects.create_user(book, email=f"{book}@example.test")
             owners[book] = user
-            src = historical.get_model("portfolio", "Channel").objects.create(
+            src = historical.get_model("channels", "UserChannel").objects.create(
                 user_id=user.pk, name="原渠道"
             )
             asset, fx = (usd, 7) if book == "same" else (cny, 1)
@@ -742,7 +746,7 @@ class IncrementMigrationTests(TransactionTestCase):
                 **order, channel_id=src.pk, type="buy", trade_date=fri, amount=1000, shares=100
             )
             if book != "first":
-                dest = historical.get_model("portfolio", "Channel").objects.create(
+                dest = historical.get_model("channels", "UserChannel").objects.create(
                     user_id=user.pk, name="新渠道"
                 )
                 transfer = dict(
@@ -859,7 +863,7 @@ class IncrementMigrationTests(TransactionTestCase):
         cases = {}
         for name in ("moved", "amount", "deleted", "replaced", "added", "left", "right", "after"):
             user = User.objects.create_user(name, email=f"{name}@example.test")
-            channel = historical.get_model("portfolio", "Channel").objects.create(
+            channel = historical.get_model("channels", "UserChannel").objects.create(
                 user_id=user.pk, name="旧渠道"
             )
             order = dict(
@@ -952,7 +956,7 @@ class IncrementMigrationTests(TransactionTestCase):
             name = f"offset-{missing}-{additional_buy}"
             user = User.objects.create_user(name, email=f"{name}@example.test")
             owners.append((user, missing, additional_buy))
-            channel = historical.get_model("portfolio", "Channel").objects.create(
+            channel = historical.get_model("channels", "UserChannel").objects.create(
                 user_id=user.pk, name="账户"
             )
             order = dict(
@@ -1036,7 +1040,7 @@ class IncrementMigrationTests(TransactionTestCase):
         ):
             user = User.objects.create_user(changed, email=f"{changed}@example.test")
             owners.append((user, changed))
-            channel = historical.get_model("portfolio", "Channel").objects.create(
+            channel = historical.get_model("channels", "UserChannel").objects.create(
                 user_id=user.pk, name="账户"
             )
             order = dict(user=user, channel_id=channel.pk, asset=asset, venue="otc")
