@@ -24,6 +24,7 @@ Django + Vue 3 + PostgreSQL 的全栈项目骨架，使用 **uv** 管理 Python 
 │  ├── /            → Vue SPA（构建产物在 staticfiles，由 WhiteNoise 提供 /static/ 资源）    │
 │  ├── /api/core/   → 核心接口（/api/core/health/、/api/core/system/）                     │
 │  ├── /api/auth/   → 登录与会话                                                         │
+│  ├── /api/channels/  → 预置目录、个人渠道及归档管理                                     │
 │  ├── /api/portfolio/ → 资产、持仓、交易、定投与快照                                     │
 │  ├── /admin/      → Django Admin                                                         │
 │  └── /static/     → WhiteNoise（Vue 资源 + admin 静态文件）                               │
@@ -62,6 +63,7 @@ fund_pooling/
 │   ├── config/                # Django 配置：settings / urls / wsgi / asgi
 │   ├── core/                  # 健康检查、系统信息、SPA 兜底
 │   ├── accounts/              # 登录与会话
+│   ├── channels/              # 用户购买渠道及 /api/channels/ 接口
 │   ├── portfolio/             # 资产账本
 │   │   ├── models/            # 数据模型
 │   │   ├── domain/            # 交易日历、估值、持仓、定投和快照计算
@@ -373,6 +375,30 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 > 它不做部署前备份，也不做健康检查，仅用于本地确认 127.0.0.1 绑定、资源限额、
 > `DJANGO_SECURE_COOKIES=true` 等行为是否生效。
 > 正式发布请始终用 `make deploy`。
+
+### 预置目录与个人渠道
+
+在「设置 → 渠道管理 → 添加渠道」选择系统预置平台，或填写自定义的私有名称和类型。
+管理员可在 Django Admin 的「渠道管理 → 预置渠道」维护公共平台。每人可以为同一平台设置自己的别名，
+留空时跟随平台名称。已添加的平台归档后可直接恢复。
+
+| 模型 | 表 | 职责 |
+|---|---|---|
+| `Channel` | `channels_channel` | 存储共享平台的名称和类型。初始目录包含 16 个平台 |
+| `UserChannel` | `channels_userchannel` | 存储个人配置。预置渠道引用平台并可设别名，私有渠道直接存储名称和类型 |
+
+交易、定投、持仓分组和筛选都使用个人渠道 ID。清空账本仅移除自己的渠道配置，不影响公共目录或其他用户。
+
+### 渠道版本升级与回退
+
+前后端一起更新，启动脚本会执行完整的 `migrate`。`channels.0001` 与 `portfolio.0013` 转移模型归属，
+`channels.0002` 将原表改名并把旧权限转给个人渠道，`channels.0003` 创建并填充预置目录。
+原有平台名称可能包含私密信息，升级时全部保留为私有渠道，不按同名匹配或发布。
+原渠道主键、默认状态、归档状态、交易和定投外键保持不变。
+
+如需回到单层渠道版本，先停写并备份，在当前代码上用 `python manage.py migrate channels 0001 --plan`
+核对回退范围。确认后执行 `python manage.py migrate channels 0001` 再切换对应的旧代码。
+回退会把绑定的显示名称和类型写回个人渠道，移除公共目录及绑定关系。重新升级不会自动恢复绑定。
 
 ## 10. 测试与检查
 

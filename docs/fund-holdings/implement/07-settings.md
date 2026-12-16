@@ -15,21 +15,11 @@
 
 ## 步 1：渠道列表与新建接口
 
-**后端**：
-1. `views/channels.py` 加 `ChannelListCreateView`（GET 列表 / POST 新建）
-2. GET 返回分页列表，每行：`id`、`name`、`type`、`is_default`、`is_archived`；按 `-is_default, name` 排序；支持 `include_archived`（默认 true）
-3. POST 接受 `name`、`type`（`third_party` / `bank` / `broker` / `direct`）；首个渠道自动设为默认
-4. 不约束 `(user, name)` 唯一：归档后允许同名重建
-5. 路由：`/api/portfolio/channels/`
-
-**前端**：
-1. `api/portfolio/channels.ts` 加 `fetchChannels(params): Promise<Paginated<Channel>>` 和 `createChannel(data): Promise<Channel>`
-2. `types/portfolio/channels.ts` 补 `Channel` interface：`id`、`name`、`type`、`is_default`、`is_archived`
-3. 创建 `components/settings/ChannelManager.vue`：标准 `<table>`，列：名称、类型（中文映射）、默认标记、状态、操作
-4. 「+ 新建渠道」按钮打开浮层：输入名称、选类型（下拉），提交调 `createChannel`
-5. 默认渠道行标注「默认」标签；归档渠道行淡化
-
-**验证**：新建「支付宝」后列表出现该行；再新建「天天基金」，列表两条，支付宝仍为默认。
+1. 个人列表 `GET /api/channels/` 按默认、实际显示名称及 ID 排序。默认包含已归档渠道。
+2. 添加弹窗从 `GET /api/channels/presets/` 读取目录，支持按名称或类别搜索。已添加的平台禁用，已归档的平台可按原个人渠道 ID 恢复。
+3. `POST /api/channels/` 接受预置平台 ID 及可选的个人别名，或私有名称和类型。首个可用渠道自动设为默认。
+4. 列表中标明预置或私有来源。个人别名可以清空，私有渠道同名仍按个人渠道 ID 区分。
+5. 同一用户重复添加同一个预置平台会返回 409，前端刷新目录和个人列表。
 
 ### 步 1 验收记录
 
@@ -51,7 +41,7 @@
 **后端**：端点已由 02.5-shared-infra 步 2 定义。
 
 **前端**：
-1. `api/portfolio/channels.ts` 加 `updateChannel(id, data): Promise<Channel>`
+1. `api/channels.ts` 加 `updateUserChannel(id, data): Promise<UserChannel>`
 2. 每行操作列：非默认渠道显示「设为默认」；已归档显示「取消归档」，未归档显示「归档」
 3. 设为默认后旧默认标签消失，新行出现默认标签
 4. 归档后该行淡化，类型下拉不再出现该渠道（录入表单共用渠道列表时过滤 `is_archived`）
@@ -80,9 +70,9 @@
 **后端**：端点已由 02.5-shared-infra 步 2 定义。
 
 **前端**：
-1. `api/portfolio/channels.ts` 加 `deleteChannel(id): Promise<void>`
+1. `api/channels.ts` 加 `deleteUserChannel(id): Promise<void>`
 2. 无引用的渠道操作列显示「删除」（危险色文字）；有引用的渠道不显示删除按钮，改为灰色「已使用」提示
-3. 点击删除弹出确认框：「确定删除渠道『XXX』？已归档的渠道可直接归档而非删除。」确认后调 `deleteChannel`
+3. 点击删除展示确认框，说明删除的范围。确认后调 `deleteUserChannel`。
 4. 409 时展示后端返回的 `detail`
 5. 删除成功后列表刷新；若删除的是默认渠道，新默认标签自动出现在顺延渠道上
 
@@ -239,7 +229,7 @@
 4. 路由：`/api/portfolio/export/transactions/`
 5. `views/` 下加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
 6. 按功能设计校验固定文字「确认删除」，不匹配时返回 400
-7. 仅删除当前用户的 Transaction、SIPPlan、Channel、DailySnapshot、UserSettings。共享的 Asset、AssetPrice、FxRate 全部保留，包含当前用户手工录入的基金价格和汇率。
+7. 仅删除当前用户的 Transaction、SIPPlan、UserChannel、DailySnapshot、UserSettings。共享的 Channel、Asset、AssetPrice、FxRate 全部保留，包含当前用户手工录入的基金价格和汇率。
 8. 沿用交易写入的用户行锁，在同一事务清理交易及其回单、结案与操作记录，再清理其引用的个人计划和渠道。事务提交成功后返回各表删除计数；失败整笔回滚。
 9. 路由：`/api/portfolio/data/clear/`
 

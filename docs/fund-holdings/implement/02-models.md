@@ -62,15 +62,14 @@
 
 ---
 
-## 步 5：Channel
+## 步 5：Channel 与 UserChannel
 
-**后端**：
-1. 按架构 §3.5：`user FK CASCADE`；`name CHAR(64)`；`type` 枚举（third_party/bank/broker/direct）；`is_default BOOL`；`is_archived BOOL`；审计字段
-2. 约束：每人最多一个默认渠道（`UniqueConstraint(fields=["user"], condition=Q(is_default=True))`）
+1. `Channel` 由管理员维护，名称唯一，类型采用 third_party、bank、broker、direct。
+2. `UserChannel` 关联用户，`preset` 可空。绑定平台时名称字段只存个人别名，类型取平台值。私有渠道直接存名称和类型。
+3. 限制同一用户重复绑定同一平台，默认渠道每人至多一个，归档渠道不能同时为默认。
+4. 交易和定投的 `channel` 外键都指向 `UserChannel`，引用期间禁止删除。
 
-**前端**：无。
-
-**验证**：同一用户设置两个默认渠道被约束拒绝。
+验证同一平台可由不同用户添加，别名、默认与归档状态相互独立。升级和回退都检查账本关联及权限。
 
 ---
 

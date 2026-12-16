@@ -50,7 +50,7 @@
 | 2 | Asset | ✅ | 基金字典、市场、币种及场内标记已迁移 |
 | 3 | AssetPrice | ✅ | FK PROTECT + Decimal(12,4) + UniqueConstraint(asset,date,kind) |
 | 4 | FxRate | ✅ | Decimal(18,6) + UniqueConstraint(base,quote,date)；只存单向 |
-| 5 | Channel | ✅ | FK CASCADE + UniqueConstraint(user, is_default=True) |
+| 5 | Channel 与 UserChannel | ✅ | 共享目录、私有渠道、每人每平台唯一及默认约束 |
 | 6 | Transaction | ✅ | 已支持未知份额、申购确认金额、失败日期、赎回净款、分次成交回单和定投操作记录 |
 | 7 | SIPPlan | ✅ | 已关联交易，并存储计划最近恢复日 |
 | 8 | DailySnapshot / UserSettings / TradingHoliday | ✅ | 每用户每日快照、同步设置及节假日模型已建 |
@@ -64,7 +64,7 @@
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
 | 1 | 资产搜索与新建接口 | ✅ | AssetListCreateView + AssetSearchSelect + API 封装 |
-| 2 | 渠道 CRUD 接口 | ✅ | ChannelListCreateView + ChannelDetailView + ChannelSerializer |
+| 2 | 渠道 CRUD 接口 | ✅ | 只读预置目录与个人渠道管理 |
 | 3 | 交易日历工具函数 | ✅ | 国内按行政假期及沪深交易所休市公告，纽约按 NYSE 节假日、临时闭市和提前收市安排 |
 | 4 | 价格与汇率同步端点 | ✅ | 按持仓及历史缺口同步天天基金单位净值、腾讯场内未复权收盘和 ECB 折算的 USD/CNY。保留手工值，按到期日记录失败并回补相关快照。 |
 | 5 | 每日结算命令 | ✅ | 按历史流水、产品披露日历及汇率结算，连续第三次逾期记缺价。补行情会修正受影响的估值和相邻收益，快照区间接口保留空收益及原因。 |

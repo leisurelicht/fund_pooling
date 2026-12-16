@@ -24,16 +24,17 @@
 | Vue SPA | 展示、录入交互、数字格式化，不参与收益计算 |
 | DRF 接口 | 鉴权、参数校验、序列化、筛选分页 |
 | 领域计算（纯函数） | 份额重放、摊薄成本、收益与收益率 |
-| PostgreSQL | Asset、AssetPrice、Channel、Transaction、SIPPlan、DailySnapshot |
+| PostgreSQL | Asset、AssetPrice、Channel、UserChannel、Transaction、SIPPlan、DailySnapshot |
 
-全部业务模型放在一个 app `portfolio` 下。
+渠道目录和个人配置由 `channels` 维护，`portfolio` 维护账本并通过个人渠道识别每笔交易和定投的归属。
 
 | 模型 | 职责 | 带用户外键 |
 |---|---|---|
 | Asset | 资产代码、名称、类型、计价币种、是否上市 | 否 |
 | AssetPrice | 每只资产每个自然日、每种价格类型（净值 / 收盘价 / IOPV）的原币价格 | 否 |
 | FxRate | 每日汇率，用于折算人民币口径 | 否 |
-| Channel | 购买渠道（支付宝、天天基金、券商等） | 是 |
+| Channel | 全局预置平台的标准名称和类型 | 否 |
+| UserChannel | 个人渠道、别名、默认与归档状态 | 是 |
 | Transaction | 一笔买卖/分红/初始持仓的事实记录 | 是 |
 | SIPPlan | 定投意向（仅基金） | 是 |
 | DailySnapshot | 用户每日资产定格 | 是 |
@@ -45,18 +46,9 @@
 
 ### 3.1 关系总览
 
-```
-User ─┬─ Channel ─┐
-      ├─ Transaction ── Asset ── AssetPrice
-      ├─ SIPPlan ────┘
-      └─ DailySnapshot
-
-FxRate（全局，不挂用户）
-```
-
-- 资产与价格是**共享字典**，不带用户外键
-- 渠道、交易、定投、快照是**用户私有**，全部带 user
-- 汇率是全局数据，不挂用户
+- 资产、价格、汇率和预置平台属于共享数据。
+- 个人渠道、交易、定投和快照都属于各自用户。交易与定投通过个人渠道识别账本中的具体平台。
+- 个人渠道可以关联一个预置平台，也可以独立存储私有名称和类型。删除个人配置不会删除预置平台。
 
 ### 3.2 Asset
 
@@ -125,20 +117,16 @@ venue 描述的是「这笔持仓在哪儿」，属于交易与持仓，不属�
 **只存一个方向**：表里只保留 USD/CNY 这类正向报价，反向汇率由代码取倒数，避免两个方向各存一份、
 彼此不一致。
 
-### 3.5 Channel
+### 3.5 预置平台与个人渠道
 
-| 字段 | 说明 |
-|---|---|
-| user | 外键，CASCADE |
-| name | 渠道名 |
-| type | third_party / bank / broker / direct |
-| is_default | 是否默认 |
-| is_archived | 是否归档 |
-| created_at / updated_at | |
+| 来源 | 名称与类型 | 归属与约束 |
+|---|---|---|
+| 系统预置 | 管理员统一维护名称和类型。个人别名可覆盖显示名称，清空后跟随平台名称 | 同一用户只能添加同一平台一次，已归档的配置应恢复使用 |
+| 用户私有 | 用户自行维护名称和类型，其他用户的目录不展示这些信息 | 同名渠道仍按个人渠道主键区分，保留历史账本归属 |
 
-约束：
-- **每人最多一个默认渠道**（部分唯一索引：user where is_default）
-- 不约束 `(user, name)` 唯一：归档后允许同名重建
+同一用户至多有一个默认渠道。归档或删除默认渠道时选取最早创建的可用渠道，创建时间相同时按主键排序。
+所有账本写入先锁定同一用户，确保首次添加时也能确定默认渠道。
+已有交易或定投的渠道只能归档。已被引用的预置平台不能删除，以保留个人渠道的显示名称和类型。
 
 ### 3.6 Transaction
 
@@ -146,7 +134,7 @@ venue 描述的是「这笔持仓在哪儿」，属于交易与持仓，不属�
 |---|---|
 | user | 外键，CASCADE |
 | asset | 外键，PROTECT |
-| channel | 外键，PROTECT |
+| channel | 关联 UserChannel，PROTECT |
 | sip_plan | 外键，可空，SET_NULL。关联自动生成或按平台实际扣款补记的定投交易 |
 | type | opening_balance / buy / sell / cash_dividend / reinvest_dividend / share_adjustment / transfer_out / transfer_in |
 | venue | exchange（场内）/ otc（场外） |
@@ -218,7 +206,7 @@ UI 必须成对录入：选「转出」时指定目标渠道与场所，系统�
 
 | 字段 | 说明 |
 |---|---|
-| user / asset / channel | 外键，资产与渠道 PROTECT |
+| user / asset / channel | 外键，资产与个人渠道 UserChannel 受删除保护 |
 | amount | 每期金额，资产币种 |
 | frequency | daily / weekly / biweekly / monthly |
 | deduction_day | 月扣 1–28；周扣 1–7；每日定投为空 |
@@ -305,7 +293,8 @@ UI 必须成对录入：选「转出」时指定目标渠道与场所，系统�
 | Asset | code 唯一 | code |
 | AssetPrice | (asset, date, kind) 唯一 | 唯一索引即查询索引 |
 | FxRate | (base, quote, date) 唯一 | 唯一索引即查询索引 |
-| Channel | 每人至多一个默认渠道 | (user) |
+| Channel | 预置平台名称唯一 | 名称 |
+| UserChannel | 每人至多一个默认渠道，归档与默认互斥，同一预置平台只能绑定一次 | 用户、预置平台 |
 | Transaction | 金额/手续费非负；份额符号（调整/转出可负）；初始持仓按 (资产, 渠道, 场所) 唯一；(user, client_request_id, type) 唯一 | (user, trade_date)；(user, asset, trade_date)；(user, status) |
 | SIPPlan | 金额为正；周期与扣款日匹配（应用层） | (user, status) |
 | DailySnapshot | (user, date) 唯一 | 唯一索引即查询索引 |
@@ -539,8 +528,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 ### 5.4 端点
 
-> 下表只列资源路径：本节接口都属于 portfolio 域，实际请求为 `/api/portfolio` + 表中路径
-> （如 `/summary/` → `/api/portfolio/summary/`）。
+> 渠道管理使用表中的完整路径，其余账本资源统一使用 `/api/portfolio` 前缀。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -556,8 +544,9 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | POST | `/transactions/{id}/void/` | 幂等撤销；转移自动连带对侧 |
 | POST | `/transactions/{id}/restore/` | 按作废操作记录恢复原定投至待确认。名额冲突时先返回 409 及核对所需流水，再由用户提交原笔与补位交易的核对结果。重复提交只应用一次 |
 | POST | `/transactions/transfer/` | 一次创建转出与转入两笔 |
-| GET/POST | `/channels/` | 渠道列表（分页）/ 新建 |
-| PATCH / DELETE | `/channels/{id}/` | 改默认、归档；无引用的才可删 |
+| GET | `/api/channels/presets/` | 系统预置目录和当前用户的添加状态 |
+| GET/POST | `/api/channels/` | 个人渠道列表（分页）、添加预置平台或创建私有渠道 |
+| GET / PATCH / DELETE | `/api/channels/{id}/` | 个人渠道详情、别名或私有信息、默认、归档及无引用删除 |
 | GET | `/assets/?q=` | 搜索资产（分页） |
 | POST | `/assets/` | 手工新建资产 |
 | GET | `/assets/{code}/` | 资产 + 最新价格 + 我的持仓（一次返回） |
@@ -677,7 +666,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 **渠道**
 
-`id`、`name`、`type`、`is_default`、`is_archived`；列表支持 `include_archived`（默认 true）。
+个人渠道返回展示名称和类型、预置平台标识及原名、个人别名、默认、归档与引用状态。渠道筛选与记账统一使用个人渠道标识。
 
 **资产搜索**
 
@@ -854,3 +843,4 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | v52 | 2026-12-12 | 补齐中途建仓的收益基准、在途申购的年化终值、三类交易的持仓定位与汇率，以及拆合成本和每日定投存储规则。 |
 | v53 | 2026-12-15 | 区分当日试算和正式结算，避免漏记当日流水。明确首笔外币定投的汇率准备和交易回执丢失后的核对方式。 |
 | v54 | 2026-12-16 | 区分总览的全部剩余持仓成本与持仓表计算收益率所用的成本，避免行情缺失导致账面成本显示减少。 |
+| v55 | 2026-12-16 | 将共享平台和个人渠道分开，减少重复维护，同时保护用户私有名称及历史交易归属。 |

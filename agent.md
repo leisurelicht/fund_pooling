@@ -19,6 +19,7 @@ fund_pooling/
 │   ├── config/          # settings / urls / wsgi / asgi
 │   ├── core/            # 核心 app（健康检查、系统信息、SPA 入口；无模型、无迁移）
 │   ├── accounts/        # 账号域（登录会话、第三方绑定、邮箱约束、用户档案）
+│   ├── channels/       # 预置目录 Channel 与用户渠道 UserChannel（交易和定投关联后者）
 │   ├── portfolio/       # 资产账本（domain/、models/、quotes/、transactions/、views/、serializers/）
 │   └── pyproject.toml   # uv 依赖 + ruff 规则
 ├── frontend/src/
