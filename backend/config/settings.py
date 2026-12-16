@@ -88,6 +88,7 @@ INSTALLED_APPS = [
     "core",
     "accounts",
     "channels",
+    "market_data",
     "portfolio",
 ]
 
@@ -237,7 +238,8 @@ SPECTACULAR_SETTINGS = {
         {"name": "core", "description": "健康检查、运行环境与 API 索引"},
         {"name": "auth", "description": "账号、会话与第三方登录"},
         {"name": "channels", "description": "购买渠道管理"},
-        {"name": "portfolio", "description": "持仓、资产与流水"},
+        {"name": "market-data", "description": "资产字典、价格和汇率"},
+        {"name": "portfolio", "description": "持仓、交易、定投与快照"},
     ],
     # 文档页本身匿名可读（只在开发环境注册路由），但仍走默认限流
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
@@ -252,7 +254,13 @@ SPECTACULAR_SETTINGS = {
     # 多个序列化器的同名字段取值集合不同，显式命名避免组件重名告警
     "ENUM_NAME_OVERRIDES": {
         "HealthStatusEnum": ["ok", "error"],
-        "AssetStatusEnum": ["normal", "liquidated", "suspended"],
+        "AssetTypeEnum": "market_data.models.Asset.Type",
+        "AssetStatusEnum": "market_data.models.Asset.Status",
+        "QuoteSourceEnum": "market_data.models.AssetPrice.Source",
+        "TransactionTypeEnum": "portfolio.models.Transaction.Type",
+        "TransactionStatusEnum": "portfolio.models.Transaction.Status",
+        "TransactionSourceEnum": "portfolio.models.Transaction.Source",
+        "TransactionVenueEnum": "portfolio.models.Transaction.Venue",
         "SIPPlanStatusEnum": "portfolio.models.SIPPlan.Status",
         "ChannelTypeEnum": "channels.models.Channel.Type",
     },

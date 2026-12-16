@@ -203,7 +203,10 @@ class ApiDocsTests(TestCase):
         self.assertTrue(schema["openapi"].startswith("3."))
         self.assertIn("/api/core/health/", schema["paths"])
         self.assertIn("/api/auth/login/", schema["paths"])
-        self.assertIn("/api/portfolio/assets/", schema["paths"])
+        self.assertIn("/api/market-data/assets/", schema["paths"])
+        self.assertIn("/api/portfolio/summary/", schema["paths"])
+        self.assertNotIn("/api/portfolio/assets/", schema["paths"])
+        self.assertNotIn("/api/portfolio/fx-rates/", schema["paths"])
 
     def test_schema_groups_endpoints_by_app(self) -> None:
         """文档按 app 分组（tag 默认取 /api 之后的第一段）。"""
@@ -211,7 +214,16 @@ class ApiDocsTests(TestCase):
 
         self.assertEqual(schema["paths"]["/api/channels/"]["get"]["tags"], ["channels"])
         self.assertEqual(schema["paths"]["/api/auth/login/"]["post"]["tags"], ["auth"])
-        self.assertEqual(schema["paths"]["/api/portfolio/assets/"]["get"]["tags"], ["portfolio"])
+        self.assertEqual(
+            schema["paths"]["/api/market-data/assets/"]["get"]["tags"], ["market-data"]
+        )
+        self.assertEqual(
+            schema["paths"]["/api/market-data/fx-rates/"]["get"]["tags"], ["market-data"]
+        )
+        self.assertEqual(schema["paths"]["/api/portfolio/summary/"]["get"]["tags"], ["portfolio"])
+        self.assertEqual(
+            schema["paths"]["/api/portfolio/assets/sync/"]["post"]["tags"], ["portfolio"]
+        )
         self.assertEqual(schema["paths"]["/api/core/health/"]["get"]["tags"], ["core"])
 
     def test_schema_tag_order_puts_core_first(self) -> None:
@@ -219,7 +231,8 @@ class ApiDocsTests(TestCase):
         schema = SchemaGenerator().get_schema(public=True)
 
         self.assertEqual(
-            [tag["name"] for tag in schema["tags"]], ["core", "auth", "channels", "portfolio"]
+            [tag["name"] for tag in schema["tags"]],
+            ["core", "auth", "channels", "market-data", "portfolio"],
         )
 
     def test_swagger_ui_uses_local_static_assets(self) -> None:
