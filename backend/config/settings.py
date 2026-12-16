@@ -87,6 +87,7 @@ INSTALLED_APPS = [
     # 业务
     "core",
     "accounts",
+    "channels",
     "portfolio",
 ]
 
@@ -235,6 +236,7 @@ SPECTACULAR_SETTINGS = {
     "TAGS": [
         {"name": "core", "description": "健康检查、运行环境与 API 索引"},
         {"name": "auth", "description": "账号、会话与第三方登录"},
+        {"name": "channels", "description": "购买渠道管理"},
         {"name": "portfolio", "description": "持仓、资产与流水"},
     ],
     # 文档页本身匿名可读（只在开发环境注册路由），但仍走默认限流
@@ -247,11 +249,12 @@ SPECTACULAR_SETTINGS = {
     "REDOC_DIST": "SIDECAR",
     # schema 里不出现文档接口自身
     "SERVE_INCLUDE_SCHEMA": False,
-    # 多个序列化器都有 status 字段但取值集合不同，显式命名避免组件重名告警
+    # 多个序列化器的同名字段取值集合不同，显式命名避免组件重名告警
     "ENUM_NAME_OVERRIDES": {
         "HealthStatusEnum": ["ok", "error"],
         "AssetStatusEnum": ["normal", "liquidated", "suspended"],
         "SIPPlanStatusEnum": "portfolio.models.SIPPlan.Status",
+        "ChannelTypeEnum": "channels.models.Channel.Type",
     },
 }
 

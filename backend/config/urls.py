@@ -3,6 +3,7 @@
 - `/admin/`      Django 管理后台
 - `/api/core/`   核心接口（健康检查、系统信息）
 - `/api/auth/`   账号与第三方登录接口
+- `/api/channels/` 渠道管理
 - `/api/portfolio/` 持仓相关接口
 - `/api/schema/`、`/api/docs/`、`/api/redoc/`  接口文档（仅 API_DOCS_ENABLED 时注册）
 - 其余路径       返回 Vue SPA 的入口（容器内前端产物已构建进 staticfiles）
@@ -30,6 +31,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("admin/", admin.site.urls),
     path("api/core/", include("core.urls")),
     path("api/auth/", include("accounts.urls")),
+    path("api/channels/", include("channels.urls")),
     path("api/portfolio/", include("portfolio.urls")),
 ]
 
