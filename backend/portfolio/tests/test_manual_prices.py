@@ -11,8 +11,10 @@ from django.urls import reverse
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.services.quotes import store_quotes
-from portfolio.domain.snapshots import REASON_OPENING, settle_day
-from portfolio.models import DailySnapshot, Transaction
+from portfolio.models import Transaction
+from snapshots.models import DailySnapshot
+from snapshots.returns import REASON_OPENING
+from snapshots.settlement import settle_day
 
 
 class ManualPriceSettlementTests(TestCase):
@@ -173,7 +175,7 @@ class ManualPriceSettlementTests(TestCase):
         self.put_price(self.friday, 10)
         self.put_price(self.monday, 11)
         settle_day(self.user, self.wednesday)
-        with patch("portfolio.domain.snapshots._refresh_return", side_effect=DataError):
+        with patch("snapshots.repairs.refresh_return", side_effect=DataError):
             response = self.client.delete(f"{self.url}?date={self.monday}&kind=nav")
             self.assertEqual(response.status_code, 400)
         self.assertTrue(self.asset.prices.filter(date=self.monday).exists())

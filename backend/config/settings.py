@@ -87,8 +87,11 @@ INSTALLED_APPS = [
     # 业务
     "core",
     "accounts",
+    "preferences",
     "channels",
     "market_data",
+    "snapshots",
+    "sips",
     "portfolio",
 ]
 
@@ -237,9 +240,12 @@ SPECTACULAR_SETTINGS = {
     "TAGS": [
         {"name": "core", "description": "健康检查、运行环境与 API 索引"},
         {"name": "auth", "description": "账号、会话与第三方登录"},
+        {"name": "preferences", "description": "用户外观与行情同步偏好"},
         {"name": "channels", "description": "购买渠道管理"},
         {"name": "market-data", "description": "资产字典、价格和汇率"},
-        {"name": "portfolio", "description": "持仓、交易、定投与快照"},
+        {"name": "snapshots", "description": "每日快照与收益重算"},
+        {"name": "sips", "description": "定投计划与扣款排期"},
+        {"name": "portfolio", "description": "持仓、交易与同步状态"},
     ],
     # 文档页本身匿名可读（只在开发环境注册路由），但仍走默认限流
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
@@ -261,7 +267,7 @@ SPECTACULAR_SETTINGS = {
         "TransactionStatusEnum": "portfolio.models.Transaction.Status",
         "TransactionSourceEnum": "portfolio.models.Transaction.Source",
         "TransactionVenueEnum": "portfolio.models.Transaction.Venue",
-        "SIPPlanStatusEnum": "portfolio.models.SIPPlan.Status",
+        "SIPPlanStatusEnum": "sips.models.SIPPlan.Status",
         "ChannelTypeEnum": "channels.models.Channel.Type",
     },
 }

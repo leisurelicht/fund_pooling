@@ -19,11 +19,7 @@ from portfolio.views import (
     DataStatsView,
     ExportTransactionsView,
     PositionListView,
-    SettingsView,
-    SIPPlanListView,
-    SIPPlanUpdateView,
-    SnapshotListView,
-    SnapshotRecalculateView,
+    QuoteSyncStatusView,
     SummaryView,
     SyncPricesView,
 )
@@ -31,15 +27,11 @@ from portfolio.views import (
 app_name = "portfolio"
 
 urlpatterns = [
-    path("settings/", SettingsView.as_view(), name="settings"),
+    path("sync-status/", QuoteSyncStatusView.as_view(), name="sync-status"),
     path("data/stats/", DataStatsView.as_view(), name="data-stats"),
     path("data/clear/", DataClearView.as_view(), name="data-clear"),
     path("export/transactions/", ExportTransactionsView.as_view(), name="export-transactions"),
     path("summary/", SummaryView.as_view(), name="summary"),
-    path("snapshots/", SnapshotListView.as_view(), name="snapshot-list"),
-    path("snapshots/recalculate/", SnapshotRecalculateView.as_view(), name="snapshot-recalculate"),
-    path("sip-plans/", SIPPlanListView.as_view(), name="sip-plan-list"),
-    path("sip-plans/<int:pk>/", SIPPlanUpdateView.as_view(), name="sip-plan-update"),
     path("positions/", PositionListView.as_view(), name="position-list"),
     path("asset-detail/", AssetDetailByCodeView.as_view(), name="asset-detail-by-code"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),

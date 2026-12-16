@@ -9,7 +9,6 @@ from typing import TypedDict
 
 from django.contrib.auth.models import User
 from django.db import DatabaseError
-from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from market_data.calendar import ONE_DAY, SHANGHAI, Calendar
@@ -18,16 +17,12 @@ from market_data.providers import sources
 from market_data.services.disclosure import MAX_MISSED, disclosure_dates, disclosure_gaps
 from market_data.services.quotes import store_quotes
 from portfolio.domain.ledger import ZERO, load_ledger
-from portfolio.domain.snapshots import pending_price_marks, repair_stored_quotes
 from portfolio.domain.valuation import valuation_instant
-from portfolio.models import (
-    SIPPlan,
-    SnapshotFxDependency,
-    SnapshotPriceDependency,
-    Transaction,
-    UserSettings,
-)
-from portfolio.models.sip import SIPMissingRate
+from portfolio.models import QuoteSyncState
+from preferences.models import UserPreferences
+from sips.deductions import usd_rate_dates
+from snapshots.quote_gaps import pending_fx_dates, pending_price_dates, pending_price_marks
+from snapshots.repairs import repair_stored_quotes
 
 type HoldingIntervals = dict[int, list[tuple[date, date]]]
 
@@ -262,15 +257,7 @@ def _sync_price_kind(
 
 def _price_targets(user: User, as_of: datetime, held: HoldingIntervals) -> Iterator[PriceTarget]:
     gaps: dict[int, dict[str, set[date]]] = defaultdict(lambda: defaultdict(set))
-    for asset_id, kind, day in (
-        SnapshotPriceDependency.objects.filter(
-            snapshot__user=user,
-            date__lte=timezone.localdate(as_of),
-        )
-        .order_by()
-        .values_list("asset_id", "kind", "date")
-        .distinct()
-    ):
+    for asset_id, kind, day in pending_price_dates(user, timezone.localdate(as_of)):
         gaps[asset_id][kind].add(day)
     assets = (
         Asset.objects.filter(pk__in=held.keys() | gaps.keys())
@@ -334,31 +321,11 @@ def _outstanding_price_days(user: User, target: PriceTarget, as_of: datetime) ->
     return (required & target.required) | (extra - covered)
 
 
-def _sip_fx_days(user: User, today: date, latest: date) -> set[date]:
-    """Prepare the next USD debit and earlier executions still blocked by a missing rate."""
-    plans = SIPPlan.objects.filter(
-        user=user, channel__user=user, asset__currency=Asset.Currency.USD
-    )
-    # A first debit needs a quote before it can create any holdings. The next
-    # scheduled run is in the morning, before the new ECB release.
-    active = plans.filter(status=SIPPlan.Status.ACTIVE, asset__status=Asset.Status.NORMAL).exclude(
-        end_type=SIPPlan.EndType.BY_DATE, end_date__lt=today
-    )
-    days = {latest} if active.exists() else set()
-    booked = Transaction.objects.filter(
-        user=user, sip_plan_id=OuterRef("plan_id"), trade_date=OuterRef("execution")
-    )
-    missed = SIPMissingRate.objects.filter(plan__in=plans, execution__lte=today).exclude(
-        Exists(booked)
-    )
-    for execution in missed.order_by().values_list("execution", flat=True).distinct():
-        days.add(min(sources.ecb_reference_day(execution), latest))
-    return days
-
-
 def _fx_days(user: User, held: HoldingIntervals, as_of: datetime, *, manual: bool) -> set[date]:
     latest = sources.latest_ecb_day(as_of)
-    days = _sip_fx_days(user, timezone.localdate(as_of), latest)
+    today = timezone.localdate(as_of)
+    required = usd_rate_dates(user, today) | pending_fx_dates(user, today, "USD", "CNY")
+    days = {min(sources.ecb_reference_day(day), latest) for day in required}
     if manual:
         days.add(latest)
     for pk in Asset.objects.filter(pk__in=held, currency="USD").values_list("pk", flat=True):
@@ -368,15 +335,6 @@ def _fx_days(user: User, held: HoldingIntervals, as_of: datetime, *, manual: boo
             while day >= first:
                 days.add(day)
                 day = sources.ecb_reference_day(day - ONE_DAY)
-    for target in (
-        SnapshotFxDependency.objects.filter(
-            snapshot__user=user, base="USD", quote="CNY", date__lte=timezone.localdate(as_of)
-        )
-        .order_by()
-        .values_list("date", flat=True)
-        .distinct()
-    ):
-        days.add(min(sources.ecb_reference_day(target), latest))
     if days:
         days.difference_update(
             FxRate.objects.filter(
@@ -414,16 +372,17 @@ def sync_quotes(
 ) -> dict[str, object]:
     """Sync enabled sources, including FX for foreign positions and scheduled debits."""
     as_of = as_of or timezone.now()
-    settings, _ = UserSettings.objects.get_or_create(user=user)
+    state, _ = QuoteSyncState.objects.get_or_create(user=user)
+    preferences = UserPreferences.for_user(user)
     day = timezone.localdate(as_of)
-    enabled = settings.price_sync_enabled or settings.fx_sync_enabled
+    enabled = preferences.price_sync_enabled or preferences.fx_sync_enabled
     held = _holding_intervals(user, day) if enabled else {}
     if enabled:
         repair_stored_quotes(user, day)
-    price = _sync_prices(user, as_of, held) if settings.price_sync_enabled else Batch()
+    price = _sync_prices(user, as_of, held) if preferences.price_sync_enabled else Batch()
     fx = (
         _sync_fx(_fx_days(user, held, as_of, manual=manual))
-        if settings.fx_sync_enabled
+        if preferences.fx_sync_enabled
         else Batch()
     )
     # A newly stored mark may retire older alternative dates or restore another
@@ -451,9 +410,9 @@ def sync_quotes(
         fields["price_synced_at"] = finished
     if fx.updated:
         fields["fx_synced_at"] = finished
-    # The owner may have cleared the book during a network request. Never recreate
-    # those settings or attach an old job's result to the new settings row.
-    UserSettings.objects.filter(pk=settings.pk).update(**fields)
+    # A book can be cleared during a network request. Never recreate a deleted
+    # state or apply an old result to the replacement row for the same owner.
+    QuoteSyncState.objects.filter(pk=state.pk).update(**fields)
     return {
         "price": {**price.counts(), "failures": price.failures},
         "fx": fx.counts(),

@@ -19,23 +19,24 @@ from accounts.locks import lock_user
 from channels.models import UserChannel
 from market_data.models import AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions
-from portfolio.domain.snapshots import settle_day
 from portfolio.models import (
-    DailySnapshot,
+    QuoteSyncState,
     RedemptionCancellation,
+    Transaction,
+    TransactionStatusChange,
+)
+from portfolio.quotes.sync import sync_quotes
+from portfolio.tests.helpers.confirmation_book import ConfirmationBook
+from preferences.models import UserPreferences
+from sips.models import (
+    SIPMissingRate,
     SIPPlan,
     SIPReconciliation,
     SIPScheduleWindow,
     SIPSlotOccupancy,
-    SIPStatusChange,
-    SnapshotFxDependency,
-    SnapshotPriceDependency,
-    Transaction,
-    UserSettings,
 )
-from portfolio.models.sip import SIPMissingRate
-from portfolio.quotes.sync import sync_quotes
-from portfolio.tests.helpers.confirmation_book import ConfirmationBook
+from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
+from snapshots.settlement import settle_day
 
 
 class DataTests(ConfirmationBook, TransactionTestCase):
@@ -60,9 +61,9 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.stats, "/api/portfolio/data/stats/")
         self.assertEqual(self.clear, "/api/portfolio/data/clear/")
         before = self.preview()
-        self.assertEqual(before["settings"], 0)
+        self.assertEqual(before["sync_states"], 0)
         self.assertEqual(before["transactions"], 1)
-        self.assertFalse(UserSettings.objects.exists())
+        self.assertFalse(QuoteSyncState.objects.exists())
         invalid: tuple[object, ...] = (
             {},
             [],
@@ -83,6 +84,25 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.client.get(self.stats).status_code, 403)
         self.assertEqual(self.client.post(self.clear, self.confirm).status_code, 403)
         self.assertTrue(Transaction.objects.filter(user=self.user).exists())
+
+    def test_non_sip_void_counted_as_ledger_history(self) -> None:
+        """普通交易撤销属于账本。清空预览、交易详情和删除回执应指向同一条历史。"""
+        order = Transaction.objects.get(user=self.user)
+        self.assertIsNone(order.sip_plan_id)
+        void = reverse("portfolio:transaction-void", args=[order.pk])
+        response = self.client.post(void, {}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        history = order.status_changes.get()
+        detail = self.client.get(reverse("portfolio:transaction-detail", args=[order.pk])).json()
+        self.assertEqual(detail["status_changes"][0]["id"], history.pk)
+        counts = self.preview()
+        self.assertEqual(counts["transaction_status_changes"], 1)
+        self.assertEqual(counts["sip_plans"], 0)
+        self.assertEqual(counts["sip_reconciliations"], 0)
+        result = self.client.post(self.clear, self.confirm, content_type="application/json")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json(), counts)
+        self.assertFalse(TransactionStatusChange.objects.exists())
 
     def seed_related_records(self) -> None:
         """同时持有回单、结案、补位核对、空期次、已扣期次及两种快照依赖。"""
@@ -114,7 +134,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         )
         old = self.order("buy", amount=100, sip_plan=plan, source="sip", status="voided")
         new = self.order("buy", amount=100, sip_plan=plan, source="sip")
-        change = SIPStatusChange.objects.create(
+        change = TransactionStatusChange.objects.create(
             transaction=old, replacement=new, previous_status="pending", new_status="voided"
         )
         SIPReconciliation.objects.create(
@@ -125,7 +145,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         )
         current = SIPSlotOccupancy.objects.create(plan=plan, slot=uuid4(), transaction=new)
         SIPSlotOccupancy.objects.create(plan=plan, slot=uuid4(), successor=current.slot)
-        UserSettings.objects.create(user=self.user)
+        QuoteSyncState.objects.create(user=self.user)
         snap = DailySnapshot.objects.create(
             user=self.user,
             date=self.fri,
@@ -146,6 +166,9 @@ class DataTests(ConfirmationBook, TransactionTestCase):
     def test_actual_deleted_counts_include_cascades_and_late_writes(self) -> None:
         """预览与清空范围相同，清空后空账本可重复操作，不影响账号。"""
         self.seed_related_records()
+        prefs = UserPreferences.objects.create(
+            user=self.user, theme="dark", green_up=True, price_sync_enabled=False
+        )
         before = self.preview()
         self.assertEqual(
             before,
@@ -154,11 +177,11 @@ class DataTests(ConfirmationBook, TransactionTestCase):
                 "transactions": 4,
                 "channels": 1,
                 "sip_plans": 1,
-                "settings": 1,
+                "sync_states": 1,
                 "snapshots": 1,
                 "redemption_receipts": 1,
                 "redemption_cancellations": 1,
-                "sip_status_changes": 1,
+                "transaction_status_changes": 1,
                 "sip_reconciliations": 1,
                 "sip_slot_occupancies": 2,
                 "sip_schedule_windows": 1,
@@ -179,15 +202,20 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
         self.assertFalse(SIPReconciliation.objects.exists())
         self.assertFalse(SIPSlotOccupancy.objects.exists())
+        prefs.refresh_from_db()
+        self.assertEqual(
+            (prefs.theme, prefs.green_up, prefs.price_sync_enabled), ("dark", True, False)
+        )
+        self.assertFalse(QuoteSyncState.objects.filter(user=self.user).exists())
 
     def test_rollback_last_delete(self) -> None:
-        """删除设置失败时，此前的交易、回单、计划、渠道和快照全部回滚。"""
+        """删除同步状态失败时，此前的交易、回单、计划、渠道和快照全部回滚。"""
         self.seed_related_records()
         before = self.preview()
         old_delete = models.QuerySet.delete
 
         def fail_last(qs: models.QuerySet[models.Model]) -> tuple[int, dict[str, int]]:
-            if qs.model is UserSettings:
+            if qs.model is QuoteSyncState:
                 self.assertFalse(Transaction.objects.exists())
                 self.assertFalse(SIPPlan.objects.exists())
                 self.assertFalse(DailySnapshot.objects.exists())
@@ -228,7 +256,8 @@ class DataTests(ConfirmationBook, TransactionTestCase):
             frequency="daily",
             start_date=self.mon,
         )
-        UserSettings.objects.create(user=self.other, price_sync_enabled=False)
+        UserPreferences.objects.create(user=self.other, price_sync_enabled=False)
+        QuoteSyncState.objects.create(user=self.other)
         settle_day(self.other, self.tue)
         snap = DailySnapshot.objects.get(user=self.other)
         self.assertEqual(snap.total_market_value, 1600)
@@ -252,13 +281,17 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(totals.market_value, 1600)
 
     def test_clear_during_quote_request(self) -> None:
-        """同步回执不会复活已删除的设置，也不会污染重建后的设置。"""
-        UserSettings.objects.create(user=self.user, price_sync_enabled=False)
+        """旧回执不会复活已删除的同步状态，也不会污染新账本和保留的偏好。"""
+        preferences = UserPreferences.objects.create(user=self.user, price_sync_enabled=False)
 
         def clear_before_reply(*args: Any, **kwargs: Any) -> dict[object, Decimal]:
             reply = self.client.post(self.clear, self.confirm, content_type="application/json")
-            self.assertEqual(reply.json()["settings"], 1)
-            UserSettings.objects.create(user=self.user, fx_sync_enabled=False)
+            self.assertEqual(reply.json()["sync_states"], 1)
+            preferences.refresh_from_db()
+            self.assertFalse(preferences.price_sync_enabled)
+            preferences.fx_sync_enabled = False
+            preferences.save(update_fields=["fx_sync_enabled"])
+            QuoteSyncState.objects.create(user=self.user)
             return {self.fri: Decimal("7.1")}
 
         with patch(
@@ -266,10 +299,11 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         ) as fx:
             sync_quotes(self.user)
         fx.assert_called_once()
-        settings = UserSettings.objects.get(user=self.user)
-        self.assertFalse(settings.fx_sync_enabled)
-        self.assertIsNone(settings.fx_synced_at)
-        self.assertIsNone(settings.last_sync_failures)
+        preferences.refresh_from_db()
+        self.assertFalse(preferences.fx_sync_enabled)
+        state = QuoteSyncState.objects.get(user=self.user)
+        self.assertIsNone(state.fx_synced_at)
+        self.assertEqual(state.last_sync_failures, [])
 
     def test_wait_for_book_writer(self) -> None:
         """清空等待先持有用户行锁的记账请求完成，并包含该笔新交易。"""

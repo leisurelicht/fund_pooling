@@ -13,9 +13,11 @@ from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.providers import sources
 from market_data.services.quotes import store_quotes
 from portfolio.domain.position import calculate_positions
-from portfolio.domain.snapshots import settle_day
-from portfolio.models import DailySnapshot, Transaction, UserSettings
+from portfolio.models import QuoteSyncState, Transaction
 from portfolio.quotes.sync import sync_quotes
+from preferences.models import UserPreferences
+from snapshots.models import DailySnapshot
+from snapshots.settlement import settle_day
 
 
 class QuoteSyncTests(TestCase):
@@ -78,7 +80,7 @@ class QuoteSyncTests(TestCase):
         self.assertEqual(seen[self.nav.code], {self.late})
         self.assertEqual((body["price"]["success"], body["price"]["failed"]), (1, 1))
         self.assertEqual(body["fx"], {"success": 1, "failed": 0})
-        settings = UserSettings.objects.get(user=self.user)
+        settings = QuoteSyncState.objects.get(user=self.user)
         self.assertEqual(settings.last_sync_failures, body["price"]["failures"])
         price_time, fx_time = settings.price_synced_at, settings.fx_synced_at
         self.assertIsNotNone(price_time)
@@ -115,13 +117,15 @@ class QuoteSyncTests(TestCase):
     def test_disabled_sources_keep_manual_rate_and_never_fetch(self) -> None:
         """Offline operation and shared manual FX are respected across retries."""
         FxRate.objects.create(base="USD", quote="CNY", date=self.friday, rate=7, source="manual")
-        UserSettings.objects.create(user=self.user, price_sync_enabled=False, fx_sync_enabled=False)
+        UserPreferences.objects.create(
+            user=self.user, price_sync_enabled=False, fx_sync_enabled=False
+        )
         with (
             patch.object(sources, "fund_prices") as prices,
             patch.object(sources, "usd_cny_rates") as fx,
         ):
             sync_quotes(self.user, as_of=self.now)
-            UserSettings.objects.filter(user=self.user).update(fx_sync_enabled=True)
+            UserPreferences.objects.filter(user=self.user).update(fx_sync_enabled=True)
             sync_quotes(self.user, as_of=self.now)
             prices.assert_not_called()
             fx.assert_not_called()
@@ -141,7 +145,7 @@ class SyncTargetTests(TestCase):
         self.user = User.objects.create_user("targets", email="targets@example.test")
         self.channel = UserChannel.objects.create(user=self.user, name="one")
         self.asset = Asset.objects.create(code="000001", type="index")
-        UserSettings.objects.create(user=self.user, fx_sync_enabled=False)
+        UserPreferences.objects.create(user=self.user, fx_sync_enabled=False)
         self.order("buy", self.mon)
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.mon, price=10)
 
@@ -199,7 +203,7 @@ class SyncTargetTests(TestCase):
         self.asset.currency = "USD"
         self.asset.save(update_fields=["currency"])
         self.asset.prices.all().delete()
-        UserSettings.objects.filter(user=self.user).update(fx_sync_enabled=True)
+        UserPreferences.objects.filter(user=self.user).update(fx_sync_enabled=True)
         settle_day(self.user, self.mon)
         snap = DailySnapshot.objects.get(user=self.user)
         self.assertEqual((snap.missing_price, snap.missing_fx), (1, 1))
@@ -267,7 +271,7 @@ class SyncTargetTests(TestCase):
             }
         ]
         self.assertEqual(response["price"], {"success": 0, "failed": 1, "failures": failures})
-        self.assertEqual(UserSettings.objects.get(user=self.user).last_sync_failures, failures)
+        self.assertEqual(QuoteSyncState.objects.get(user=self.user).last_sync_failures, failures)
 
     def test_stored_manual_quotes_restore_old_snapshot_without_network(self) -> None:
         """A sold foreign position reuses both local observations without changing frozen units."""
@@ -288,7 +292,7 @@ class SyncTargetTests(TestCase):
         # A later posting backdated to the original snapshot must not change frozen units.
         self.order("buy", self.mon)
         self.order("sell", self.tue)
-        UserSettings.objects.filter(user=self.user).update(fx_sync_enabled=True)
+        UserPreferences.objects.filter(user=self.user).update(fx_sync_enabled=True)
         as_of = datetime(2026, 12, 12, 10, tzinfo=sources.SHANGHAI)
         with (
             patch.object(sources, "fund_prices") as remote_price,
@@ -309,7 +313,7 @@ class SyncTargetTests(TestCase):
         self.assertEqual(
             (mark.source, rate.source, mark.price, rate.rate), ("manual", "manual", 11, 7)
         )
-        status = UserSettings.objects.get(user=self.user)
+        status = QuoteSyncState.objects.get(user=self.user)
         self.assertIsNone(status.price_synced_at)
         self.assertIsNone(status.fx_synced_at)
 
@@ -406,7 +410,7 @@ class SyncTargetTests(TestCase):
                             failures = result["price"]["failures"]  # type: ignore[index]
                             self.assertEqual([f["date"] for f in failures], expected)
                             self.assertEqual(
-                                UserSettings.objects.get(user=self.user).last_sync_failures,
+                                QuoteSyncState.objects.get(user=self.user).last_sync_failures,
                                 failures,
                             )
                             self.assertEqual(

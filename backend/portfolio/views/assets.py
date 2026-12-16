@@ -1,4 +1,4 @@
-"""Portfolio returns, asset detail and user-scoped quote synchronization."""
+"""结合共享资产和个人持仓展示资产详情。"""
 
 from datetime import timedelta
 
@@ -17,8 +17,7 @@ from market_data.serializers.assets import AssetSerializer
 from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import calculate_positions, percentage
 from portfolio.domain.returns import ledger_return
-from portfolio.quotes.sync import sync_quotes
-from portfolio.serializers.asset_detail import AssetDetailSerializer, SyncPricesResponseSerializer
+from portfolio.serializers.asset_detail import AssetDetailSerializer
 from portfolio.transactions.queries import transaction_rows
 
 
@@ -73,27 +72,3 @@ class AssetDetailView(APIView):
 @extend_schema_view(get=extend_schema(parameters=[OpenApiParameter("code", str, required=True)]))
 class AssetDetailByCodeView(AssetDetailView):
     """Look up the exact code as query data when a browser would normalize its path."""
-
-
-class SyncPricesView(AssetDetailView):
-    """手动触发价格与汇率同步。
-
-    POST /api/portfolio/assets/sync/  返回同步结果与成功 / 失败清单
-    """
-
-    @extend_schema(responses=AssetDetailSerializer)
-    def get(self, request: Request, code: str | None = "sync") -> Response:
-        """The catalog may contain an asset named sync at this same URL."""
-        return super().get(request, code)
-
-    @extend_schema(
-        request=None,
-        responses={200: SyncPricesResponseSerializer},
-        description=(
-            "手动触发持仓资产的最新价格与外币汇率同步。"
-            "返回两个数据源的同步结果（成功/失败计数与失败清单），以及同步截止时间 as_of。"
-        ),
-    )
-    def post(self, request: Request) -> Response:
-        """拉取当前账本需要的行情并记录各源结果。"""
-        return Response(sync_quotes(current_user(request)))

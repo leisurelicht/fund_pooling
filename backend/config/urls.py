@@ -3,8 +3,11 @@
 - `/admin/`      Django 管理后台
 - `/api/core/`   核心接口（健康检查、系统信息）
 - `/api/auth/`   账号与第三方登录接口
+- `/api/preferences/` 用户外观与行情同步偏好
 - `/api/channels/` 渠道管理
 - `/api/market-data/` 共享资产、价格与汇率
+- `/api/snapshots/` 每日快照与收益重算
+- `/api/sips/` 定投计划与扣款排期
 - `/api/portfolio/` 持仓相关接口
 - `/api/schema/`、`/api/docs/`、`/api/redoc/`  接口文档（仅 API_DOCS_ENABLED 时注册）
 - 其余路径       返回 Vue SPA 的入口（容器内前端产物已构建进 staticfiles）
@@ -32,8 +35,11 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("admin/", admin.site.urls),
     path("api/core/", include("core.urls")),
     path("api/auth/", include("accounts.urls")),
+    path("api/preferences/", include("preferences.urls")),
     path("api/channels/", include("channels.urls")),
     path("api/market-data/", include("market_data.urls")),
+    path("api/snapshots/", include("snapshots.urls")),
+    path("api/sips/", include("sips.urls")),
     path("api/portfolio/", include("portfolio.urls")),
 ]
 

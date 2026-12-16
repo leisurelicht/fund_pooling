@@ -40,8 +40,9 @@ from channels.models import Channel, UserChannel
 from channels.services import promote_default
 from market_data.models import Asset, AssetPrice
 from market_data.services.quotes import lock_market_data, store_quotes
-from portfolio.domain.snapshots import settle_day
-from portfolio.models import DailySnapshot, Transaction
+from portfolio.models import Transaction
+from snapshots.models import DailySnapshot
+from snapshots.settlement import settle_day
 
 
 @dataclass(frozen=True)

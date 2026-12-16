@@ -62,11 +62,3 @@ class AssetDetailSerializer(serializers.Serializer[dict[str, Any]]):
     def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
         """Use the same flat public asset fields as the catalog."""
         return {**AssetSerializer().get_fields(), **super().get_fields()}
-
-
-class SyncPricesResponseSerializer(serializers.Serializer[Any]):
-    """手工同步价格的响应结构。"""
-
-    price = serializers.DictField()
-    fx = serializers.DictField()
-    as_of = serializers.DateTimeField()

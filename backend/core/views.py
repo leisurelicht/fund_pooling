@@ -165,6 +165,10 @@ class SpaView(View):
                 status=503,
             )
 
+        # 只向当前会话提供首屏缓存的账号标识。所有 API 仍通过会话独立鉴权。
+        marker = 'data-session-user=""'
+        if marker in content and request.user.is_authenticated:
+            content = content.replace(marker, f'data-session-user="{request.user.pk}"', 1)
         response = HttpResponse(content, content_type="text/html; charset=utf-8")
-        response["Cache-Control"] = "no-cache"
+        response["Cache-Control"] = "private, no-store"
         return response

@@ -24,7 +24,6 @@ from portfolio.domain.position import (
     sum_asset_amount,
 )
 from portfolio.domain.returns import ledger_return
-from portfolio.domain.snapshots import current_return
 from portfolio.models import Transaction
 from portfolio.serializers import (
     PositionPaginatedResponseSerializer,
@@ -32,6 +31,7 @@ from portfolio.serializers import (
     PositionTotalsSerializer,
     SummarySerializer,
 )
+from snapshots.returns import current_return
 
 
 class SummaryView(APIView):

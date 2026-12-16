@@ -9,7 +9,8 @@ from django.urls import reverse
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.models import SIPPlan, Transaction
+from portfolio.models import Transaction
+from sips.models import SIPPlan
 
 
 class ChannelApiTests(TestCase):

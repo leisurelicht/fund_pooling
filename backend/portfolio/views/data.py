@@ -14,22 +14,22 @@ from rest_framework.views import APIView
 
 from channels.models import UserChannel
 from core.api import current_user
-from portfolio.domain.snapshots import lock_snapshot_book
 from portfolio.models import (
-    DailySnapshot,
+    QuoteSyncState,
     RedemptionCancellation,
     RedemptionReceipt,
+    Transaction,
+    TransactionStatusChange,
+)
+from sips.models import (
+    SIPMissingRate,
     SIPPlan,
     SIPReconciliation,
     SIPScheduleWindow,
     SIPSlotOccupancy,
-    SIPStatusChange,
-    SnapshotFxDependency,
-    SnapshotPriceDependency,
-    Transaction,
-    UserSettings,
 )
-from portfolio.models.sip import SIPMissingRate
+from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
+from snapshots.settlement import lock_snapshot_book
 
 # 删除顺序与外键相反，先释放渠道和计划上的引用。关联表由 Django 级联删除，
 # 例如已占用的期次随交易删除，空期次随计划删除。两次的实际行数都计入回执。
@@ -38,10 +38,10 @@ _SCOPE: dict[str, tuple[type[models.Model], str]] = {
     "sip_plans": (SIPPlan, "user"),
     "channels": (UserChannel, "user"),
     "snapshots": (DailySnapshot, "user"),
-    "settings": (UserSettings, "user"),
+    "sync_states": (QuoteSyncState, "user"),
     "redemption_receipts": (RedemptionReceipt, "transaction__user"),
     "redemption_cancellations": (RedemptionCancellation, "transaction__user"),
-    "sip_status_changes": (SIPStatusChange, "transaction__user"),
+    "transaction_status_changes": (TransactionStatusChange, "transaction__user"),
     "sip_reconciliations": (SIPReconciliation, "change__transaction__user"),
     "sip_slot_occupancies": (SIPSlotOccupancy, "plan__user"),
     "sip_schedule_windows": (SIPScheduleWindow, "plan__user"),
@@ -98,7 +98,7 @@ class DataStatsView(APIView):
 
 
 class DataClearView(APIView):
-    """清空当前登录用户的个人账本，保留账号、资产字典及所有共享行情。"""
+    """清空当前登录用户的个人账本，保留账号、个人偏好、资产字典及所有共享行情。"""
 
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [JSONParser]

@@ -131,6 +131,22 @@ class SpaViewTests(TestCase):
         self.assertEqual(response["Content-Type"], "text/html; charset=utf-8")
         self.assertIn(b"spa", response.content)
 
+    def test_initial_appearance_is_scoped_to_the_session(self) -> None:
+        """禁止共享入口缓存，匿名访问和退出登录后不再带有上个账号的标识。"""
+        account = User.objects.create_user("viewer", email="viewer@example.test")
+        with TemporaryDirectory() as tmp, override_settings(STATIC_ROOT=Path(tmp)):
+            (Path(tmp) / "index.html").write_text(
+                '<html data-session-user=""></html>', encoding="utf-8"
+            )
+            self.assertContains(self.client.get("/settings"), 'data-session-user=""')
+            self.client.force_login(account)
+            response = self.client.get("/settings")
+            self.assertContains(response, f'data-session-user="{account.pk}"')
+            self.assertEqual(response["Cache-Control"], "private, no-store")
+            self.assertIn("Cookie", response["Vary"])
+            self.client.logout()
+            self.assertContains(self.client.get("/"), 'data-session-user=""')
+
     def test_returns_503_when_index_missing(self) -> None:
         """前端未构建时应返回 503 并提示。"""
         with TemporaryDirectory() as tmp, override_settings(STATIC_ROOT=Path(tmp)):
@@ -205,6 +221,16 @@ class ApiDocsTests(TestCase):
         self.assertIn("/api/auth/login/", schema["paths"])
         self.assertIn("/api/market-data/assets/", schema["paths"])
         self.assertIn("/api/portfolio/summary/", schema["paths"])
+        self.assertEqual(set(schema["paths"]["/api/preferences/"]), {"get", "patch"})
+        self.assertEqual(schema["paths"]["/api/preferences/"]["get"]["tags"], ["preferences"])
+        self.assertEqual(set(schema["paths"]["/api/portfolio/sync-status/"]), {"get"})
+        self.assertNotIn("/api/portfolio/settings/", schema["paths"])
+        self.assertIn("/api/snapshots/", schema["paths"])
+        self.assertIn("/api/sips/", schema["paths"])
+        self.assertIn("/api/sips/{id}/", schema["paths"])
+        self.assertNotIn("/api/portfolio/sip-plans/", schema["paths"])
+        self.assertIn("/api/snapshots/recalculate/", schema["paths"])
+        self.assertNotIn("/api/portfolio/snapshots/", schema["paths"])
         self.assertNotIn("/api/portfolio/assets/", schema["paths"])
         self.assertNotIn("/api/portfolio/fx-rates/", schema["paths"])
 
@@ -213,6 +239,8 @@ class ApiDocsTests(TestCase):
         schema = SchemaGenerator().get_schema(public=True)
 
         self.assertEqual(schema["paths"]["/api/channels/"]["get"]["tags"], ["channels"])
+        self.assertEqual(schema["paths"]["/api/snapshots/"]["get"]["tags"], ["snapshots"])
+        self.assertEqual(schema["paths"]["/api/sips/"]["get"]["tags"], ["sips"])
         self.assertEqual(schema["paths"]["/api/auth/login/"]["post"]["tags"], ["auth"])
         self.assertEqual(
             schema["paths"]["/api/market-data/assets/"]["get"]["tags"], ["market-data"]
@@ -232,7 +260,16 @@ class ApiDocsTests(TestCase):
 
         self.assertEqual(
             [tag["name"] for tag in schema["tags"]],
-            ["core", "auth", "channels", "market-data", "portfolio"],
+            [
+                "core",
+                "auth",
+                "preferences",
+                "channels",
+                "market-data",
+                "snapshots",
+                "sips",
+                "portfolio",
+            ],
         )
 
     def test_swagger_ui_uses_local_static_assets(self) -> None:

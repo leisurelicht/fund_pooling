@@ -14,8 +14,10 @@ from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, FxRate
 from market_data.providers import sources
 from market_data.services.quotes import store_quotes
-from portfolio.domain.snapshots import REASON_OPENING, settle_day
-from portfolio.models import DailySnapshot, Transaction
+from portfolio.models import Transaction
+from snapshots.models import DailySnapshot
+from snapshots.returns import REASON_OPENING
+from snapshots.settlement import settle_day
 
 
 class FxRateTests(TestCase):
@@ -32,7 +34,7 @@ class FxRateTests(TestCase):
 
     def test_manual_priority_until_deleted(self) -> None:
         """手工填写、同日覆盖与删除都不推进成功时间，删除后才恢复自动同步。"""
-        settings = reverse("portfolio:settings")
+        settings = reverse("portfolio:sync-status")
         sync = reverse("portfolio:asset-sync")
         initial = self.client.get(settings).json()
         self.assertIsNone(initial["fx_synced_at"])
@@ -143,7 +145,7 @@ class FxRateSettlementTests(TestCase):
         self.assertEqual(self.snap(self.tuesday).daily_gain, 600)
         other = DailySnapshot.objects.get(user=peer.user, date=self.monday)
         self.assertEqual(other.total_market_value, 900)
-        with patch("portfolio.domain.snapshots._refresh_return", side_effect=DataError):
+        with patch("snapshots.repairs.refresh_return", side_effect=DataError):
             self.put(self.friday, 10, 400)
             self.delete(self.friday, 400)
         self.assertEqual(FxRate.objects.get(date=self.friday).rate, 9)
