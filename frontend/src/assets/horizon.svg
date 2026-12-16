@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400">
+  <defs>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="#80b5ec"/>
+      <stop offset="1" stop-color="#eaf6ff"/>
+    </linearGradient>
+    <linearGradient id="ridge" x2="0.15" y2="1">
+      <stop stop-color="#447ac8"/>
+      <stop offset="1" stop-color="#a1d3fa"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-5 16 3-2-6 13 4-2-7 14 9-2v6h4v-6l9 2-7-14 4 2-6-13 3 2z"/>
+    <g id="grove">
+      <use href="#pine" transform="translate(0 17) scale(.65)"/>
+      <use href="#pine" x="10"/>
+      <use href="#pine" transform="translate(23 9) scale(.8)"/>
+      <use href="#pine" transform="translate(32 20) scale(.6)"/>
+    </g>
+  </defs>
+  <circle cx="989" cy="118" r="59" fill="#fff9e7"/>
+  <path fill="none" stroke="#4268aa" stroke-width="2" stroke-linecap="round" d="M849 86q7-1 12 5 3-8 12-10m-67 27q6 0 9 4 3-6 9-7m69-47q5 0 8 4 3-6 9-6"/>
+  <path fill="url(#mist)" d="M0 100l66 29 35-6 88 40 21-3 58 23 55-18 163 64 193 2 73-30 53 9 83-52 29 3 52-29 20 8 23-4 90 40 98-36v260H0Z"/>
+  <path fill="url(#ridge)" d="M0 148q43 19 109 31t132 51l104 10 170 65 202-60 64 2 130-55 35 4 66-24 38 5 78-41 29-2 43-26v292H0Z"/>
+  <path fill="url(#mist)" d="M0 162l39 12 20-3 65 28 24 1 69 31 98 5 75 26 25-4 155 57 105-12 140-65 50 5 102-25 59 10 174-52v224H0Z"/>
+  <path fill="url(#ridge)" d="M0 242q132-8 257 45t308 62q98-7 277-66l60-4 93-37 58-8 82-38 65-14v218H0Z"/>
+  <g fill="#325daa">
+    <path d="M0 281q79 18 164 64t268 55H0ZM680 400q125-45 225-52t166-50 129-51v153Z"/>
+    <use href="#grove" transform="translate(0 250)"/>
+    <use href="#grove" transform="translate(45 278) scale(.7)"/>
+    <use href="#grove" transform="translate(1090 252) scale(.85)"/>
+    <use href="#grove" transform="translate(1120 222) scale(1.2)"/>
+    <use href="#grove" transform="translate(1155 185) scale(1.7)"/>
+  </g>
+</svg>
