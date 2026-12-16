@@ -136,13 +136,13 @@ make logs
 
 访问地址：
 
-| 地址                              | 说明                                         |
-| --------------------------------- | -------------------------------------------- |
-| http://localhost:8000             | 前端看板（Vue SPA，需登录）                  |
-| http://localhost:8000/login       | 登录页（未登录访问其他页面会自动跳转到这里） |
-| http://localhost:8000/api/core/health/ | 健康检查（含数据库连通性）              |
-| http://localhost:8000/api/core/system/ | 运行环境信息（仅管理员）               |
-| http://localhost:8000/admin/      | Django 管理后台                              |
+| 地址                                   | 说明                                         |
+| -------------------------------------- | -------------------------------------------- |
+| http://localhost:8000                  | 前端看板（Vue SPA，需登录）                  |
+| http://localhost:8000/login            | 登录页（未登录访问其他页面会自动跳转到这里） |
+| http://localhost:8000/api/core/health/ | 健康检查（含数据库连通性）                   |
+| http://localhost:8000/api/core/system/ | 运行环境信息（仅管理员）                     |
+| http://localhost:8000/admin/           | Django 管理后台                              |
 
 **登录与鉴权**：前端使用 Django Session 认证，支持**用户名或邮箱**登录
 （邮箱不区分大小写；同一邮箱对应多个账号时会被拒绝，请改用用户名）。
