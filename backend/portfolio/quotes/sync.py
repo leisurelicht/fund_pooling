@@ -16,13 +16,13 @@ from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.providers import sources
 from market_data.services.disclosure import MAX_MISSED, disclosure_dates, disclosure_gaps
 from market_data.services.quotes import store_quotes
-from portfolio.domain.ledger import ZERO, load_ledger
 from portfolio.domain.valuation import valuation_instant
 from portfolio.models import QuoteSyncState
 from preferences.models import UserPreferences
 from sips.deductions import usd_rate_dates
 from snapshots.quote_gaps import pending_fx_dates, pending_price_dates, pending_price_marks
 from snapshots.repairs import repair_stored_quotes
+from transactions.domain.ledger import ZERO, load_ledger
 
 type HoldingIntervals = dict[int, list[tuple[date, date]]]
 

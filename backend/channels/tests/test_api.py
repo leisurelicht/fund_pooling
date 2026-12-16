@@ -9,8 +9,8 @@ from django.urls import reverse
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.models import Transaction
 from sips.models import SIPPlan
+from transactions.models import Transaction
 
 
 class ChannelApiTests(TestCase):
@@ -133,7 +133,7 @@ class ChannelApiTests(TestCase):
         self.assertTrue(archived.json()["is_archived"])
         active = self.client.get(self.list_url, {"include_archived": "0"}).json()["results"]
         self.assertEqual(active, [{**second, "is_default": True}])
-        history = self.client.get(reverse("portfolio:transaction-create")).json()["results"]
+        history = self.client.get(reverse("transactions:list")).json()["results"]
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["id"], order.id)
         self.assertEqual(history[0]["channel_id"], first["id"])

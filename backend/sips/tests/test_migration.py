@@ -10,7 +10,6 @@ from django.test import TestCase, TransactionTestCase
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.models import Transaction, TransactionStatusChange
 from sips.models import (
     SIPMissingRate,
     SIPPlan,
@@ -19,6 +18,7 @@ from sips.models import (
     SIPSlotOccupancy,
 )
 from snapshots.models import SnapshotPriceDependency
+from transactions.models import Transaction, TransactionStatusChange
 
 
 class SIPForeignKeyTests(TestCase):
@@ -85,7 +85,7 @@ class SIPMigrationTests(TransactionTestCase):
         plan = SIPPlan.objects.create(
             user=owner, asset=asset, channel=channel, amount=100, start_date=day, frequency="daily"
         )
-        call_command("migrate", "portfolio", interactive=False, verbosity=0)
+        call_command("migrate", "transactions", interactive=False, verbosity=0)
         tables = connection.introspection.table_names()
         self.assertIn(TransactionStatusChange._meta.db_table, tables)
         self.assertNotIn(SIPReconciliation._meta.db_table, tables)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TransactionReceipt } from '@/types/portfolio'
+import type { TransactionReceipt } from '@/types/transactions'
 import { originalMoney, shareCount } from '@/utils/numberDisplay'
 import TransactionHistory from './TransactionHistory.vue'
 import { statusName } from './transactionDisplay'

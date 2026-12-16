@@ -9,13 +9,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.api import StandardPagination, current_user
-from portfolio.models import Transaction
-from portfolio.transactions.entry import TransactionCreateView
-from portfolio.transactions.queries import (
+from transactions.models import Transaction
+from transactions.queries import (
     TransactionFilters,
     TransactionListRowSerializer,
     transaction_rows,
 )
+from transactions.views.entry import TransactionCreateView
 
 
 class TransactionPagination(StandardPagination):

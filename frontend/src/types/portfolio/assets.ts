@@ -1,6 +1,6 @@
 import type { Asset, AssetPrice, ChartPriceKind, PriceKind } from '@/types/marketData'
 import type { Position } from './positions'
-import type { RecentTransaction } from './transactions'
+import type { RecentTransaction } from '@/types/transactions'
 
 export interface AssetTotals {
   shares: string

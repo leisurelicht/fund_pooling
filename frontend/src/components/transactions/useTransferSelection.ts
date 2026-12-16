@@ -1,6 +1,6 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import type { Asset } from '@/types/marketData'
-import type { HoldingOption, Venue } from '@/types/portfolio'
+import type { HoldingOption, Venue } from '@/types/transactions'
 
 // Dated holdings validate the selected endpoints. Only a channel selection may suggest a new venue.
 export function useTransferSelection(asset: Ref<Asset | null>, holdings: Ref<HoldingOption[]>) {

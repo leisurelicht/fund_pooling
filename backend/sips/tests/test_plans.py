@@ -15,10 +15,10 @@ from django.utils import timezone
 
 from channels.models import UserChannel
 from market_data.models import Asset, AssetRule
-from portfolio.domain.applications import expected_confirm_date
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import Transaction, TransactionStatusChange
 from sips.models import SIPPlan
+from transactions.domain.applications import expected_confirm_date
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction, TransactionStatusChange
 
 
 class SIPPlanListTests(TestCase):
@@ -97,7 +97,7 @@ class SIPPlanListTests(TestCase):
         self.assertEqual(plan.transactions.values().get(), before)
         self.assertEqual(load_ledger(self.user, plan.start_date).in_transit, 500)
         res = self.client.post(
-            reverse("portfolio:transaction-confirm", args=[order.pk]),
+            reverse("transactions:confirm", args=[order.pk]),
             {"confirm_date": "2026-11-18", "shares": 30, "nav": 10, "confirmed_amount": 300},
             content_type="application/json",
         )
@@ -136,7 +136,7 @@ class SIPPlanListTests(TestCase):
             amount=500,
             client_request_id=str(uuid4()),
         )
-        url = reverse("portfolio:transaction-create")
+        url = reverse("transactions:list")
         for status in (201, 200):
             res = self.client.post(url, payload, content_type="application/json")
             self.assertEqual(res.status_code, status, res.content)
@@ -152,7 +152,7 @@ class SIPPlanListTests(TestCase):
         self.change(plan, "paused", "2026-12-01")
         self.change(plan, "ended", "2026-12-01")
         res = self.client.post(
-            reverse("portfolio:transaction-confirm", args=[plan.transactions.get().pk]),
+            reverse("transactions:confirm", args=[plan.transactions.get().pk]),
             {"confirm_date": "2026-12-01", "shares": 50, "nav": 10, "fee": 0},
             content_type="application/json",
         )

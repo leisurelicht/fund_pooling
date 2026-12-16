@@ -2,22 +2,11 @@
 
 from django.urls import path, re_path
 
-from portfolio.transactions.confirm import TransactionConfirmView
-from portfolio.transactions.corporate_actions import HoldingOptionsView
-from portfolio.transactions.detail import TransactionDetailView
-from portfolio.transactions.entry import EntryRateView
-from portfolio.transactions.listing import TransactionListView
-from portfolio.transactions.transfer import TransferCreateView
-from portfolio.transactions.void import (
-    TransactionRestoreView,
-    TransactionVoidView,
-)
 from portfolio.views import (
     AssetDetailByCodeView,
     AssetDetailView,
     DataClearView,
     DataStatsView,
-    ExportTransactionsView,
     PositionListView,
     QuoteSyncStatusView,
     SummaryView,
@@ -30,27 +19,10 @@ urlpatterns = [
     path("sync-status/", QuoteSyncStatusView.as_view(), name="sync-status"),
     path("data/stats/", DataStatsView.as_view(), name="data-stats"),
     path("data/clear/", DataClearView.as_view(), name="data-clear"),
-    path("export/transactions/", ExportTransactionsView.as_view(), name="export-transactions"),
     path("summary/", SummaryView.as_view(), name="summary"),
     path("positions/", PositionListView.as_view(), name="position-list"),
     path("asset-detail/", AssetDetailByCodeView.as_view(), name="asset-detail-by-code"),
     path("assets/sync/", SyncPricesView.as_view(), name="asset-sync"),
     # Previously issued paths can contain encoded slashes or newlines in a catalog code.
     re_path(r"^assets/(?P<code>[\s\S]+)/$", AssetDetailView.as_view(), name="asset-detail"),
-    path("transactions/", TransactionListView.as_view(), name="transaction-create"),
-    path("transactions/transfer/", TransferCreateView.as_view(), name="transaction-transfer"),
-    path("transactions/entry-rate/", EntryRateView.as_view(), name="entry-rate"),
-    path("transactions/holding-options/", HoldingOptionsView.as_view(), name="holding-options"),
-    path(
-        "transactions/<int:pk>/confirm/",
-        TransactionConfirmView.as_view(),
-        name="transaction-confirm",
-    ),
-    path("transactions/<int:pk>/", TransactionDetailView.as_view(), name="transaction-detail"),
-    path("transactions/<int:pk>/void/", TransactionVoidView.as_view(), name="transaction-void"),
-    path(
-        "transactions/<int:pk>/restore/",
-        TransactionRestoreView.as_view(),
-        name="transaction-restore",
-    ),
 ]

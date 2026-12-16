@@ -7,9 +7,9 @@ from uuid import UUID, uuid4
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from portfolio.models import Transaction, TransactionStatusChange
 from sips.models import SIPPlan, SIPReconciliation, SIPSlotOccupancy
 from sips.schedule import DueDeduction, occupied_periods
+from transactions.models import Transaction, TransactionStatusChange
 
 
 def deductions(plan: SIPPlan) -> QuerySet[Transaction]:

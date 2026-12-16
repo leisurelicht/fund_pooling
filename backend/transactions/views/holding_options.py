@@ -1,19 +1,20 @@
-"""按交易日查询可用于分红、份额调整或转移的持仓。"""
+"""按交易日展示持仓选项。
 
-from datetime import date
-from typing import Any, cast
+这里复用持仓查询的可用份额、估值汇率和排序。写入时以交易重放结果独立校验。
+"""
 
-from django.contrib.auth.models import User
-from django.utils import timezone
+from typing import Any
+
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, serializers
-from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.api import current_user
 from portfolio.domain.position import calculate_positions
 from transactions.serializers import HoldingDateSerializer
+
 
 class HoldingOptionSerializer(serializers.Serializer[Any]):
     """The exact row and suggested exchange rate used by the entry form."""
@@ -38,5 +39,5 @@ class HoldingOptionsView(APIView):
         """Return choices only from the authenticated ledger."""
         query = HoldingDateSerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
-        rows, _ = calculate_positions(cast(User, request.user), query.validated_data["trade_date"])
+        rows, _ = calculate_positions(current_user(request), query.validated_data["trade_date"])
         return Response(HoldingOptionSerializer(rows, many=True).data)

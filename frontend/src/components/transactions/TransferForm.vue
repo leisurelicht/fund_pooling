@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { createTransfer, fetchHoldingOptions } from '@/api/portfolio'
+import { createTransfer, fetchHoldingOptions } from '@/api/transactions'
 import { session } from '@/auth/session'
 import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
@@ -13,7 +13,7 @@ import { useEntrySubmission } from '@/composables/useEntrySubmission'
 import { publishLedgerReceipt } from '@/stores/ledger'
 import { useTransferSelection } from './useTransferSelection'
 import type { Asset } from '@/types/marketData'
-import type { HoldingOption, Venue } from '@/types/portfolio'
+import type { HoldingOption, Venue } from '@/types/transactions'
 
 const emit = defineEmits<{ close: [] }>()
 const owner = session.user

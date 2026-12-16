@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { TransactionListRow } from '@/types/portfolio'
+import type { TransactionListRow } from '@/types/transactions'
 import { rowActions } from './transactionDisplay'
 
 const props = defineProps<{ row: TransactionListRow; busy: boolean }>()

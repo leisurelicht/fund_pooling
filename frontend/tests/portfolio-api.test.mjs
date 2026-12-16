@@ -16,7 +16,7 @@ function captureRequests(t) {
   return calls
 }
 
-test('统一入口保留资产详情别名、特殊代码、持仓和流水分页参数', async t => {
+test('持仓入口保留资产详情别名、特殊代码和持仓筛选，交易使用独立入口', async t => {
   const calls = captureRequests(t)
   assert.equal(api.fetchAsset, api.fetchAssetDetail)
   await api.fetchAsset('000001')
@@ -27,28 +27,16 @@ test('统一入口保留资产详情别名、特殊代码、持仓和流水分�
   assert.equal(api.fetchFxRates, undefined)
   await api.fetchSummary()
   await api.fetchPositions({ group: 'channel' })
-  await api.fetchPending({ asset_code: 'ABC' })
+  assert.equal(api.fetchPending, undefined)
+  assert.equal(api.createTransaction, undefined)
+  assert.equal(api.fetchHoldingOptions, undefined)
+  assert.equal(api.exportTransactions, undefined)
   assert.deepEqual(calls.map(call => call.path), [
     '/portfolio/assets/000001/',
     '/portfolio/asset-detail/?code=A%2FB',
     '/portfolio/summary/',
     '/portfolio/positions/?group=channel',
-    '/portfolio/transactions/?page_size=5&asset_code=ABC&status=pending',
   ])
-})
-
-test('删除交易使用版本和回执请求头', async t => {
-  const calls = captureRequests(t)
-  globalThis.document = { cookie: 'csrftoken=test' }
-  t.after(() => { delete globalThis.document })
-  const receipt = await api.deleteTransaction(42, 'reviewed-version', true)
-  assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
-    ['DELETE', '/portfolio/transactions/42/'],
-  ])
-  const [deletion] = calls
-  assert.equal(deletion.headers.get('X-Transaction-Version'), 'reviewed-version')
-  assert.equal(deletion.headers.get('Prefer'), 'return=representation')
-  assert.deepEqual(receipt, { id: 42 })
 })
 
 test('快照重算通过独立接口提交起止日期', async t => {

@@ -13,12 +13,12 @@ from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
 from market_data.models import AssetPrice, AssetRule
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import Transaction
-from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 from sips.models import SIPPlan
 from snapshots.models import DailySnapshot
 from snapshots.settlement import settle_day
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction
+from transactions.tests.confirmation_book import ConfirmationBook
 
 
 class ConfirmationTests(ConfirmationBook, TransactionTestCase):
@@ -104,7 +104,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
             trade_date=str(self.mon),
             amount="500",
         )
-        url = reverse("portfolio:transaction-create")
+        url = reverse("transactions:list")
 
         def entry(day: date) -> Any:
             return self.client.post(
@@ -183,11 +183,11 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.post(sale, **request).json(), result)
         self.assertEqual(self.post(sale, **(request | {"fee": "4"})).status_code, 409)
         self.assertEqual(self.post(sale, outcome="failed", failed_on=self.thu).status_code, 409)
-        detail = reverse("portfolio:transaction-detail", args=[sale.pk])
+        detail = reverse("transactions:detail", args=[sale.pk])
         for response in (
             self.client.patch(detail, {}),
             self.client.delete(detail),
-            self.client.post(reverse("portfolio:transaction-void", args=[sale.pk])),
+            self.client.post(reverse("transactions:void", args=[sale.pk])),
         ):
             self.assertEqual(response.status_code, 409)
             self.assertEqual(self.holdings(self.thu), (50, 20, 0))
@@ -251,7 +251,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         request = self.partial(sale, nav=8, net_proceeds=395)
         prior = self.post(sale, **request).json()
         self.assertEqual((prior["remaining_shares"], prior["net_proceeds"]), ("30.0000", "395.00"))
-        detail = reverse("portfolio:transaction-detail", args=[sale.pk])
+        detail = reverse("transactions:detail", args=[sale.pk])
         current = self.client.get(detail).json()
         self.assertEqual(prior["version"], current["version"])
         self.assertEqual((current["amount"], current["nav"]), ("400.00", "8.0000"))
@@ -342,7 +342,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
             fx_rate=1,
             remainder="defer",
         )
-        url = reverse("portfolio:transaction-create")
+        url = reverse("transactions:list")
         data = self.client.get(url, {"type": "sell", "ordering": "amount"}).json()["results"]
         self.assertEqual(
             [(r["amount"], r["nav"], r["fee"]) for r in data],
@@ -387,7 +387,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         cleared = self.post(newer, **facts, effective_application_date=None).json()
         self.assertIsNone(cleared["effective_application_date"])
         self.assertIsNone(
-            self.client.get(reverse("portfolio:transaction-detail", args=[newer.pk])).json()[
+            self.client.get(reverse("transactions:detail", args=[newer.pk])).json()[
                 "effective_application_date"
             ]
         )
@@ -431,7 +431,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         previous_friday = self.mon - timedelta(days=3)
         order = self.order("buy", amount=500, trade_date=previous_friday)
         url = self.url(order)
-        detail = reverse("portfolio:transaction-detail", args=[order.pk])
+        detail = reverse("transactions:detail", args=[order.pk])
         params = {"effective_application_date": str(previous_friday)}
         self.assertEqual(
             self.client.get(url, params).json()["expected_confirm_date"], str(self.mon)

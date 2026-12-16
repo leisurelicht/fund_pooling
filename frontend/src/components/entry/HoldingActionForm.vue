@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
 import { shanghaiDate } from '@/utils/date'
-import { fetchHoldingOptions } from '@/api/portfolio'
-import type { HoldingAction, HoldingOption, TransactionInput } from '@/types/portfolio'
+import { fetchHoldingOptions } from '@/api/transactions'
+import type { HoldingAction, HoldingOption, TransactionInput } from '@/types/transactions'
 import { actionPayload, suggestedRate } from './holdingAction'
 
 const props = defineProps<{ kind: HoldingAction; requestId: string; busy: boolean; pending: boolean; error: string }>()

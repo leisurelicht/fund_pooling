@@ -14,13 +14,7 @@ from rest_framework.views import APIView
 
 from channels.models import UserChannel
 from core.api import current_user
-from portfolio.models import (
-    QuoteSyncState,
-    RedemptionCancellation,
-    RedemptionReceipt,
-    Transaction,
-    TransactionStatusChange,
-)
+from portfolio.models import QuoteSyncState
 from sips.models import (
     SIPMissingRate,
     SIPPlan,
@@ -30,6 +24,12 @@ from sips.models import (
 )
 from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
 from snapshots.settlement import lock_snapshot_book
+from transactions.models import (
+    RedemptionCancellation,
+    RedemptionReceipt,
+    Transaction,
+    TransactionStatusChange,
+)
 
 # 删除顺序与外键相反，先释放渠道和计划上的引用。关联表由 Django 级联删除，
 # 例如已占用的期次随交易删除，空期次随计划删除。两次的实际行数都计入回执。

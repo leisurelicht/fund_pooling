@@ -13,11 +13,12 @@ from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.providers import sources
 from market_data.services.quotes import store_quotes
 from portfolio.domain.position import calculate_positions
-from portfolio.models import QuoteSyncState, Transaction
+from portfolio.models import QuoteSyncState
 from portfolio.quotes.sync import sync_quotes
 from preferences.models import UserPreferences
 from snapshots.models import DailySnapshot
 from snapshots.settlement import settle_day
+from transactions.models import Transaction
 
 
 class QuoteSyncTests(TestCase):

@@ -15,12 +15,12 @@ from rest_framework.test import APIClient
 
 from channels.models import UserChannel
 from market_data.models import Asset, FxRate
-from portfolio.domain.ledger import load_ledger
-from portfolio.domain.position import replay_balances
-from portfolio.models import Transaction
+from transactions.domain.balances import replay_balances
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction
 
-TRANSFER = "/api/portfolio/transactions/transfer/"
-ENTRY = "/api/portfolio/transactions/"
+TRANSFER = "/api/transactions/transfer/"
+ENTRY = "/api/transactions/"
 DAY = date(2026, 9, 8)
 
 
@@ -88,7 +88,7 @@ class TransferTests(TestCase):
             content_type="application/json",
         ).json()
         confirm = self.client.post(
-            reverse("portfolio:transaction-confirm", args=[buy["id"]]),
+            reverse("transactions:confirm", args=[buy["id"]]),
             dict(
                 confirm_date="2026-09-09",
                 effective_application_date="2026-09-09",
@@ -124,9 +124,9 @@ class TransferTests(TestCase):
             self.asset.pk, self.target.pk, "exchange"
         ]
         self.assertEqual((target.realized, target.cost), (40, 450))
-        void = reverse("portfolio:transaction-void", args=[incoming["id"]])
+        void = reverse("transactions:void", args=[incoming["id"]])
         self.assertEqual(self.client.post(void).status_code, 409)
-        self.client.post(reverse("portfolio:transaction-void", args=[sell.json()["id"]]))
+        self.client.post(reverse("transactions:void", args=[sell.json()["id"]]))
         pair = self.client.post(void).json()
         self.assertEqual([row["status"] for row in pair], ["voided", "voided"])
         self.assertEqual(

@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ApiError } from '@/api/client'
-import { restoreTransaction, voidTransaction } from '@/api/portfolio'
+import { restoreTransaction, voidTransaction } from '@/api/transactions'
 import { createRequestId } from '@/utils/requestId'
 import { originalMoney, shareCount } from '@/utils/numberDisplay'
-import type { ReconciliationChoice, RestoreConflict, RestoreInput, Transaction, TransactionReceipt } from '@/types/portfolio'
+import type {
+  ReconciliationChoice,
+  RestoreConflict,
+  RestoreInput,
+  Transaction,
+  TransactionReceipt,
+} from '@/types/transactions'
 import { statusName } from './transactionDisplay'
 
 const { row, restore } = defineProps<{ row: TransactionReceipt; restore: boolean }>()

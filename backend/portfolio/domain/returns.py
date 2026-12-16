@@ -4,8 +4,8 @@ from datetime import date
 from decimal import Decimal, localcontext
 from math import exp, fsum
 
-from portfolio.domain.ledger import Ledger
 from portfolio.domain.position import PositionRow, sum_asset_amount
+from transactions.domain.ledger import Ledger
 
 
 def ledger_return(ledger: Ledger, positions: list[PositionRow]) -> Decimal | None:

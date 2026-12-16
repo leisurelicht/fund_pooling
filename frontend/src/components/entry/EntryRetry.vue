@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TransactionInput, TransferInput } from '@/types/portfolio'
+import type { TransactionInput, TransferInput } from '@/types/transactions'
 
 const props = defineProps<{ entry: TransactionInput | TransferInput; busy: boolean }>()
 defineEmits<{ retry: []; close: [] }>()

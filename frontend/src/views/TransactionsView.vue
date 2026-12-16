@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import { ApiError } from '@/api/client'
-import { fetchTransaction } from '@/api/portfolio'
+import { fetchTransaction } from '@/api/transactions'
 import EditDialog from '@/components/transactions/EditDialog.vue'
 import ConfirmDialog from '@/components/transactions/ConfirmDialog.vue'
 import VoidRestoreDialog from '@/components/transactions/VoidRestoreDialog.vue'
@@ -10,7 +10,7 @@ import TransactionActions from '@/components/transactions/TransactionActions.vue
 import { session } from '@/auth/session'
 import type { User } from '@/api/auth'
 import { ledgerReceipt, publishLedgerReceipt } from '@/stores/ledger'
-import type { LedgerReceipt, TransactionReceipt } from '@/types/portfolio'
+import type { LedgerReceipt, TransactionReceipt } from '@/types/transactions'
 import { useRoute, useRouter } from 'vue-router'
 import TransferForm from '@/components/transactions/TransferForm.vue'
 import AssetFilter from '@/components/transactions/AssetFilter.vue'

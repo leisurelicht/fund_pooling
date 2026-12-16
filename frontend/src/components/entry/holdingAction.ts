@@ -1,4 +1,4 @@
-import type { HoldingAction, HoldingOption } from '../../types/portfolio'
+import type { HoldingAction, HoldingOption } from '@/types/transactions'
 
 export function suggestedRate(row: HoldingOption | null): string {
   if (!row) return ''

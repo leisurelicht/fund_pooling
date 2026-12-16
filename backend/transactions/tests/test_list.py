@@ -12,14 +12,14 @@ from drf_spectacular.generators import SchemaGenerator
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import (
+from sips.models import SIPPlan
+from transactions.domain.ledger import load_ledger
+from transactions.models import (
     RedemptionCancellation,
     RedemptionReceipt,
     Transaction,
     TransactionStatusChange,
 )
-from sips.models import SIPPlan
 
 PAGE_SIZE = 20
 
@@ -34,7 +34,7 @@ class TransactionListTests(TestCase):
             code="LOF42", name="上市基金", type="index", is_listed=True
         )
         self.channel = UserChannel.objects.create(user=self.user, name="银行")
-        self.url = reverse("portfolio:transaction-create")
+        self.url = reverse("transactions:list")
         self.client.force_login(self.user)
 
     def row(self, **fields: Any) -> Transaction:

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { missingShares, statusName, typeNames } from '@/components/transactions/transactionDisplay'
-import type { RecentTransaction } from '@/types/portfolio'
+import type { RecentTransaction } from '@/types/transactions'
 import { missingValue, originalMoney, shareCount, unitPrice } from '@/utils/numberDisplay'
 
 defineProps<{ code: string; transactions: RecentTransaction[] }>()

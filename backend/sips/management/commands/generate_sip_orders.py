@@ -14,11 +14,11 @@ from accounts.locks import lock_user
 from market_data.calendar import SHANGHAI
 from market_data.models import Asset
 from market_data.models.fx import rate_on
-from portfolio.domain.applications import effective_date_from_submission
-from portfolio.models import Transaction
 from sips.models import SIPPlan
 from sips.quota import HistoricalSlotTakenError, book_deduction
 from sips.schedule import PlanHistory, Schedule, sip_plan_rows
+from transactions.domain.applications import effective_date_from_submission
+from transactions.models import Transaction
 
 # Historical reruns have the same submission time as the Shanghai cron job.
 SIP_SUBMISSION_TIME = time(9)

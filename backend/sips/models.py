@@ -185,7 +185,7 @@ class SIPSlotOccupancy(models.Model):
 
     plan = models.ForeignKey(SIPPlan, on_delete=models.CASCADE, related_name="slots")
     transaction = models.OneToOneField(
-        "portfolio.Transaction",
+        "transactions.Transaction",
         null=True,
         on_delete=models.CASCADE,
         related_name="installment_slot",
@@ -222,10 +222,12 @@ class SIPReconciliation(models.Model):
         BOTH = "both", "两笔均扣款"
 
     change = models.OneToOneField(
-        "portfolio.TransactionStatusChange", on_delete=models.CASCADE, related_name="reconciliation"
+        "transactions.TransactionStatusChange",
+        on_delete=models.CASCADE,
+        related_name="reconciliation",
     )
     reviewed_replacement = models.ForeignKey(
-        "portfolio.Transaction",
+        "transactions.Transaction",
         null=True,
         on_delete=models.SET_NULL,
         related_name="statement_reviews",

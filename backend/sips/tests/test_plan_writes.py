@@ -14,8 +14,8 @@ from rest_framework.test import APIClient
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.models import Transaction
 from sips.models import SIPPlan
+from transactions.models import Transaction
 
 
 class PlanWriteTests(TestCase):

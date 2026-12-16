@@ -16,9 +16,9 @@ from rest_framework.test import APIClient
 from channels.models import Channel, UserChannel
 from market_data.models import Asset
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Transaction
 from sips.models import SIPPlan
 from snapshots.models import DailySnapshot
+from transactions.models import Transaction
 
 
 class PresetTests(TestCase):
@@ -192,7 +192,7 @@ class PresetTests(TestCase):
             start_date="2090-01-01",
             end_type="unlimited",
         )
-        for endpoint, fields in (("portfolio:transaction-create", order), ("sips:plan-list", plan)):
+        for endpoint, fields in (("transactions:list", order), ("sips:plan-list", plan)):
             url = reverse(endpoint)
             self.assertEqual(
                 self.api.post(url, {**fields, "channel_id": peer.pk}, format="json").status_code,
@@ -220,8 +220,8 @@ class PresetTests(TestCase):
         holdings, _ = calculate_positions(self.owner, day)
         self.assertEqual(holdings[0].channel_name, "工资卡")
         self.assertEqual(holdings[0].channel_id, mine.pk)
-        self.assertContains(self.api.get(reverse("portfolio:export-transactions")), "工资卡")
-        for endpoint in ("portfolio:transaction-create", "sips:plan-list"):
+        self.assertContains(self.api.get(reverse("transactions:export")), "工资卡")
+        for endpoint in ("transactions:list", "sips:plan-list"):
             rows = self.api.get(reverse(endpoint)).json()["results"]
             self.assertTrue(rows)
             self.assertTrue(

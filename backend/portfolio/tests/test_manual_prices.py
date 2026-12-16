@@ -11,10 +11,10 @@ from django.urls import reverse
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.services.quotes import store_quotes
-from portfolio.models import Transaction
 from snapshots.models import DailySnapshot
 from snapshots.returns import REASON_OPENING
 from snapshots.settlement import settle_day
+from transactions.models import Transaction
 
 
 class ManualPriceSettlementTests(TestCase):

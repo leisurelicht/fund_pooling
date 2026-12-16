@@ -22,7 +22,6 @@ from core.api import StandardPagination, current_user
 from core.idempotency import fingerprint
 from market_data.calendar import SHANGHAI, is_trading_day
 from market_data.models import Asset
-from portfolio.domain.ledger_writes import LedgerConflict
 from sips.models import SIPPlan
 from sips.quota import confirmed_target_reached
 from sips.schedule import PlanRow, sip_plan_rows
@@ -32,6 +31,7 @@ from sips.serializers import (
     SIPPlanSerializer,
     SIPUpdateSerializer,
 )
+from transactions.domain.ledger_writes import LedgerConflict
 
 
 class SIPPlanPagination(StandardPagination):

@@ -20,12 +20,6 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.idempotency import fingerprint
-from portfolio.domain.applications import starts_pending
-from portfolio.domain.ledger import load_ledger
-from portfolio.domain.ledger_writes import Holding, LedgerConflict, check_share_events, holding_key
-from portfolio.models import Transaction, TransactionStatusChange
-from portfolio.transactions.confirm import ConfirmationRow, book_and_plan
-from portfolio.transactions.queries import TransactionListRowSerializer
 from sips.models import SIPPlan, SIPReconciliation, SIPSlotOccupancy
 from sips.quota import (
     Release,
@@ -38,6 +32,17 @@ from sips.quota import (
     review_candidates,
     transfer_vacant_slot,
 )
+from transactions.domain.applications import starts_pending
+from transactions.domain.ledger import load_ledger
+from transactions.domain.ledger_writes import (
+    Holding,
+    LedgerConflict,
+    check_share_events,
+    holding_key,
+)
+from transactions.models import Transaction, TransactionStatusChange
+from transactions.queries import TransactionListRowSerializer
+from transactions.views.confirm import ConfirmationRow, book_and_plan
 
 PENDING, CONFIRMED, VOIDED = (
     Transaction.Status.PENDING,

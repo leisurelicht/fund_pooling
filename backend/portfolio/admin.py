@@ -3,7 +3,7 @@
 from django.contrib import admin
 from django.http import HttpRequest
 
-from portfolio.models import QuoteSyncState, Transaction
+from portfolio.models import QuoteSyncState
 
 
 @admin.register(QuoteSyncState)

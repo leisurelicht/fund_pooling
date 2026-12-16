@@ -12,7 +12,7 @@ class MarketDataMigrationTests(TransactionTestCase):
     """Exercise actual PostgreSQL creation, removal and reinstallation."""
 
     def test_standalone_market_data(self) -> None:
-        """An empty market app creates its own tables without installing portfolio."""
+        """An empty market app creates its own tables without installing transactions."""
         self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
         call_command("migrate", "market_data", "zero", interactive=False, verbosity=0)
         models = (Asset, AssetPrice, AssetRule, FxRate, TradingHoliday)
@@ -22,16 +22,17 @@ class MarketDataMigrationTests(TransactionTestCase):
 
         call_command("migrate", "market_data", interactive=False, verbosity=0)
         tables = connection.introspection.table_names()
-        self.assertFalse(any(name.startswith("portfolio_") for name in tables))
+        self.assertFalse(any(name.startswith("transactions_") for name in tables))
+        self.assertIn("portfolio_quotesyncstate", tables)
         for model in models:
             self.assertIn(model._meta.db_table, tables)
             self.assertEqual(model._meta.db_table, f"market_data_{model._meta.model_name}")
             self.assertFalse(
                 ContentType.objects.filter(
-                    app_label="portfolio", model=model._meta.model_name
+                    app_label__in=("portfolio", "transactions"), model=model._meta.model_name
                 ).exists()
             )
-        # No ledger triggers must remain on the shared table while portfolio is absent.
+        # No scheduling triggers should remain on the shared table while sips is absent.
         fund = Asset.objects.create(code="FUND", name="独立资产", type="index")
         Asset.objects.filter(pk=fund.pk).update(market="US")
         call_command("migrate", interactive=False, verbosity=0)

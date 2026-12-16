@@ -19,14 +19,8 @@ from accounts.locks import lock_user
 from channels.models import UserChannel
 from market_data.models import AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions
-from portfolio.models import (
-    QuoteSyncState,
-    RedemptionCancellation,
-    Transaction,
-    TransactionStatusChange,
-)
+from portfolio.models import QuoteSyncState
 from portfolio.quotes.sync import sync_quotes
-from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 from preferences.models import UserPreferences
 from sips.models import (
     SIPMissingRate,
@@ -37,6 +31,8 @@ from sips.models import (
 )
 from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
 from snapshots.settlement import settle_day
+from transactions.models import RedemptionCancellation, Transaction, TransactionStatusChange
+from transactions.tests.confirmation_book import ConfirmationBook
 
 
 class DataTests(ConfirmationBook, TransactionTestCase):
@@ -89,11 +85,11 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         """普通交易撤销属于账本。清空预览、交易详情和删除回执应指向同一条历史。"""
         order = Transaction.objects.get(user=self.user)
         self.assertIsNone(order.sip_plan_id)
-        void = reverse("portfolio:transaction-void", args=[order.pk])
+        void = reverse("transactions:void", args=[order.pk])
         response = self.client.post(void, {}, content_type="application/json")
         self.assertEqual(response.status_code, 200)
         history = order.status_changes.get()
-        detail = self.client.get(reverse("portfolio:transaction-detail", args=[order.pk])).json()
+        detail = self.client.get(reverse("transactions:detail", args=[order.pk])).json()
         self.assertEqual(detail["status_changes"][0]["id"], history.pk)
         counts = self.preview()
         self.assertEqual(counts["transaction_status_changes"], 1)

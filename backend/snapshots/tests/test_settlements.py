@@ -14,13 +14,13 @@ from drf_spectacular.generators import SchemaGenerator
 
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, FxRate
-from portfolio.domain.ledger import load_ledger
 from portfolio.domain.position import calculate_positions
 from portfolio.domain.returns import annualized_return
-from portfolio.models import RedemptionCancellation, RedemptionReceipt, Transaction
 from sips.models import SIPPlan
 from snapshots.management.commands.settle_snapshot import Command
 from snapshots.models import DailySnapshot
+from transactions.domain.ledger import load_ledger
+from transactions.models import RedemptionCancellation, RedemptionReceipt, Transaction
 
 
 class SettlementExamples(TestCase):
@@ -332,14 +332,14 @@ class SettlementExamples(TestCase):
         for venue in ["otc", "exchange"]:
             self.order("buy", 1000, 100, venue=venue, fx_rate=6)
         self.order("sell", 1000, 100, venue="exchange", trade_date=self.third, fee=0)
-        options = reverse("portfolio:holding-options")
+        options = reverse("transactions:holding-options")
         choices = self.client.get(options, {"trade_date": self.second.isoformat()}).json()
         self.assertEqual({row["venue"] for row in choices}, {"otc", "exchange"})
         self.assertEqual({row["valuation_fx_rate"] for row in choices}, {"7.000000"})
         self.assertEqual(
             len(self.client.get(options, {"trade_date": self.third.isoformat()}).json()), 1
         )
-        url = reverse("portfolio:transaction-create")
+        url = reverse("transactions:list")
         base = dict(
             asset_code=self.asset.code,
             channel_id=self.channel.pk,
@@ -387,7 +387,7 @@ class SettlementExamples(TestCase):
         """减少历史份额若与后续占用冲突则拒绝，刚好保留足额则允许。"""
         self.order("buy", 1000, 100)
         self.order("sell", None, 80, status="pending", trade_date=self.third)
-        url = reverse("portfolio:transaction-create")
+        url = reverse("transactions:list")
         payload = dict(
             type="share_adjustment",
             asset_code=self.asset.code,

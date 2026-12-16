@@ -14,12 +14,12 @@ from django.urls import reverse
 
 from channels.models import UserChannel
 from market_data.models import AssetPrice
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import Transaction
-from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 from sips.models import SIPPlan, SIPReconciliation
 from snapshots.models import DailySnapshot
 from snapshots.settlement import settle_day
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction
+from transactions.tests.confirmation_book import ConfirmationBook
 
 
 class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
@@ -52,7 +52,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
     def debit(self, day: date, *, amount: int = 500) -> Transaction:
         """Post an actual platform debit through the normal plan-linked entry flow."""
         response = self.client.post(
-            reverse("portfolio:transaction-create"),
+            reverse("transactions:list"),
             {
                 "type": "buy",
                 "venue": "otc",
@@ -70,7 +70,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
     def action(self, order: Transaction, action: str, **data: Any) -> Any:
         """Use one authenticated write endpoint."""
         return self.client.post(
-            reverse("portfolio:transaction-" + action, args=[order.pk]),
+            reverse("transactions:" + action, args=[order.pk]),
             data,
             content_type="application/json",
         )
@@ -111,9 +111,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         units = expected.count("pending")
         self.assertEqual(load_ledger(self.user, self.wed).in_transit, 500 * units)
         for order in (original, replacement):
-            detail = self.client.get(
-                reverse("portfolio:transaction-detail", args=[order.pk])
-            ).json()
+            detail = self.client.get(reverse("transactions:detail", args=[order.pk])).json()
             self.assertEqual(detail["reconciliations"][0]["replacement_id"], replacement.pk)
             if order.status == "pending":
                 self.assertEqual(
@@ -321,9 +319,9 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         original = self.debit(self.mon)
         void_id = self.action(original, "void").json()["restorable_void_id"]
         requests = [
-            (reverse("portfolio:transaction-restore", args=[original.pk]), {"void_id": void_id}),
+            (reverse("transactions:restore", args=[original.pk]), {"void_id": void_id}),
             (
-                reverse("portfolio:transaction-create"),
+                reverse("transactions:list"),
                 {
                     "type": "buy",
                     "venue": "otc",
@@ -401,17 +399,15 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(first.status_changes.get(new_status=terminal).replacement_id, live.pk)
         self.assertEqual(release.reconciliation.reviewed_replacement_id, live.pk)
         for order, next_order in ((original, first), (first, live)):
-            history = self.client.get(
-                reverse("portfolio:transaction-detail", args=[order.pk])
-            ).json()["status_changes"]
+            history = self.client.get(reverse("transactions:detail", args=[order.pk])).json()[
+                "status_changes"
+            ]
             self.assertEqual(
                 [row["replacement_id"] for row in history if row["replacement_id"]],
                 [next_order.pk],
             )
         for order in (original, live):
-            detail = self.client.get(
-                reverse("portfolio:transaction-detail", args=[order.pk])
-            ).json()
+            detail = self.client.get(reverse("transactions:detail", args=[order.pk])).json()
             self.assertEqual(detail["reconciliations"][0]["replacement_id"], live.pk)
         original.refresh_from_db()
         first.refresh_from_db()
@@ -687,7 +683,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
     def test_competing_statements(self) -> None:
         """Two PostgreSQL connections reviewing one slot commit exactly one statement."""
         original, _, data = self.pair()
-        url = reverse("portfolio:transaction-restore", args=[original.pk])
+        url = reverse("transactions:restore", args=[original.pk])
         requests = [
             (url, data | {"decision": choice, "client_request_id": str(uuid4())})
             for choice in ["original_only", "both"]

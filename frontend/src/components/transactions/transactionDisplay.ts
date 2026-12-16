@@ -1,4 +1,4 @@
-import type { RecentTransaction, TransactionListRow, TransactionType } from '@/types/portfolio'
+import type { RecentTransaction, TransactionListRow, TransactionType } from '@/types/transactions'
 
 export const typeNames: Record<TransactionType, string> = {
   buy: '买入', sell: '卖出', cash_dividend: '现金分红', reinvest_dividend: '红利再投',

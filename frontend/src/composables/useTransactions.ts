@@ -1,9 +1,9 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
-import { fetchPending, fetchTransactions, PENDING_PAGE_SIZE } from '@/api/portfolio'
+import { fetchPending, fetchTransactions, PENDING_PAGE_SIZE } from '@/api/transactions'
 import { ledgerRevision } from '@/stores/ledger'
-import type { TransactionsResponse } from '@/types/portfolio'
+import type { TransactionsResponse } from '@/types/transactions'
 
 const FILTER_KEYS = ['type', 'source', 'date_from', 'date_to', 'status', 'asset_code', 'channel_id', 'venue'] as const
 type FilterKey = typeof FILTER_KEYS[number]

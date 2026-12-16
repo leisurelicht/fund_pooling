@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TransactionReceipt } from '@/types/portfolio'
+import type { TransactionReceipt } from '@/types/transactions'
 defineProps<{ row: TransactionReceipt; hideHeading?: boolean }>()
 const statuses = { pending: '待确认', confirmed: '已确认', failed: '失败', voided: '已作废' }
 const timestamp = (value: string) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })

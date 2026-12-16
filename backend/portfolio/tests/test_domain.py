@@ -11,9 +11,9 @@ from django.test import TestCase
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Transaction
 from snapshots.management.commands.settle_snapshot import Command
 from snapshots.models import DailySnapshot
+from transactions.models import Transaction
 
 
 class PositionReplayTests(TestCase):

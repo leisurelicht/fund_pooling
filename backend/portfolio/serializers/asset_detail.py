@@ -5,12 +5,9 @@ from typing import Any
 from rest_framework import serializers
 
 from market_data.serializers.assets import AssetSerializer, PriceSerializer
-from portfolio.serializers import (
-    TWO_DECIMAL_PERCENT_PATTERN,
-    PositionSerializer,
-    TransactionRowSerializer,
-)
-from portfolio.transactions.queries import TransactionListRowSerializer
+from portfolio.serializers import TWO_DECIMAL_PERCENT_PATTERN, PositionSerializer
+from transactions.queries import TransactionListRowSerializer
+from transactions.serializers import TransactionRowSerializer
 
 
 class RecentTransactionSerializer(TransactionListRowSerializer):

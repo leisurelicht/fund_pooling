@@ -13,8 +13,8 @@ from django.test import TransactionTestCase
 
 from channels.models import Channel, UserChannel
 from channels.presets.v1 import PRESETS
-from portfolio.models import Transaction
 from sips.models import SIPPlan
+from transactions.models import Transaction
 
 
 class ChannelMigrationTests(TransactionTestCase):

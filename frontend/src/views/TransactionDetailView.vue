@@ -2,14 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError } from '@/api/client'
-import { fetchTransaction } from '@/api/portfolio'
+import { fetchTransaction } from '@/api/transactions'
 import { session } from '@/auth/session'
 import { originalMoney, shareCount } from '@/utils/numberDisplay'
 import TransactionHistory from '@/components/transactions/TransactionHistory.vue'
 import ReceiptDialog from '@/components/transactions/ReceiptDialog.vue'
 import { statusName, typeNames } from '@/components/transactions/transactionDisplay'
 import { ledgerRevision } from '@/stores/ledger'
-import type { TransactionReceipt } from '@/types/portfolio'
+import type { TransactionReceipt } from '@/types/transactions'
 
 const route = useRoute()
 const row = ref<TransactionReceipt | null>(null)

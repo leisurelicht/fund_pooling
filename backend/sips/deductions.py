@@ -8,10 +8,10 @@ from django.db.models import Exists, OuterRef
 from rest_framework.exceptions import ValidationError
 
 from market_data.models import Asset
-from portfolio.domain.ledger_writes import LedgerConflict
-from portfolio.models import Transaction
 from sips.models import SIPMissingRate, SIPPlan
 from sips.quota import confirmed_target_reached, quota_full
+from transactions.domain.ledger_writes import LedgerConflict
+from transactions.models import Transaction
 
 
 def check_deduction(plan: SIPPlan, day: date) -> None:

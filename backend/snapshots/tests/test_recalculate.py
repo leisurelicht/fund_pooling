@@ -19,11 +19,11 @@ from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice, FxRate
 from market_data.services.quotes import store_quotes
 from portfolio.domain.valuation import settlement_cutoff
-from portfolio.models import Transaction
 from sips.models import SIPPlan
 from snapshots import settlement
 from snapshots.models import DailySnapshot
 from snapshots.settlement import settle_day
+from transactions.models import Transaction
 
 
 class RecalculateTests(TransactionTestCase):
@@ -101,7 +101,7 @@ class RecalculateTests(TransactionTestCase):
         self.assertEqual([s["in_transit"] for s in self.client.get(history).json()], ["500.00"] * 2)
 
         confirmed = self.client.post(
-            reverse("portfolio:transaction-confirm", args=[order.pk]),
+            reverse("transactions:confirm", args=[order.pk]),
             {"confirmed_amount": 500, "shares": 50, "nav": 10, "confirm_date": str(self.wed)},
             content_type="application/json",
         )

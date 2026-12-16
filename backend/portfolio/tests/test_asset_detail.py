@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, FxRate
-from portfolio.models import RedemptionReceipt, Transaction
+from transactions.models import RedemptionReceipt, Transaction
 
 
 class AssetDetailTests(TestCase):
@@ -239,7 +239,7 @@ class AssetDetailTests(TestCase):
             )
         recent = self.client.get(self.url).json()["recent_transactions"]
         listed = self.client.get(
-            reverse("portfolio:transaction-create"),
+            reverse("transactions:list"),
             {"asset_code": self.asset.code, "page_size": "10"},
         ).json()["results"]
         self.assertEqual(len(recent), 10)

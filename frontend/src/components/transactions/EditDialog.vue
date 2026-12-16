@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { ApiError } from '@/api/client'
-import { deleteTransaction, updateTransaction } from '@/api/portfolio'
+import { deleteTransaction, updateTransaction } from '@/api/transactions'
 import { tradePreview } from '@/utils/tradePreview'
 import { shanghaiDate } from '@/utils/date'
-import type { LedgerReceipt, TransactionReceipt, TransactionUpdate } from '@/types/portfolio'
+import type { LedgerReceipt, TransactionReceipt, TransactionUpdate } from '@/types/transactions'
 import { typeNames } from './transactionDisplay'
 
 const { row, deleting } = defineProps<{ row: TransactionReceipt; deleting: boolean }>()

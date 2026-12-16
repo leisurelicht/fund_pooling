@@ -17,15 +17,15 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from portfolio.domain.ledger import ZERO, load_ledger
-from portfolio.domain.ledger_writes import LedgerConflict, validate_share_history
-from portfolio.models import Transaction, TransactionStatusChange
-from portfolio.transactions.confirm import ConfirmationRow, check_version, locked_order
-from portfolio.transactions.entry import TradeFields, validate_entry, validate_fill
-from portfolio.transactions.queries import TransactionListRowSerializer
 from sips.models import SIPReconciliation
 from snapshots.ranges import recalculate_ranges
 from snapshots.serializers import SnapshotRangeSerializer
+from transactions.domain.ledger import ZERO, load_ledger
+from transactions.domain.ledger_writes import LedgerConflict, validate_share_history
+from transactions.models import Transaction, TransactionStatusChange
+from transactions.queries import TransactionListRowSerializer
+from transactions.views.confirm import ConfirmationRow, check_version, locked_order
+from transactions.views.entry import TradeFields, validate_entry, validate_fill
 
 REVIEWED_VERSION = OpenApiParameter(
     "X-Transaction-Version",

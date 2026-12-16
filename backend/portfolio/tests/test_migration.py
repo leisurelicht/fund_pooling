@@ -6,10 +6,11 @@ from django.db import connection
 from django.test import TestCase, TransactionTestCase
 
 from market_data.models import Asset, AssetPrice, AssetRule
-from portfolio.models import QuoteSyncState, Transaction
+from portfolio.models import QuoteSyncState
 from preferences.models import UserPreferences
 from sips.models import SIPPlan
 from snapshots.models import SnapshotPriceDependency
+from transactions.models import Transaction
 
 
 class AssetRelationTests(TestCase):

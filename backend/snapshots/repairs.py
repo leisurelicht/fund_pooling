@@ -11,7 +11,6 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from market_data.models import AssetPrice, FxRate
 from market_data.services.quotes import QuoteBatch, lock_market_data
-from portfolio.domain.ledger import CENT, ZERO
 from portfolio.domain.valuation import OpeningMark, QuoteGaps, ValuationMark
 from snapshots.models import (
     DailySnapshot,
@@ -21,6 +20,7 @@ from snapshots.models import (
 )
 from snapshots.price_changes import FxChange, PriceChange
 from snapshots.returns import collect_gaps, refresh_return, repair_opening, save_gaps
+from transactions.domain.ledger import CENT, ZERO
 
 type QuoteChange = PriceChange | FxChange
 

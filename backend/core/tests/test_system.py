@@ -228,6 +228,23 @@ class ApiDocsTests(TestCase):
         self.assertIn("/api/snapshots/", schema["paths"])
         self.assertIn("/api/sips/", schema["paths"])
         self.assertIn("/api/sips/{id}/", schema["paths"])
+        for endpoint, methods in {
+            "": {"get", "post"},
+            "transfer/": {"post"},
+            "export/": {"get"},
+            "holding-options/": {"get"},
+            "entry-rate/": {"get"},
+            "{id}/": {"get", "patch", "delete"},
+            "{id}/confirm/": {"get", "post"},
+            "{id}/void/": {"post"},
+            "{id}/restore/": {"post"},
+        }.items():
+            route = schema["paths"][f"/api/transactions/{endpoint}"]
+            self.assertEqual(set(route), methods)
+            for operation in route.values():
+                self.assertEqual(operation["tags"], ["transactions"])
+            self.assertNotIn(f"/api/portfolio/transactions/{endpoint}", schema["paths"])
+        self.assertNotIn("/api/portfolio/export/transactions/", schema["paths"])
         self.assertNotIn("/api/portfolio/sip-plans/", schema["paths"])
         self.assertIn("/api/snapshots/recalculate/", schema["paths"])
         self.assertNotIn("/api/portfolio/snapshots/", schema["paths"])
@@ -268,6 +285,7 @@ class ApiDocsTests(TestCase):
                 "market-data",
                 "snapshots",
                 "sips",
+                "transactions",
                 "portfolio",
             ],
         )

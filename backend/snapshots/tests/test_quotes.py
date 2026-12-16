@@ -17,9 +17,9 @@ from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.services.quotes import store_quotes
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Transaction
 from snapshots.models import DailySnapshot
 from snapshots.settlement import settle_day
+from transactions.models import Transaction
 
 
 class SnapshotQuoteTests(TestCase):

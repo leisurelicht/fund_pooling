@@ -2,12 +2,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { shanghaiDate } from '@/utils/date'
 import { ApiError } from '@/api/client'
-import { confirmTransaction, estimateConfirmation } from '@/api/portfolio'
+import { confirmTransaction, estimateConfirmation } from '@/api/transactions'
 import { createRequestId } from '@/utils/requestId'
 import { fixedDecimal, roundHalfUp, scaled } from '@/utils/decimal'
 import { tradePreview } from '@/utils/tradePreview'
 import { originalMoney, shareCount } from '@/utils/numberDisplay'
-import type { ConfirmationInput, Transaction, TransactionReceipt } from '@/types/portfolio'
+import type { ConfirmationInput, Transaction, TransactionReceipt } from '@/types/transactions'
 
 const props = defineProps<{ row: TransactionReceipt }>()
 const emit = defineEmits<{ close: []; saved: [row: Transaction]; reload: []; missing: [] }>()

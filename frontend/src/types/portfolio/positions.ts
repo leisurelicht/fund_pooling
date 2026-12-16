@@ -1,6 +1,6 @@
 import type { Paginated } from '@/types/pagination'
 import type { AssetType, Currency } from '@/types/marketData'
-import type { Venue } from './common'
+import type { Venue } from '@/types/transactions'
 
 export interface Position {
   asset_code: string

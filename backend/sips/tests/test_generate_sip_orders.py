@@ -21,13 +21,13 @@ from django.utils import timezone
 from accounts.locks import lock_user
 from market_data.calendar import SHANGHAI, Calendar
 from market_data.models import Asset, AssetRule, FxRate
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import Transaction, TransactionStatusChange
-from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 from preferences.models import UserPreferences
 from sips.models import SIPPlan
 from sips.quota import assign_slot
 from sips.schedule import DueDeduction
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction, TransactionStatusChange
+from transactions.tests.confirmation_book import ConfirmationBook
 
 
 def run_day(day: date) -> str:
@@ -83,7 +83,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         )
         with clock:
             return self.client.post(
-                reverse("portfolio:transaction-" + action, args=[order.pk]),
+                reverse("transactions:" + action, args=[order.pk]),
                 data,
                 content_type="application/json",
             )
@@ -598,7 +598,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
 
         def post() -> int:
             return self.client.post(
-                reverse("portfolio:transaction-create"), payload, content_type="application/json"
+                reverse("transactions:list"), payload, content_type="application/json"
             ).status_code
 
         self.assertEqual(post(), 201)
@@ -754,7 +754,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
             sip_plan_id=self.plan.pk,
         )
         response = self.client.post(
-            reverse("portfolio:transaction-create"), payload, content_type="application/json"
+            reverse("transactions:list"), payload, content_type="application/json"
         )
         self.assertEqual(response.status_code, 201)
         order = self.plan.transactions.get()
@@ -934,7 +934,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         for decision in decisions:
             plan = self.november_plan(2)
             entered = self.client.post(
-                reverse("portfolio:transaction-create"),
+                reverse("transactions:list"),
                 dict(
                     type="buy",
                     venue="otc",

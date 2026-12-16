@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        ("portfolio", "0001_initial"),
+        ("transactions", "0001_initial"),
         ("sips", "0001_initial"),
     ]
 
@@ -33,7 +33,7 @@ class Migration(migrations.Migration):
                         null=True,
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="installment_slot",
-                        to="portfolio.transaction",
+                        to="transactions.transaction",
                     ),
                 ),
             ],
@@ -70,7 +70,7 @@ class Migration(migrations.Migration):
                         null=True,
                         on_delete=django.db.models.deletion.SET_NULL,
                         related_name="statement_reviews",
-                        to="portfolio.transaction",
+                        to="transactions.transaction",
                     ),
                 ),
                 (
@@ -78,7 +78,7 @@ class Migration(migrations.Migration):
                     models.OneToOneField(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="reconciliation",
-                        to="portfolio.transactionstatuschange",
+                        to="transactions.transactionstatuschange",
                     ),
                 ),
             ],

@@ -59,7 +59,7 @@ test('CSV 原样下载 UTF-8 BOM 与原始精度，上海日期命名，连按�
   assert.deepEqual(downloads, ['transactions_2026-11-20.csv'])
   assert.match(html, /分次赎回的已确认净款按原币合计。成交汇率不同时，fx_rate 列按回单列出明细/)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, '/api/portfolio/export/transactions/')
+  assert.equal(calls[0].url, '/api/transactions/export/')
   assert.equal(calls[0].method, 'GET')
   assert.match(calls[0].headers.get('Accept'), /text\/csv/)
   const blob = create.mock.calls[0].arguments[0]

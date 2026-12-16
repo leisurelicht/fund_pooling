@@ -15,8 +15,8 @@ from django.urls import reverse
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.models import RedemptionReceipt, Transaction
-from portfolio.tests.helpers.confirmation_book import ConfirmationBook
+from transactions.models import RedemptionReceipt, Transaction
+from transactions.tests.confirmation_book import ConfirmationBook
 
 
 class ExportTests(ConfirmationBook, TestCase):
@@ -25,7 +25,7 @@ class ExportTests(ConfirmationBook, TestCase):
     def setUp(self) -> None:
         """建立独立的交易账本。"""
         self.seed()
-        self.export = reverse("portfolio:export-transactions")
+        self.export = reverse("transactions:export")
 
     def rows(self, owner: User | None = None) -> list[dict[str, str]]:
         """请求标准 CSV，允许备注中出现双引号、逗号及回车。"""
@@ -48,9 +48,9 @@ class ExportTests(ConfirmationBook, TestCase):
 
     def test_download_all_and_only_owner_rows(self) -> None:
         """下载包含撤销、转移两侧及全部分页，不泄露其他用户，并按上海日命名。"""
-        self.assertEqual(self.export, "/api/portfolio/export/transactions/")
+        self.assertEqual(self.export, "/api/transactions/export/")
         now = datetime(2026, 11, 19, 16, tzinfo=UTC)
-        with patch("portfolio.views.export.timezone.now", return_value=now):
+        with patch("transactions.views.export.timezone.now", return_value=now):
             self.assertEqual(
                 self.client.get(self.export)["Content-Disposition"],
                 'attachment; filename="transactions_2026-11-20.csv"',

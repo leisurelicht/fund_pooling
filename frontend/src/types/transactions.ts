@@ -1,7 +1,8 @@
 import type { Paginated } from '@/types/pagination'
 import type { AssetType, Currency } from '@/types/marketData'
-import type { Venue } from './common'
 import type { SnapshotRange } from '@/types/snapshots'
+
+export type Venue = 'exchange' | 'otc'
 
 export type TransactionType =
   | 'buy' | 'sell' | 'cash_dividend' | 'reinvest_dividend'

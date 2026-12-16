@@ -8,9 +8,9 @@ from decimal import Decimal
 
 from rest_framework.exceptions import APIException, ValidationError
 
-from portfolio.domain.ledger import ZERO, Ledger
-from portfolio.domain.position import paired_settlements
-from portfolio.models import Transaction
+from transactions.domain.balances import paired_settlements
+from transactions.domain.ledger import ZERO, Ledger
+from transactions.models import Transaction
 
 
 class LedgerConflict(APIException):

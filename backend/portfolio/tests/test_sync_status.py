@@ -11,8 +11,9 @@ from django.urls import reverse
 from channels.models import UserChannel
 from market_data.models import Asset
 from market_data.providers import sources
-from portfolio.models import QuoteSyncState, Transaction
+from portfolio.models import QuoteSyncState
 from preferences.models import UserPreferences
+from transactions.models import Transaction
 
 
 class SyncStatusTests(TestCase):

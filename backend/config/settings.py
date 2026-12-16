@@ -92,6 +92,7 @@ INSTALLED_APPS = [
     "market_data",
     "snapshots",
     "sips",
+    "transactions",
     "portfolio",
 ]
 
@@ -245,7 +246,8 @@ SPECTACULAR_SETTINGS = {
         {"name": "market-data", "description": "资产字典、价格和汇率"},
         {"name": "snapshots", "description": "每日快照与收益重算"},
         {"name": "sips", "description": "定投计划与扣款排期"},
-        {"name": "portfolio", "description": "持仓、交易与同步状态"},
+        {"name": "transactions", "description": "交易流水、成交与导出"},
+        {"name": "portfolio", "description": "持仓、估值、账本管理与同步状态"},
     ],
     # 文档页本身匿名可读（只在开发环境注册路由），但仍走默认限流
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],
@@ -263,10 +265,10 @@ SPECTACULAR_SETTINGS = {
         "AssetTypeEnum": "market_data.models.Asset.Type",
         "AssetStatusEnum": "market_data.models.Asset.Status",
         "QuoteSourceEnum": "market_data.models.AssetPrice.Source",
-        "TransactionTypeEnum": "portfolio.models.Transaction.Type",
-        "TransactionStatusEnum": "portfolio.models.Transaction.Status",
-        "TransactionSourceEnum": "portfolio.models.Transaction.Source",
-        "TransactionVenueEnum": "portfolio.models.Transaction.Venue",
+        "TransactionTypeEnum": "transactions.models.Transaction.Type",
+        "TransactionStatusEnum": "transactions.models.Transaction.Status",
+        "TransactionSourceEnum": "transactions.models.Transaction.Source",
+        "TransactionVenueEnum": "transactions.models.Transaction.Venue",
         "SIPPlanStatusEnum": "sips.models.SIPPlan.Status",
         "ChannelTypeEnum": "channels.models.Channel.Type",
     },

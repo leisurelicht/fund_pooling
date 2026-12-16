@@ -9,10 +9,11 @@ from django.test import TransactionTestCase
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.models import QuoteSyncState, Transaction
+from portfolio.models import QuoteSyncState
 from preferences.models import UserPreferences
 from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
 from snapshots.settlement import settle_day
+from transactions.models import Transaction
 
 
 class SnapshotMigrationTests(TransactionTestCase):

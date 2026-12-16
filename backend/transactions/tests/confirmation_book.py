@@ -11,8 +11,8 @@ from django.urls import reverse
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import Transaction
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction
 
 
 class ConfirmationBook:
@@ -54,7 +54,7 @@ class ConfirmationBook:
 
     def url(self, order: Transaction) -> str:
         """Confirmation accepts one original application id."""
-        return reverse("portfolio:transaction-confirm", args=[order.pk])
+        return reverse("transactions:confirm", args=[order.pk])
 
     def post(self, order: Transaction, **data: Any) -> Any:
         """Submit a platform result through the authenticated router."""

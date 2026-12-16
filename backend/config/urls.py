@@ -8,6 +8,7 @@
 - `/api/market-data/` 共享资产、价格与汇率
 - `/api/snapshots/` 每日快照与收益重算
 - `/api/sips/` 定投计划与扣款排期
+- `/api/transactions/` 交易流水、成交与导出
 - `/api/portfolio/` 持仓相关接口
 - `/api/schema/`、`/api/docs/`、`/api/redoc/`  接口文档（仅 API_DOCS_ENABLED 时注册）
 - 其余路径       返回 Vue SPA 的入口（容器内前端产物已构建进 staticfiles）
@@ -40,6 +41,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("api/market-data/", include("market_data.urls")),
     path("api/snapshots/", include("snapshots.urls")),
     path("api/sips/", include("sips.urls")),
+    path("api/transactions/", include("transactions.urls")),
     path("api/portfolio/", include("portfolio.urls")),
 ]
 

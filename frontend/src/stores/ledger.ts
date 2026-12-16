@@ -2,7 +2,8 @@ import { ref, watch } from 'vue'
 import type { User } from '@/api/auth'
 import { session } from '@/auth/session'
 import { rememberCreate } from '@/components/sips/createRecovery'
-import type { ClearResult, LedgerReceipt } from '@/types/portfolio'
+import type { ClearResult } from '@/types/portfolio'
+import type { LedgerReceipt } from '@/types/transactions'
 
 export const ledgerRevision = ref(0)
 export const ledgerReceipt = ref<LedgerReceipt | null>(null)

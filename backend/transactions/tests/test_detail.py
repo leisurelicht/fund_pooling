@@ -14,12 +14,12 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from market_data.models import AssetPrice
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import Transaction
-from portfolio.tests.helpers.confirmation_book import ConfirmationBook
 from sips.models import SIPPlan
 from snapshots.models import DailySnapshot
 from snapshots.settlement import settle_day
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction
+from transactions.tests.confirmation_book import ConfirmationBook
 
 
 class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
@@ -31,7 +31,7 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
 
     def detail(self, order: Transaction) -> str:
         """Resolve the same URL used for GET, PATCH and physical deletion."""
-        return reverse("portfolio:transaction-detail", args=[order.pk])
+        return reverse("transactions:detail", args=[order.pk])
 
     def patch(self, order: Transaction, **data: Any) -> Any:
         """Submit a partial edit through the session-authenticated API."""
@@ -164,7 +164,7 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
             end_type="by_count",
             end_count=8,
         )
-        create = reverse("portfolio:transaction-create")
+        create = reverse("transactions:list")
         payment = dict(
             type="buy",
             venue="otc",

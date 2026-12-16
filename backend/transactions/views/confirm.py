@@ -22,22 +22,22 @@ from rest_framework.views import APIView
 
 from accounts.locks import lock_user
 from core.idempotency import fingerprint
-from portfolio.domain.applications import expected_confirm_date, starts_pending
-from portfolio.domain.ledger import CENT, ZERO, load_ledger, proceeds
-from portfolio.domain.ledger_writes import LedgerConflict, validate_share_history
-from portfolio.models import (
-    RedemptionCancellation,
-    RedemptionReceipt,
-    Transaction,
-    TransactionStatusChange,
-)
-from portfolio.transactions.entry import PRICE, UNIT, validate_fx
-from portfolio.transactions.queries import TransactionListRowSerializer, subscription_amount
 from sips.deductions import finish_plan
 from sips.models import SIPPlan
 from sips.quota import release_slot
 from snapshots.ranges import recalculate_ranges
 from snapshots.serializers import SnapshotRangeSerializer
+from transactions.domain.applications import expected_confirm_date, starts_pending
+from transactions.domain.ledger import CENT, ZERO, load_ledger, proceeds
+from transactions.domain.ledger_writes import LedgerConflict, validate_share_history
+from transactions.models import (
+    RedemptionCancellation,
+    RedemptionReceipt,
+    Transaction,
+    TransactionStatusChange,
+)
+from transactions.queries import TransactionListRowSerializer, subscription_amount
+from transactions.views.entry import PRICE, UNIT, validate_fx
 
 PENDING, CONFIRMED = Transaction.Status.PENDING, Transaction.Status.CONFIRMED
 Remainder = RedemptionReceipt.Remainder

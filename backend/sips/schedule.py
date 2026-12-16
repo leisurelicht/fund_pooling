@@ -15,9 +15,9 @@ from django.utils import timezone
 
 from market_data.calendar import DECEMBER, ONE_DAY, SATURDAY, Calendar
 from market_data.models import Asset
-from portfolio.domain.applications import expected_confirm_date
-from portfolio.models import Transaction
 from sips.models import SIPPlan, SIPScheduleWindow
+from transactions.domain.applications import expected_confirm_date
+from transactions.models import Transaction
 
 type Terms = SIPPlan | SIPScheduleWindow
 

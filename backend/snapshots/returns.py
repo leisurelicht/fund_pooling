@@ -8,16 +8,16 @@ from typing import TypedDict
 from django.contrib.auth.models import User
 
 from market_data.models import AssetPrice, FxRate
-from portfolio.domain.ledger import CENT, ZERO, Ledger, load_ledger
 from portfolio.domain.position import PositionTotals, calculate_positions
 from portfolio.domain.valuation import OpeningMark, QuoteGaps, opening_value, settlement_cutoff
-from portfolio.models import Transaction
 from snapshots.models import (
     DailySnapshot,
     DependencyScope,
     SnapshotFxDependency,
     SnapshotPriceDependency,
 )
+from transactions.domain.ledger import CENT, ZERO, Ledger, load_ledger
+from transactions.models import Transaction
 
 # daily_gain_reason 的文案（最多 64 字符，见 DailySnapshot.daily_gain_reason）
 # 前端会原样展示在「今日涨跌」的 -- 下方，因此保持简短。

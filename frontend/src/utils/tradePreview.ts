@@ -1,4 +1,4 @@
-import type { Venue } from '@/types/portfolio'
+import type { Venue } from '@/types/transactions'
 import { fixedDecimal, roundHalfUp, scaled } from './decimal.ts'
 
 type Inputs = { venue: Venue; shares: string; nav: string; amount: string; fee: string }

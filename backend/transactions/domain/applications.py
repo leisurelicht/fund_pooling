@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from market_data.calendar import ONE_DAY, SHANGHAI, Calendar
 from market_data.models import Asset, AssetRule
-from portfolio.models import Transaction
+from transactions.models import Transaction
 
 
 def starts_pending(venue: str, kind: str) -> bool:

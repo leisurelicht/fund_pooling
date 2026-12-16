@@ -8,7 +8,7 @@ from django.test import TestCase
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice
 from portfolio.domain.position import calculate_positions
-from portfolio.models import Transaction
+from transactions.models import Transaction
 
 
 class ChannelNameInAssetGrouping(TestCase):

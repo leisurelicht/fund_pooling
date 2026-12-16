@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 from django.db.models import Q
 
 from market_data.models import Asset
-from portfolio.models import RedemptionReceipt, Transaction
+from transactions.models import RedemptionReceipt, Transaction
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")

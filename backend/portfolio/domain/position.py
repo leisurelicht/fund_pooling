@@ -7,12 +7,11 @@ key so archived and newly created channels with the same name stay distinct.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
-from uuid import UUID
 
 from django.contrib.auth.models import User
 from django.utils import timezone
@@ -20,8 +19,6 @@ from django.utils import timezone
 from market_data.calendar import Calendar
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.services.disclosure import MAX_MISSED, disclosure_gaps
-from transactions.domain.ledger import CENT, ZERO, Ledger, load_ledger
-from transactions.domain.balances import Balance, replay_balances
 from portfolio.domain.valuation import (
     OpeningMark,
     QuoteGaps,
@@ -29,12 +26,12 @@ from portfolio.domain.valuation import (
     opening_value,
     valuation_instant,
 )
-from portfolio.models import Transaction
+from transactions.domain.balances import Balance, replay_balances
+from transactions.domain.ledger import CENT, ZERO, Ledger, load_ledger
+from transactions.models import Transaction
 
 if TYPE_CHECKING:
     from channels.models import UserChannel
-
-
 
 
 @dataclass
@@ -137,15 +134,11 @@ def _value_position(
         latest_price=price.price if price else None,
         price_date=str(price.date) if price else None,
         market_value=value,
-        market_value_original=original_value.quantize(CENT)
-        if original_value is not None
-        else None,
+        market_value_original=original_value.quantize(CENT) if original_value is not None else None,
         realized_gain=balance.realized,
         holding_gain=unrealized,
         holding_gain_pct=percentage(unrealized, balance.cost),
-        cumulative_gain_pct=percentage(since_open, balance.invested)
-        if value is not None
-        else None,
+        cumulative_gain_pct=percentage(since_open, balance.invested) if value is not None else None,
         holding_days=(day - balance.first_day).days,
         weight=ZERO,
         fee_total=None
@@ -322,7 +315,9 @@ def calculate_positions(  # noqa: PLR0912, PLR0913
             held.append(ValuationMark(**marks[key], cost=str(balance.cost)))
             held[-1]["shares"] = str(balance.shares)
         rows.append(
-            _value_position(balance, day, prices.get(key), rates.get(asset.currency), marks[key]["rate_date"])
+            _value_position(
+                balance, day, prices.get(key), rates.get(asset.currency), marks[key]["rate_date"]
+            )
         )
     totals = position_totals(rows)
     if incomplete:

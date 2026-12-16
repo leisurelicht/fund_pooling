@@ -16,10 +16,10 @@ from rest_framework.test import APIClient
 
 from channels.models import UserChannel
 from market_data.models import Asset, AssetRule, FxRate
-from portfolio.domain.ledger import load_ledger
-from portfolio.models import Transaction, TransactionStatusChange
 from sips.models import SIPPlan
 from snapshots.settlement import settle_day
+from transactions.domain.ledger import load_ledger
+from transactions.models import Transaction, TransactionStatusChange
 
 
 class TransactionEntryTests(TestCase):
@@ -32,7 +32,7 @@ class TransactionEntryTests(TestCase):
         self.asset = Asset.objects.create(code="LOF", name="LOF", type="index", is_listed=True)
         self.day = date(2026, 9, 7)
         self.client.force_login(self.user)
-        self.url = reverse("portfolio:transaction-create")
+        self.url = reverse("transactions:list")
 
     def post(self, kind: str, **fields: Any) -> Any:
         """Send a real JSON payload through the routed view."""
@@ -52,12 +52,12 @@ class TransactionEntryTests(TestCase):
         self.asset.save()
         FxRate.objects.create(date=self.day, base="USD", quote="CNY", rate=7)
         query = self.client.get(
-            reverse("portfolio:entry-rate"), {"currency": "USD", "trade_date": str(self.day)}
+            reverse("transactions:entry-rate"), {"currency": "USD", "trade_date": str(self.day)}
         )
         self.assertEqual(query.json()["fx_rate"], "7.000000")
         self.assertIsNone(
             self.client.get(
-                reverse("portfolio:entry-rate"), {"currency": "USD", "trade_date": "2026-09-06"}
+                reverse("transactions:entry-rate"), {"currency": "USD", "trade_date": "2026-09-06"}
             ).json()["fx_rate"]
         )
         self.assertEqual(self.post("opening_balance", amount="1000", shares="100").status_code, 400)
@@ -331,7 +331,7 @@ class ConcurrentEntryTests(TransactionTestCase):
                     reverse("channels:channel-detail", args=[channel_id])
                 ).status_code
             return client.post(
-                reverse("portfolio:transaction-create"),
+                reverse("transactions:list"),
                 {
                     "type": "buy",
                     "asset_code": asset.code,
@@ -423,7 +423,7 @@ class ConcurrentEntryTests(TransactionTestCase):
                             pid = cursor.fetchone()[0]
                         start.wait(timeout=10)
                         res = client.post(
-                            reverse("portfolio:transaction-create"),
+                            reverse("transactions:list"),
                             dict(base, client_request_id=key),
                             format="json",
                         )

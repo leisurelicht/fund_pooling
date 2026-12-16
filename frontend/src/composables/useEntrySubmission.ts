@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue'
 import { ApiError } from '@/api/client'
-import type { TransactionInput, TransferInput } from '@/types/portfolio'
+import type { TransactionInput, TransferInput } from '@/types/transactions'
 
 /** 回执丢失时，只能以原始参数和原键重试，避免将旧回执当作修改后的保存结果。 */
 export function useEntrySubmission<Input extends TransactionInput | TransferInput, Result>(

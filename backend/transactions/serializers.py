@@ -6,12 +6,11 @@ from datetime import date
 from typing import Any
 
 from django.utils import timezone
+from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
-from rest_framework import serializers
-
-from portfolio.domain.applications import expected_confirm_date
-from portfolio.models import Transaction
+from transactions.domain.applications import expected_confirm_date
+from transactions.models import Transaction
 
 
 class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
