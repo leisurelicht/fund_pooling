@@ -176,9 +176,6 @@ function goSettings(): void {
               <template v-else>
                 <span class="strip__label">{{ m.label }}</span>
                 <div class="strip__figures">
-                  <span class="strip__value" :class="m.valueColor">
-                    <span v-for="(part, i) in m.value.match(/[^,]+,?/g)" :key="i" class="strip__part">{{ part }}</span>
-                  </span>
                   <button
                     v-if="m.explainRate && m.pct"
                     type="button"
@@ -194,6 +191,9 @@ function goSettings(): void {
                     </span>
                   </button>
                   <span v-else-if="m.pct" class="strip__pct" :class="m.pctColor">{{ m.pct }}</span>
+                  <span class="strip__value" :class="m.valueColor">
+                    <span v-for="(part, i) in m.value.match(/[^,]+,?/g)" :key="i" class="strip__part">{{ part }}</span>
+                  </span>
                   <span v-if="m.hint" class="strip__hint">{{ m.hint }}</span>
                 </div>
               </template>
@@ -292,11 +292,13 @@ function goSettings(): void {
   line-height: 1.2;
 }
 
-/* 金额为主，收益率及缺数原因排在下一行。 */
+/* 百分比在上，金额靠底对齐，缺数原因仍显示在金额下方。 */
 .strip__figures {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  margin-top: auto;
+  align-items: flex-end;
+  text-align: right;
   gap: 2px;
   width: 100%;
   color: var(--text-strong);
@@ -324,7 +326,7 @@ function goSettings(): void {
   gap: 5px;
   min-height: 24px;
   padding: 0 4px;
-  margin-left: -4px;
+  margin-right: -4px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -405,7 +407,8 @@ function goSettings(): void {
 
 .strip__metric--lg {
   container-type: inline-size;
-  background: linear-gradient(110deg, #173f9d 4%, #2252bccc 52%, #2659c033),
+  background: linear-gradient(to top, #102e7799, transparent 75%),
+    linear-gradient(110deg, #173f9d 4%, #2252bccc 52%, #2659c033),
     var(--landscape) right bottom / auto 100% no-repeat, #75acff;
 }
 
@@ -598,6 +601,10 @@ function goSettings(): void {
     padding-block: 18px;
   }
 
+  .strip__metric--lg .strip__figures {
+    align-items: flex-start;
+    text-align: left;
+  }
 
   .strip__metric--lg .strip__value {
     font-size: 30px;
