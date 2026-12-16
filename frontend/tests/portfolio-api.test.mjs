@@ -37,25 +37,57 @@ test('统一入口保留资产详情别名、特殊代码、持仓和流水分�
   ])
 })
 
-test('定投、快照和删除交易保留请求体、幂等键、版本和回执请求头', async t => {
+test('删除交易使用版本和回执请求头', async t => {
+  const calls = captureRequests(t)
+  globalThis.document = { cookie: 'csrftoken=test' }
+  t.after(() => { delete globalThis.document })
+  const receipt = await api.deleteTransaction(42, 'reviewed-version', true)
+  assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
+    ['DELETE', '/portfolio/transactions/42/'],
+  ])
+  const [deletion] = calls
+  assert.equal(deletion.headers.get('X-Transaction-Version'), 'reviewed-version')
+  assert.equal(deletion.headers.get('Prefer'), 'return=representation')
+  assert.deepEqual(receipt, { id: 42 })
+})
+
+test('快照重算通过独立接口提交起止日期', async t => {
+  const snapshots = await server.ssrLoadModule('/src/api/snapshots.ts')
+  assert.equal(api.recalculateSnapshots, undefined)
+  const calls = captureRequests(t)
+  globalThis.document = { cookie: 'csrftoken=test' }
+  t.after(() => { delete globalThis.document })
+  const range = { from_date: '2026-12-01', to_date: '2026-12-10' }
+  await snapshots.recalculateSnapshots(range)
+  const [call] = calls
+  assert.equal(call.path, '/snapshots/recalculate/')
+  assert.equal(call.method, 'POST')
+  assert.deepEqual(JSON.parse(call.body), range)
+  assert.equal(call.headers.get('X-CSRFToken'), 'test')
+})
+
+test('独立定投接口保留查询筛选、幂等键和更新版本', async t => {
+  const sips = await server.ssrLoadModule('/src/api/sips.ts')
+  assert.equal(api.fetchSipPlans, undefined)
+  assert.equal(api.createSipPlan, undefined)
+  assert.equal(api.updateSipPlan, undefined)
   const calls = captureRequests(t)
   globalThis.document = { cookie: 'csrftoken=test' }
   t.after(() => { delete globalThis.document })
   const terms = { asset_code: 'ABC', channel_id: 1, amount: '100.00' }
-  const range = { from_date: '2026-12-01', to_date: '2026-12-10' }
-  await api.createSipPlan(terms, 'request-key')
-  await api.recalculateSnapshots(range)
-  const receipt = await api.deleteTransaction(42, 'reviewed-version', true)
+  await sips.fetchSipPlans()
+  await sips.fetchSipPlans({ asset_code: 'A/B', channel_id: 1, locate: 42 })
+  await sips.createSipPlan(terms, 'request-key')
+  await sips.updateSipPlan(42, { status: 'paused' }, 'latest-version')
   assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
-    ['POST', '/portfolio/sip-plans/'],
-    ['POST', '/portfolio/snapshots/recalculate/'],
-    ['DELETE', '/portfolio/transactions/42/'],
+    ['GET', '/sips/'],
+    ['GET', '/sips/?asset_code=A%2FB&channel_id=1&locate=42'],
+    ['POST', '/sips/'],
+    ['PATCH', '/sips/42/'],
   ])
-  const [plan, snapshot, deletion] = calls
-  assert.deepEqual(JSON.parse(plan.body), terms)
-  assert.equal(plan.headers.get('Idempotency-Key'), 'request-key')
-  assert.deepEqual(JSON.parse(snapshot.body), range)
-  assert.equal(deletion.headers.get('X-Transaction-Version'), 'reviewed-version')
-  assert.equal(deletion.headers.get('Prefer'), 'return=representation')
-  assert.deepEqual(receipt, { id: 42 })
+  const [, , created, updated] = calls
+  assert.deepEqual(JSON.parse(created.body), terms)
+  assert.equal(created.headers.get('Idempotency-Key'), 'request-key')
+  assert.deepEqual(JSON.parse(updated.body), { status: 'paused' })
+  assert.equal(updated.headers.get('X-SIP-Plan-Version'), 'latest-version')
 })

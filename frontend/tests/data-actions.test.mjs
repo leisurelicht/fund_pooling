@@ -11,8 +11,8 @@ const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const ledger = await server.ssrLoadModule('/src/stores/ledger.ts')
 const recovery = await server.ssrLoadModule('/src/components/sips/createRecovery.ts')
 const stats = {
-  user_id: 7, transactions: 128, sip_plans: 3, channels: 4, snapshots: 46, settings: 1,
-  redemption_receipts: 2, redemption_cancellations: 1, sip_status_changes: 0, sip_reconciliations: 0,
+  user_id: 7, transactions: 128, sip_plans: 3, channels: 4, snapshots: 46, sync_states: 1,
+  redemption_receipts: 2, redemption_cancellations: 1, transaction_status_changes: 3, sip_reconciliations: 0,
   sip_slot_occupancies: 1, sip_schedule_windows: 2, sip_missing_rates: 0,
   snapshot_price_dependencies: 2, snapshot_fx_dependencies: 1,
 }
@@ -96,8 +96,11 @@ test('统计明确展示删除范围与保留范围，不能靠多余空格或�
     }
   })
   assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['GET', '/api/portfolio/data/stats/']])
-  assert.match(html, /128 条交易（含转移）.*3 个定投计划.*4 个渠道.*46 天快照和 1 条账本设置/s)
+  assert.match(html, /128 条交易（含转移）.*3 个定投计划.*4 个渠道.*46 天快照和 1 条行情同步记录/s)
   assert.match(html, /赎回回单 2 条/)
+  assert.match(html, /外观和数据源开关也会保留/)
+  assert.match(html, /交易状态记录 3 条/)
+  assert.match(html, /定投核对记录 0 条/)
   assert.match(html, /预置渠道、个人别名和私有渠道。系统预置目录会保留/)
   assert.match(html, /保留资产字典及全部价格、汇率（含手工录入）/)
   assert.match(html, /此操作不可恢复/)
@@ -129,7 +132,7 @@ test('取消后旧统计不能覆盖新确认框，统计异常或用户不匹�
   assert.deepEqual(routes, [])
 })
 
-test('数据源操作未结束时禁用清空，避免在删除后重建设置', async t => {
+test('数据源操作未结束时禁用清空，避免在删除期间发起同步', async t => {
   const { calls, html } = await render(t, () => Response.json(stats), async actions => {
     actions.openClear()
     await actions.loadPreview()

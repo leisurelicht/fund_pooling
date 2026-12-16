@@ -1,36 +1,40 @@
-import { onScopeDispose, readonly, ref, watchSyncEffect } from 'vue'
+import { computed, onScopeDispose, ref, watch, watchSyncEffect } from 'vue'
+import { ApiError } from '@/api/client'
+import { session } from '@/auth/session'
+import { preferences } from '@/stores/preferences'
+import type { UserPreferences } from '@/types/preferences'
 
-interface Appearance {
-  theme: 'system' | 'light' | 'dark'
-  greenUp: boolean
-}
+type Appearance = Pick<UserPreferences, 'theme' | 'green_up'>
+const defaults: Appearance = { theme: 'system', green_up: false }
 
-const storageKey = 'preferes-ui'
-const defaults: Appearance = { theme: 'system', greenUp: false }
-const appearance = ref(defaults)
-const saveFailed = ref(false)
-
-function load() {
+function preview(key: string): Appearance {
   try {
-    const value = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null')
-    appearance.value = {
-      theme: value?.theme === 'dark' || value?.theme === 'light' ? value.theme : 'system',
-      greenUp: value?.greenUp === true,
+    const cached = JSON.parse(window.localStorage.getItem(key) ?? 'null')
+    return {
+      theme: cached?.theme === 'dark' || cached?.theme === 'light' ? cached.theme : 'system',
+      green_up: cached?.green_up === true,
     }
   } catch {
-    appearance.value = defaults
+    return defaults
   }
-  saveFailed.value = false
 }
 
-/** 根组件只安装一次。离开设置页后，其他页面仍能跟随系统和其他标签页。 */
+const appearance = computed<Appearance>(() => {
+  const account = preferences.value
+  if (!account) return defaults
+  return account.value ?? preview(account.cacheKey)
+})
+
+/** 根组件只安装一次，登录和切换账号时立即替换外观，系统主题在本机解析。 */
 export function setupAppearance() {
   const media = window.matchMedia('(prefers-color-scheme: dark)')
   const root = document.documentElement.dataset
-  load()
+  watch(preferences, account => { void account?.refresh() }, { immediate: true, flush: 'sync' })
   watchSyncEffect(onCleanup => {
-    const { theme, greenUp } = appearance.value
-    root.greenUp = String(greenUp)
+    // 等待登录守卫期间沿用入口页已经确认过的主题，避免刷新时闪白。
+    if (root.sessionUser && !session.loaded && !session.user) return
+    const { theme, green_up } = appearance.value
+    root.greenUp = String(green_up)
     if (theme !== 'system') {
       root.theme = theme
       return
@@ -41,24 +45,38 @@ export function setupAppearance() {
     onCleanup(() => media.removeEventListener('change', followSystem))
   })
 
+  function refresh() {
+    void preferences.value?.refresh()
+  }
   function sync(event: StorageEvent) {
-    if ((event.key === storageKey || event.key === null) && event.storageArea === window.localStorage) load()
+    const account = preferences.value
+    if (account && (event.key === account.cacheKey || event.key === null)) void account.refresh(true)
   }
   window.addEventListener('storage', sync)
-  onScopeDispose(() => window.removeEventListener('storage', sync))
-}
-
-function update(change: Partial<Appearance>) {
-  appearance.value = { ...appearance.value, ...change }
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(appearance.value))
-    saveFailed.value = false
-  } catch {
-    // 浏览器禁用本地存储时保留本页的选择。
-    saveFailed.value = true
-  }
+  window.addEventListener('focus', refresh)
+  onScopeDispose(() => {
+    window.removeEventListener('storage', sync)
+    window.removeEventListener('focus', refresh)
+  })
 }
 
 export function useAppearance() {
-  return { appearance: readonly(appearance), saveFailed: readonly(saveFailed), update }
+  const error = ref('')
+  const ready = computed(() => {
+    const current = preferences.value
+    return !!current?.value && !current.saving && !current.loadFailed
+  })
+
+  async function update(change: Partial<Appearance>) {
+    if (!ready.value) return
+    error.value = ''
+    try {
+      await preferences.value?.save(change)
+    } catch (reason) {
+      error.value = reason instanceof ApiError && reason.status < 500
+        ? reason.message : '未收到外观保存结果，请核对当前选择。'
+    }
+  }
+
+  return { appearance, ready, error, update }
 }

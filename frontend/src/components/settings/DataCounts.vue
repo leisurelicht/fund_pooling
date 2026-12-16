@@ -5,7 +5,7 @@ defineProps<{ counts: ClearResult }>()
 
 const records = {
   redemption_receipts: '赎回回单', redemption_cancellations: '赎回结案记录',
-  sip_status_changes: '定投状态记录', sip_reconciliations: '定投核对记录',
+  transaction_status_changes: '交易状态记录', sip_reconciliations: '定投核对记录',
   sip_slot_occupancies: '定投期次占用', sip_schedule_windows: '定投排期记录',
   sip_missing_rates: '定投缺汇率记录', snapshot_price_dependencies: '快照价格依赖',
   snapshot_fx_dependencies: '快照汇率依赖',
@@ -15,7 +15,7 @@ const records = {
 <template>
   <div class="counts">
     {{ counts.transactions }} 条交易（含转移）、{{ counts.sip_plans }} 个定投计划、
-    {{ counts.channels }} 个渠道、{{ counts.snapshots }} 天快照和 {{ counts.settings }} 条账本设置。
+    {{ counts.channels }} 个渠道、{{ counts.snapshots }} 天快照和 {{ counts.sync_states }} 条行情同步记录。
     <details>
       <summary>随账本删除的关联记录</summary>
       <ul>

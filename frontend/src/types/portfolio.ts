@@ -4,7 +4,5 @@
 export type * from './portfolio/common'
 export type * from './portfolio/assets'
 export type * from './portfolio/positions'
-export type * from './portfolio/settings'
-export type * from './portfolio/sips'
-export type * from './portfolio/snapshots'
+export type * from './portfolio/data'
 export type * from './portfolio/transactions'

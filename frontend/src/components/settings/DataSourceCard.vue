@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/api/client'
-import { fetchSettings, syncPrices, updateSettings } from '@/api/portfolio'
-import type { SyncResult, UserSettings } from '@/types/portfolio'
+import { fetchSyncStatus, syncPrices } from '@/api/portfolio'
+import { preferences } from '@/stores/preferences'
+import type { QuoteSyncState, SyncResult } from '@/types/portfolio'
 import FxRateManager from './FxRateManager.vue'
 
 const sources = [
@@ -16,11 +17,17 @@ const shanghaiTime = new Intl.DateTimeFormat('sv-SE', {
   hour: '2-digit', minute: '2-digit',
 })
 
-const settings = ref<UserSettings | null>(null)
+const syncState = ref<QuoteSyncState | null>(null)
+const settings = computed(() => {
+  const account = preferences.value
+  return account?.value && !account.loadFailed && syncState.value
+    ? { ...account.value, ...syncState.value } : null
+})
 const result = ref<SyncResult | null>(null)
 const busy = ref<Source | 'sync' | 'load' | null>(null)
 const actionError = ref('')
-const loadError = ref(false)
+const statusFailed = ref(false)
+const loadError = computed(() => statusFailed.value || preferences.value?.loadFailed)
 const rates = useTemplateRef('rates')
 let active = true
 
@@ -44,19 +51,25 @@ const rows = computed(() => {
 })
 
 async function load() {
-  if (!active) return
-  loadError.value = false
+  const account = preferences.value
+  if (!active || !account) return
+  statusFailed.value = false
   try {
-    settings.value = await fetchSettings()
+    const [status] = await Promise.all([
+      fetchSyncStatus(account.userId),
+      (!account.value || account.loadFailed) && account.refresh(),
+    ])
+    if (active && preferences.value === account) syncState.value = status
   } catch {
-    // 不在过期状态上再次切换开关或发起同步。重试只重读设置。
-    settings.value = null
-    loadError.value = true
+    // 读取失败后禁止基于过期状态再次同步。重试只发 GET。
+    syncState.value = null
+    statusFailed.value = true
   }
 }
 
 async function perform(action: Source | 'sync' | 'load') {
-  if (busy.value || (action !== 'load' && rates.value?.writing)) return
+  const account = preferences.value
+  if (!account || busy.value || (action !== 'load' && (rates.value?.writing || account.saving))) return
   busy.value = action
   try {
     const current = settings.value
@@ -64,17 +77,18 @@ async function perform(action: Source | 'sync' | 'load') {
     actionError.value = ''
     result.value = null
     if (action === 'sync') {
-      result.value = await syncPrices()
+      result.value = await syncPrices(account.userId)
       await Promise.all([load(), rates.value?.refresh()])
     } else {
-      settings.value = await updateSettings(action === 'price'
+      await account.save(action === 'price'
         ? { price_sync_enabled: !current.price_sync_enabled }
         : { fx_sync_enabled: !current.fx_sync_enabled })
     }
   } catch (error) {
     actionError.value = error instanceof ApiError && error.status < 500
       ? error.message : action === 'sync' ? '未收到同步结果，请核对数据源状态。' : '未收到保存结果，请核对开关状态。'
-    await Promise.all([load(), action === 'sync' && rates.value?.refresh()])
+    // 偏好保存失败由共享状态读回。任务回执中断时只核对结果和汇率。
+    if (action === 'sync') await Promise.all([load(), rates.value?.refresh()])
   } finally {
     busy.value = null
   }
@@ -82,7 +96,7 @@ async function perform(action: Source | 'sync' | 'load') {
 
 onMounted(() => perform('load'))
 onBeforeUnmount(() => { active = false })
-// 同步或保存之后会重读设置。清空账本前先等本轮结束，避免在删除后重新创建设置。
+// 清空账本前等待本轮数据源操作结束，避免预览与执行期间发起新任务。
 defineExpose({ busy, loading: computed(() => busy.value === 'load' || !!rates.value?.loading) })
 </script>
 
@@ -90,7 +104,7 @@ defineExpose({ busy, loading: computed(() => busy.value === 'load' || !!rates.va
   <section class="panel sources" aria-labelledby="source-title">
     <header>
       <h3 id="source-title">数据源</h3>
-      <button type="button" class="ghost-button" :disabled="!!busy || !settings || rates?.writing" @click="perform('sync')">
+      <button type="button" class="ghost-button" :disabled="!!busy || !settings || preferences?.saving || rates?.writing" @click="perform('sync')">
         {{ busy === 'sync' ? '同步中…' : '立即同步' }}
       </button>
     </header>
@@ -108,7 +122,7 @@ defineExpose({ busy, loading: computed(() => busy.value === 'load' || !!rates.va
         <p v-if="row.key === 'fx' && !row.updated" class="warning">缺少可用汇率时，外币资产无法折算</p>
       </div>
       <button type="button" role="switch" :aria-label="row.label" :aria-checked="row.enabled"
-              :disabled="!!busy || rates?.writing" @click="perform(row.key)"></button>
+              :disabled="!!busy || preferences?.saving || rates?.writing" @click="perform(row.key)"></button>
     </div>
     <p v-if="settings && !settings.price_sync_enabled && !settings.fx_sync_enabled" class="note">
       同步已关闭，仅使用已有数据和手工录入的数据。

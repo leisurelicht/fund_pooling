@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useSIPPlans } from '@/composables/useSIPPlans'
-import type { SIPPlan } from '@/types/portfolio'
+import type { SIPPlan } from '@/types/sips'
 import { frequencyLabel, statusLabel } from './planDisplay'
 
 const props = defineProps<{ assetCode: string; channelId: number; required?: boolean }>()

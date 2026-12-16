@@ -1,7 +1,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
-import { fetchSipPlans, type SipPlanQuery } from '@/api/portfolio'
-import type { SIPPlansResponse } from '@/types/portfolio'
+import { fetchSipPlans, type SipPlanQuery } from '@/api/sips'
+import type { SIPPlansResponse } from '@/types/sips'
 
 type Filters = Pick<SipPlanQuery, 'asset_code' | 'channel_id'>
 

@@ -31,6 +31,12 @@ export interface SyncFailure {
   reason: string
 }
 
+export interface QuoteSyncState {
+  price_synced_at: string | null
+  fx_synced_at: string | null
+  last_sync_failures: SyncFailure[]
+}
+
 export interface SyncResult {
   price: {
     success: number

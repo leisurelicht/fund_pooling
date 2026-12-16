@@ -1,14 +1,18 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-session-user="">
   <head>
     <meta charset="UTF-8" />
     <script>
-      // 在样式表与应用脚本加载前选定首屏底色，避免已选深色时先闪白。
+      // Django 只注入当前会话的账号编号。匿名访问或开发服务器没有编号时跟随系统。
       (() => {
-        let theme
-        try { theme = JSON.parse(localStorage.getItem('preferes-ui'))?.theme } catch {}
-        document.documentElement.dataset.theme = theme === 'dark' || theme === 'light'
-          ? theme : window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        const root = document.documentElement.dataset
+        root.theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        if (!root.sessionUser) return
+        try {
+          const key = 'fund-pooling:preferences:' + root.sessionUser
+          const theme = JSON.parse(window.localStorage.getItem(key))?.theme
+          if (theme === 'light' || theme === 'dark') root.theme = theme
+        } catch { /* 禁用缓存时由登录后的偏好接口恢复主题 */ }
       })()
     </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />

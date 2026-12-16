@@ -88,7 +88,7 @@ test('预填区间可调整，二次确认才写入，重复点击只提交一�
     },
   })
   assert.deepEqual(calls, [
-    ['POST', '/api/portfolio/snapshots/recalculate/', { from_date: '2026-11-18', to_date: '2026-11-19' }],
+    ['POST', '/api/snapshots/recalculate/', { from_date: '2026-11-18', to_date: '2026-11-19' }],
   ])
   assert.match(html, /共 2 天，重算了 1 天，跳过了 1 天/)
   assert.match(html, /2026-11-19 · 该日结算数据超出可计算或存储范围/)

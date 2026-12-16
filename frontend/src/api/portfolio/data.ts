@@ -1,16 +1,5 @@
 import { request, requestRaw } from '../client'
-import type { ClearResult, UserSettings } from '@/types/portfolio'
-
-export function fetchSettings(): Promise<UserSettings> {
-  return request('/portfolio/settings/')
-}
-
-export function updateSettings(
-  data: { price_sync_enabled: boolean; fx_sync_enabled?: boolean }
-      | { price_sync_enabled?: boolean; fx_sync_enabled: boolean },
-): Promise<UserSettings> {
-  return request('/portfolio/settings/', { method: 'PATCH', body: JSON.stringify(data) })
-}
+import type { ClearResult } from '@/types/portfolio'
 
 export async function exportTransactions(ownerId?: number): Promise<Blob> {
   const response = await requestRaw('/portfolio/export/transactions/', {

@@ -82,10 +82,10 @@ async function mount(t) {
 test('定投后退等待计划，设置前进等待渠道、数据源和汇率，最后一个请求完成后才恢复', async t => {
   const { navigate, release } = await mount(t)
   window.scrollY = 310
-  for (const last of ['channels', 'settings', 'fx-rates']) {
-    await navigate(-1, 'sip-plans')
+  for (const last of ['channels', 'sync-status', 'fx-rates']) {
+    await navigate(-1, 'sips')
     assert.equal(window.scrollY, 0)
-    await release('sip-plans')
+    await release('sips')
     assert.equal(window.scrollY, 380)
     await navigate(1, last)
     assert.equal(window.scrollY, 0)
@@ -96,11 +96,11 @@ test('定投后退等待计划，设置前进等待渠道、数据源和汇率�
 
 test('加载中手动滚动后回到顶部，或在滚动事件派发前完成加载，都不抢回位置', async t => {
   const { navigate, release } = await mount(t)
-  await navigate(-1, 'sip-plans')
+  await navigate(-1, 'sips')
   window.scrollY = 67
   window.dispatchEvent(new Event('scroll'))
   window.scrollY = 0
-  await release('sip-plans')
+  await release('sips')
   assert.equal(window.scrollY, 0)
   await navigate(1, 'channels')
   window.scrollY = 120
@@ -110,9 +110,9 @@ test('加载中手动滚动后回到顶部，或在滚动事件派发前完成�
 
 test('离开定投或在设置页改查询参数后，迟到的响应不能重新定位', async t => {
   const { navigate, release, router } = await mount(t)
-  await navigate(-1, 'sip-plans')
+  await navigate(-1, 'sips')
   await navigate(1, 'fx-rates')
-  await release('sip-plans')
+  await release('sips')
   assert.equal(window.scrollY, 0)
   await router.replace({ query: { source: 'fixture' } })
   await release('fx-rates')
@@ -121,12 +121,12 @@ test('离开定投或在设置页改查询参数后，迟到的响应不能重�
 
 test('换账号时，旧账号的历史位置和加载中的定位均失效', async t => {
   const { navigate, release } = await mount(t)
-  await navigate(-1, 'sip-plans')
+  await navigate(-1, 'sips')
   session.user = { id: 2 }
-  await release('sip-plans')
+  await release('sips')
   assert.equal(window.scrollY, 0)
-  await navigate(1, 'settings')
-  await release('settings')
+  await navigate(1, 'sync-status')
+  await release('sync-status')
   assert.equal(window.scrollY, 0)
 })
 

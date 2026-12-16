@@ -62,7 +62,7 @@ async function loadPreview() {
       error.value = '当前登录账号已变化，请刷新页面后再操作。'
       return
     }
-    if (![data.transactions, data.sip_plans, data.channels, data.snapshots, data.settings]
+    if (![data.transactions, data.sip_plans, data.channels, data.snapshots, data.sync_states]
       .every(count => Number.isSafeInteger(count) && count >= 0)) {
       error.value = '未收到完整的账本统计，请重试。'
       return
@@ -146,9 +146,9 @@ async function submit() {
       <h3 id="clear-title">清空所有数据</h3>
       <p>将删除本账本的以下数据</p>
       <DataCounts v-if="preview" role="status" :counts="preview" />
-      <p v-else>交易（含转移）、定投计划、个人渠道、快照和账本设置。</p>
+      <p v-else>交易（含转移）、定投计划、个人渠道、快照和行情同步记录。</p>
       <p>将移除本账本添加的预置渠道、个人别名和私有渠道。系统预置目录会保留。</p>
-      <p>保留资产字典及全部价格、汇率（含手工录入）。</p>
+      <p>保留资产字典及全部价格、汇率（含手工录入）。外观和数据源开关也会保留。</p>
       <p v-if="loading" role="status">正在读取账本统计…</p>
       <p v-if="error" role="alert">
         {{ error }}

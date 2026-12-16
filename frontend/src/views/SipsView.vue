@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError } from '@/api/client'
-import { fetchSipPlans, updateSipPlan } from '@/api/portfolio'
+import { fetchSipPlans, updateSipPlan } from '@/api/sips'
 import { session } from '@/auth/session'
 import { isCalendarNoticeDismissed, setCalendarNoticeDismissed } from '@/components/sips/calendarNotice'
 import { pendingCreate, rememberCreate, type SIPCreateAttempt } from '@/components/sips/createRecovery'
@@ -12,7 +12,7 @@ import EmptyState from '@/components/shared/EmptyState.vue'
 import SIPPlanCard from '@/components/sips/SIPPlanCard.vue'
 import SIPPlanForm from '@/components/sips/SIPPlanForm.vue'
 import { statusLabel } from '@/components/sips/planDisplay'
-import type { SIPPlan } from '@/types/portfolio'
+import type { SIPPlan } from '@/types/sips'
 
 const { result, page, loading, error, load, stayOnPage, retry } = useSIPPlans()
 usePageScroll(() => loading.value)

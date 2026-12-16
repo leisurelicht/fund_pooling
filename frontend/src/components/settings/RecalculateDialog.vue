@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { shanghaiDate } from '@/utils/date'
-import { recalculateSnapshots } from '@/api/portfolio'
-import type { RecalculateResult, SnapshotRange } from '@/types/portfolio'
+import { recalculateSnapshots } from '@/api/snapshots'
+import type { RecalculateResult, SnapshotRange } from '@/types/snapshots'
 
 const props = defineProps<{ initialRange?: SnapshotRange }>()
 const emit = defineEmits<{ close: [] }>()

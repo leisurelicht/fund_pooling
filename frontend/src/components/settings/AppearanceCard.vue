@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useAppearance } from '@/composables/useAppearance'
+import { preferences } from '@/stores/preferences'
 
-const { appearance, saveFailed, update } = useAppearance()
+const { appearance, ready, error, update } = useAppearance()
 const themes = { system: '跟随系统', light: '浅色', dark: '深色' }
 </script>
 
@@ -12,7 +13,7 @@ const themes = { system: '跟随系统', light: '浅色', dark: '深色' }
       <strong id="theme-label">主题</strong>
       <div class="themes">
         <label v-for="(label, theme) in themes" :key="theme">
-          <input type="radio" name="theme" :value="theme" :checked="appearance.theme === theme"
+          <input type="radio" name="theme" :value="theme" :disabled="!ready" :checked="appearance.theme === theme"
                  @change="update({ theme })" />
           <span>{{ label }}</span>
         </label>
@@ -20,10 +21,13 @@ const themes = { system: '跟随系统', light: '浅色', dark: '深色' }
     </div>
     <div class="row">
       <strong>绿涨红跌</strong>
-      <button type="button" role="switch" aria-label="绿涨红跌" :aria-checked="appearance.greenUp"
-              @click="update({ greenUp: !appearance.greenUp })"></button>
+      <button type="button" role="switch" aria-label="绿涨红跌" :disabled="!ready" :aria-checked="appearance.green_up"
+              @click="update({ green_up: !appearance.green_up })"></button>
     </div>
-    <p v-if="saveFailed" role="status">浏览器无法保存外观设置，本次更改仅在当前页面生效。</p>
+    <p v-if="preferences?.loadFailed" role="alert">
+      外观偏好加载失败。<button type="button" class="ghost-button" @click="preferences.refresh()">重试</button>
+    </p>
+    <p v-else-if="error" role="alert">{{ error }}</p>
   </section>
 </template>
 
