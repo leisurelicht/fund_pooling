@@ -6,6 +6,49 @@ from django.db import models
 from market_data.models import Asset, AssetPrice
 
 
+class SnapshotRebuild(models.Model):
+    """One replay per book, followed by a coalesced request for missing quotes."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="snapshot_rebuild",
+    )
+    from_date = models.DateField(null=True)
+    quote_from = models.DateField(null=True)
+    quote_to = models.DateField(null=True)
+    quote_request = models.UUIDField(null=True, editable=False)
+    error = models.CharField(max_length=160, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        """The calendar cursor may be cleared only while a quote request remains."""
+
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        from_date__isnull=False,
+                        quote_from__isnull=True,
+                        quote_to__isnull=True,
+                        quote_request__isnull=True,
+                    )
+                    | models.Q(
+                        quote_from__isnull=False,
+                        quote_to__isnull=False,
+                        quote_request__isnull=False,
+                        quote_from__lte=models.F("quote_to"),
+                    )
+                ),
+                name="snapshot_rebuild_has_work",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} / {self.from_date or self.quote_from}"
+
+
 class DailySnapshot(models.Model):
     """用户每日资产定格，全 CNY 口径。
 
@@ -17,6 +60,7 @@ class DailySnapshot(models.Model):
     )
     date = models.DateField()
     pending_close = models.BooleanField(default=False, editable=False, verbose_name="等待日终结算")
+    baseline_only = models.BooleanField(default=False, editable=False, verbose_name="仅作期初基准")
 
     total_market_value = models.DecimalField(max_digits=20, decimal_places=2)
     remaining_cost = models.DecimalField(max_digits=20, decimal_places=2)
@@ -40,6 +84,7 @@ class DailySnapshot(models.Model):
     return_inputs = models.JSONField(default=dict, blank=True, editable=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         """每个用户每天只能有一条快照。"""

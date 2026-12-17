@@ -2,19 +2,16 @@
 
 from collections import Counter, defaultdict
 from datetime import date
-from typing import Any, NamedTuple
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
+from sips.domain.cycle import DueDeduction
+from sips.domain.history import occupied_periods
 from sips.models import SIPPlan, SIPReconciliation, SIPSlotOccupancy
-from sips.schedule import DueDeduction, occupied_periods
+from sips.queries import deductions
 from transactions.models import Transaction, TransactionStatusChange
-
-
-def deductions(plan: SIPPlan) -> QuerySet[Transaction]:
-    """Limit every slot lookup to actual subscriptions in this user's plan."""
-    return plan.transactions.filter(user_id=plan.user_id, source="sip", type="buy", venue="otc")
 
 
 def confirmed_target_reached(plan: SIPPlan) -> bool:
@@ -279,19 +276,3 @@ def review_candidates(plan: SIPPlan, change: TransactionStatusChange) -> list[in
     return list(occupants.values_list("pk", flat=True)) or verified_slot_partners(
         plan, slot, successors
     )
-
-
-def book_deduction(
-    plan: SIPPlan, *, automatic: DueDeduction | None = None, **fields: Any
-) -> Transaction:
-    """Book a checked deduction and its slot together under the owner's and plan's locks."""
-    order = Transaction.objects.create(
-        user_id=plan.user_id,
-        asset_id=plan.asset_id,
-        channel_id=plan.channel_id,
-        sip_plan=plan,
-        source=Transaction.Source.SIP,
-        **fields,
-    )
-    assign_slot(plan, order, automatic=automatic)
-    return order

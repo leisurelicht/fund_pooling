@@ -11,8 +11,9 @@ from rest_framework import serializers
 
 from core.api import AssetChannelFilterSerializer
 from core.fields import ISODateField
-from sips.models import SIPPlan
-from sips.schedule import DAYS_PER_WEEK, LAST_MONTHLY_DAY, Period, PlanRow
+from sips.domain.cycle import Period
+from sips.models import SIPPlan, SIPReconciliation
+from sips.queries import PlanRow
 
 
 class SIPPlanFilterSerializer(AssetChannelFilterSerializer):
@@ -47,33 +48,6 @@ class SIPTermsSerializer(serializers.Serializer[SIPPlan]):
                 data = {key: data[key] for key in data}
                 data.update(deduction_day=None, on_non_trading="postpone")
         return super().to_internal_value(data)
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        """Validate partial changes with stored companion fields, clearing obsolete end terms."""
-
-        def value(key: str) -> Any:
-            return attrs.get(key, getattr(self.instance, key, None))
-
-        frequency = value("frequency")
-        if frequency != SIPPlan.Frequency.DAILY:
-            limit = LAST_MONTHLY_DAY if frequency == SIPPlan.Frequency.MONTHLY else DAYS_PER_WEEK
-            day = value("deduction_day")
-            if day is None or not 1 <= day <= limit:
-                raise serializers.ValidationError(
-                    {"deduction_day": f"扣款日须在 1 至 {limit} 之间"}
-                )
-        end_type = value("end_type")
-        for field, mode in (("end_count", "by_count"), ("end_date", "by_date")):
-            if end_type == mode:
-                if value(field) is None:
-                    raise serializers.ValidationError({field: "请填写所选结束条件"})
-            elif attrs.get(field) is not None:
-                raise serializers.ValidationError({field: "与所选结束条件不匹配"})
-            else:
-                attrs[field] = None
-        if end_type == "by_date" and value("end_date") < value("start_date"):
-            raise serializers.ValidationError({"end_date": "截止日不能早于起始日"})
-        return attrs
 
 
 class SIPCreateSerializer(SIPTermsSerializer):
@@ -153,3 +127,17 @@ class SIPPlanSerializer(serializers.Serializer[PlanRow]):
         if instance.plan.end_type != SIPPlan.EndType.BY_COUNT:
             del row["confirmed_count"], row["pending_count"]
         return row
+
+
+class ReconciliationRow(serializers.ModelSerializer[SIPReconciliation]):
+    """Platform statement decision accessible from either ledger row."""
+
+    original_id = serializers.IntegerField(source="change.transaction_id")
+    replacement_id = serializers.IntegerField(source="reviewed_replacement_id")
+    decision = serializers.CharField(source="get_decision_display")
+
+    class Meta:
+        """Use the dated decision even when neither row changed."""
+
+        model = SIPReconciliation
+        fields = ["occurred_at", "original_id", "replacement_id", "decision"]

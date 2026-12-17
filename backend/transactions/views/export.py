@@ -1,11 +1,8 @@
 """以一笔原始申请为一行导出账本，保留交易流水中的平台结果。"""
 
 import csv
-import json
 from codecs import BOM_UTF8
-from decimal import Decimal
 
-from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -15,86 +12,10 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
-from accounts.locks import lock_user
+from accounts.locks import locked_book
 from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
 from market_data.calendar import SHANGHAI
-from transactions.models import Transaction
-from transactions.queries import transaction_rows
-
-_COLUMNS = (
-    "trade_date",
-    "asset_code",
-    "asset_name",
-    "type",
-    "venue",
-    "channel_name",
-    "amount",
-    "currency",
-    "fx_rate",
-    "shares",
-    "nav",
-    "fee",
-    "status",
-    "notes",
-    "created_at",
-    "confirmed_amount",
-    "refund_amount",
-    "failed_on",
-    "net_proceeds",
-)
-
-
-def _text(value: str) -> str:
-    # csv.writer 负责分隔符、引号和换行。表格软件还可能把文本当作公式执行。
-    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
-
-
-def _fx_rate(tx: Transaction) -> Decimal | str:
-    fills = list(tx.receipts.all())
-    if not fills:
-        return tx.fx_rate
-    if all(fill.fx_rate == fills[0].fx_rate for fill in fills):
-        return fills[0].fx_rate
-    # 同一申请合并为一行。异率回单不能用申请汇率或舍入后的平均值折算，
-    # 按成交顺序把每笔汇率和对应的原币净款放入同一 CSV 单元格。
-    return json.dumps(
-        [
-            {
-                "confirm_date": fill.confirm_date.isoformat(),
-                "amount": str(fill.amount),
-                "fee": str(fill.fee) if fill.fee is not None else None,
-                "net_proceeds": str(fill.net_proceeds),
-                "fx_rate": str(fill.fx_rate),
-            }
-            for fill in fills
-        ],
-        separators=(",", ":"),
-    )
-
-
-def _row(tx: Transaction) -> tuple[object, ...]:
-    redemption = tx.type == Transaction.Type.SELL and tx.venue == Transaction.Venue.OTC
-    return (
-        tx.trade_date,
-        _text(tx.asset.code),
-        _text(tx.asset.name),
-        tx.type,
-        tx.venue,
-        _text(tx.channel.display_name),
-        tx.amount,
-        _text(tx.asset.currency),
-        _fx_rate(tx) if redemption else tx.fx_rate,
-        tx.shares,
-        tx.nav,
-        tx.fee,
-        tx.status,
-        _text(tx.notes),
-        timezone.localtime(tx.created_at, SHANGHAI).isoformat(),
-        tx.confirmed_amount,
-        tx.refund_amount,
-        tx.failed_on,
-        tx.net_proceeds if redemption else None,
-    )
+from transactions.services.export import export_rows
 
 
 class CSVRenderer(JSONRenderer):
@@ -113,22 +34,18 @@ class ExportTransactionsView(APIView):
     @extend_schema(
         parameters=[EXPECTED_USER_HEADER], responses={(200, "text/csv"): OpenApiTypes.BINARY}
     )
-    @transaction.atomic
     def get(self, request: Request) -> HttpResponse:
         """保持跨批次的申请及回单一致，金额始终为原币十进制。"""
-        user = lock_user(current_user(request).pk)
-        today = timezone.localdate(timezone=SHANGHAI)
-        response = HttpResponse(
-            content_type="text/csv; charset=utf-8",
-            headers={
-                "Content-Disposition": f'attachment; filename="transactions_{today}.csv"',
-                "Cache-Control": "private, no-store",
-                "X-User-Id": str(user.pk),
-            },
-        )
-        response.write(BOM_UTF8)
-        writer = csv.writer(response)
-        writer.writerow(_COLUMNS)
-        for tx in transaction_rows(user).iterator(chunk_size=500):
-            writer.writerow(_row(tx))
-        return response
+        with locked_book(current_user(request).pk) as user:
+            today = timezone.localdate(timezone=SHANGHAI)
+            response = HttpResponse(
+                content_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="transactions_{today}.csv"',
+                    "Cache-Control": "private, no-store",
+                    "X-User-Id": str(user.pk),
+                },
+            )
+            response.write(BOM_UTF8)
+            csv.writer(response).writerows(export_rows(user))
+            return response

@@ -2,7 +2,11 @@
 
 from collections.abc import Sequence
 from datetime import date, datetime
+from typing import Any
 
+from django.utils import timezone
+
+from core.errors import InvalidInputError
 from market_data.calendar import ONE_DAY, SHANGHAI, Calendar
 from market_data.models import Asset, AssetRule
 from transactions.models import Transaction
@@ -52,3 +56,11 @@ def effective_date_from_submission(
         if calendar.is_open(asset.rules_on(day, versions).open_calendar, day):
             return day
     return None
+
+
+def checked_day(data: dict[str, Any], field: str, earliest: date) -> date:
+    """Require the dated platform outcome to fall within its permissible history."""
+    day: date | None = data.get(field)
+    if day is None or not earliest <= day <= timezone.localdate():
+        raise InvalidInputError({field: f"请填写 {earliest} 至今天之间的平台日期"})
+    return day

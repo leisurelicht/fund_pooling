@@ -9,13 +9,13 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
-from django.db import DatabaseError, connection, connections, models, transaction
+from django.db import DatabaseError, connection, connections, models
 from django.test import TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from accounts.locks import lock_user
+from accounts.locks import locked_book
 from channels.models import UserChannel
 from market_data.models import AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions
@@ -29,7 +29,12 @@ from sips.models import (
     SIPScheduleWindow,
     SIPSlotOccupancy,
 )
-from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
+from snapshots.models import (
+    DailySnapshot,
+    SnapshotFxDependency,
+    SnapshotPriceDependency,
+    SnapshotRebuild,
+)
 from snapshots.settlement import settle_day
 from transactions.models import RedemptionCancellation, Transaction, TransactionStatusChange
 from transactions.tests.confirmation_book import ConfirmationBook
@@ -123,6 +128,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         """同时持有回单、结案、补位核对、空期次、已扣期次及两种快照依赖。"""
         sale = self.order("sell", shares=80)
         self.assertEqual(self.post(sale, **self.partial(sale)).status_code, 200)
+        self.assertEqual(SnapshotRebuild.objects.get(user=self.user).from_date, self.wed)
         RedemptionCancellation.objects.create(
             transaction=sale, cancelled_on=self.thu, released_shares=30, client_request_id=uuid4()
         )
@@ -194,6 +200,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
                 "sip_plans": 1,
                 "sync_states": 1,
                 "snapshots": 1,
+                "snapshot_rebuilds": 1,
                 "redemption_receipts": 1,
                 "redemption_cancellations": 1,
                 "transaction_status_changes": 1,
@@ -339,8 +346,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=1) as pool:
-            with transaction.atomic():
-                lock_user(self.user.pk)
+            with locked_book(self.user.pk):
                 pending = pool.submit(clear)
                 self.assertTrue(blocked.wait(10))
                 self.order("buy", amount=50)

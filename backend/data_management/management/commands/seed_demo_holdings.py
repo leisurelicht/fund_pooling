@@ -45,6 +45,7 @@ from market_data.models import Asset, AssetPrice
 from market_data.services.quotes import lock_market_data, store_quotes
 from snapshots.models import DailySnapshot
 from snapshots.settlement import settle_day
+from transactions.domain.ledger_writes import notify_ledger_change
 from transactions.models import RedemptionReceipt, Transaction
 
 
@@ -160,6 +161,7 @@ class Command(BaseCommand):
         """命令入口。"""
         username: str = options["username"]
         self.reset: bool = options["reset"]
+        self.changed_dates: list[dt.date] = []
 
         # Quote writers acquire the market lock before any account rows.
         lock_market_data(writing=True)
@@ -199,6 +201,8 @@ class Command(BaseCommand):
                 f"成本 {fund.cost}  在途 {pending}  渠道 {channel.display_name}"
             )
 
+        if self.changed_dates:
+            notify_ledger_change(self.user.pk, min(self.changed_dates))
         store_quotes(prices=prices)
         today = timezone.localdate()
         if self.reset or not DailySnapshot.objects.filter(user=self.user, date=today).exists():
@@ -206,7 +210,7 @@ class Command(BaseCommand):
             self.stdout.write(f"  已结算 {today} 的快照")
         else:
             self.stdout.write(
-                self.style.WARNING(f"已存在 {today} 的快照，跳过（加 --reset 可更新）")
+                self.style.WARNING(f"已存在 {today} 的快照，交易变动后将自动重算")
             )
 
         names = "、".join(dict.fromkeys(c.display_name for c in channels))
@@ -248,6 +252,7 @@ class Command(BaseCommand):
             client_request_id=key,
         )
         if self.reset:
+            self.changed_dates.extend(demo.values_list("trade_date", flat=True))
             demo.delete()
         elif existing := demo.first():
             return existing, False
@@ -275,6 +280,7 @@ class Command(BaseCommand):
             notes="演示数据",
             **fields,
         )
+        self.changed_dates.append(entry.trade_date)
         return entry, True
 
     def _seed_fund(self, asset: Asset, channel: UserChannel, fund: DemoFund) -> None:

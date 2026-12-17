@@ -24,6 +24,10 @@ load_dotenv(PROJECT_DIR / ".env")
 # 累计计数会误触 429。生产/开发运行不受影响。
 TESTING = "test" in sys.argv
 
+# Tests drain the same durable queue explicitly so background connections never
+# outlive their test database. The worker integration test enables dispatch.
+SNAPSHOT_REBUILD_ON_COMMIT = not TESTING
+
 
 def env(key: str, default: str = "") -> str:
     """读取环境变量，空字符串视为未设置。"""
@@ -202,6 +206,7 @@ WHITENOISE_MAX_AGE = env_int("WHITENOISE_MAX_AGE", 60 * 60 * 24 * 30)
 # DRF
 # ---------------------------------------------------------------------------
 REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "core.api.handle_exception",
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
         *(["rest_framework.renderers.BrowsableAPIRenderer"] if DEBUG else []),

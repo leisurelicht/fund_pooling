@@ -243,3 +243,8 @@ class SIPReconciliation(models.Model):
 
     def __str__(self) -> str:
         return f"{self.change_id} {self.decision}"
+
+    def save_receipt(self, receipt: dict[str, Any]) -> None:
+        """Freeze the reviewed response before the ledger transaction commits."""
+        self.result = receipt
+        self.save(update_fields=["result"])

@@ -67,13 +67,6 @@ class TransactionRowSerializer(serializers.ModelSerializer[Transaction]):
         ]
 
 
-ACTION_TYPES = (
-    Transaction.Type.CASH_DIVIDEND,
-    Transaction.Type.REINVEST_DIVIDEND,
-    Transaction.Type.SHARE_ADJUSTMENT,
-)
-
-
 class HoldingDateSerializer(serializers.Serializer[Any]):
     """The entitlement or adjustment date supplied by the platform."""
 

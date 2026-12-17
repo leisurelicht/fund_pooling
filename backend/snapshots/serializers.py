@@ -14,7 +14,7 @@ from snapshots.ranges import MAX_RECALCULATION_DAYS
 
 
 class SnapshotRangeSerializer(serializers.Serializer[Any]):
-    """Inclusive date bounds selected by the owner of the book."""
+    """Inclusive calendar dates for automatic backfill and manual recalculation."""
 
     from_date = ISODateField()
     to_date = ISODateField()
@@ -31,6 +31,20 @@ class SnapshotRangeSerializer(serializers.Serializer[Any]):
         if attrs["to_date"] > timezone.localdate(timezone=SHANGHAI):
             raise serializers.ValidationError({"to_date": "结束日期不能晚于今天"})
         return attrs
+
+
+class RebuildStatusSerializer(serializers.Serializer[Any]):
+    """The current book's unfinished work and safe, bounded manual recovery ranges."""
+
+    status = serializers.ChoiceField(choices=["idle", "pending", "syncing", "delayed", "failed"])
+    ranges = SnapshotRangeSerializer(many=True)
+    error = serializers.CharField(allow_blank=True)
+    settled_count = serializers.IntegerField(
+        required=False, help_text="空闲时返回已日结的快照数，包含期初基准，不含试算。"
+    )
+    history_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, help_text="空闲时返回最近一次快照写入或收益修复时间。"
+    )
 
 
 class SkippedDaySerializer(serializers.Serializer[Any]):

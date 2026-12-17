@@ -20,9 +20,8 @@ class QuoteSyncStatusView(APIView):
     @extend_schema(parameters=[EXPECTED_USER_HEADER], responses=QuoteSyncStateSerializer)
     def get(self, request: Request) -> Response:
         """从未同步时返回空时间和空列表。"""
-        state = (
-            QuoteSyncState.objects.filter(user=current_user(request)).first() or QuoteSyncState()
-        )
+        user = current_user(request)
+        state = QuoteSyncState.objects.filter(user=user).first() or QuoteSyncState(user=user)
         return Response(QuoteSyncStateSerializer(state).data, headers={"Cache-Control": "no-store"})
 
 

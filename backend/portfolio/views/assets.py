@@ -7,16 +7,17 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import current_user
+from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
 from market_data.api import get_asset
 from portfolio.serializers.asset_detail import AssetDetailSerializer
 from portfolio.services.assets import asset_detail
 
 
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class AssetDetailView(APIView):
     """Return the public asset and the authenticated user's holdings and cash flows."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(responses=AssetDetailSerializer)
     def get(self, request: Request, code: str | None = None) -> Response:

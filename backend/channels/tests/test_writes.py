@@ -123,12 +123,20 @@ class ChannelAdminTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(owner.channels.get(is_archived=True), first)
         self.assertEqual(owner.channels.get(is_default=True), second)
+        other_default = other.channels.create(name="甲", type="bank", is_default=True)
+        other_backup = other.channels.create(name="乙", type="bank")
         self.client.post(
             reverse("admin:channels_userchannel_changelist"),
-            {"action": "delete_selected", "_selected_action": [second.pk], "post": "yes"},
+            {
+                "action": "delete_selected",
+                "_selected_action": [other_default.pk, second.pk],
+                "post": "yes",
+            },
         )
         self.assertFalse(owner.channels.filter(pk=second.pk).exists())
         self.assertEqual(owner.channels.get(is_default=True), third)
+        self.assertFalse(other.channels.filter(pk=other_default.pk).exists())
+        self.assertEqual(other.channels.get(is_default=True), other_backup)
         self.client.post(
             reverse("admin:channels_userchannel_delete", args=[third.pk]), {"post": "yes"}
         )

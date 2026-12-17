@@ -20,6 +20,7 @@ class SyncStatusTests(TestCase):
     """读状态不创建账本记录，也不能修改任务回执。"""
 
     defaults: dict[str, object] = {
+        "has_price_targets": False,
         "price_synced_at": None,
         "fx_synced_at": None,
         "last_sync_failures": [],
@@ -66,6 +67,10 @@ class SyncStatusTests(TestCase):
         """已关闭的源不发请求，重新开启后任务的时间和失败项可读且受保护。"""
         day = date(2026, 12, 11)
         now = datetime(2026, 12, 12, 11, tzinfo=sources.SHANGHAI)
+        clock = patch("django.utils.timezone.now", return_value=now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.defaults = self.defaults | {"has_price_targets": True}
         Transaction.objects.create(
             user=self.user,
             asset=Asset.objects.create(code="510300", type="index"),
@@ -83,7 +88,6 @@ class SyncStatusTests(TestCase):
             self.prefs, {"price_sync_enabled": False}, content_type="application/json"
         )
         with (
-            patch("quote_sync.services.timezone.now", return_value=now),
             patch.object(sources, "fund_prices") as prices,
             patch.object(sources, "usd_cny_rates", side_effect=sources.QuoteSourceError("断流")),
         ):
@@ -99,7 +103,6 @@ class SyncStatusTests(TestCase):
         self.assertTrue(updated.json()["price_sync_enabled"])
         self.assertEqual(self.client.get(self.url).json(), failed)
         with (
-            patch("quote_sync.services.timezone.now", return_value=now),
             patch.object(
                 sources,
                 "fund_prices",

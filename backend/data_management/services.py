@@ -15,7 +15,12 @@ from sips.models import (
     SIPSlotOccupancy,
 )
 from snapshots.locks import lock_snapshot_book
-from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
+from snapshots.models import (
+    DailySnapshot,
+    SnapshotFxDependency,
+    SnapshotPriceDependency,
+    SnapshotRebuild,
+)
 from transactions.models import (
     RedemptionCancellation,
     RedemptionReceipt,
@@ -29,6 +34,7 @@ SCOPE: dict[str, tuple[models.Manager[models.Model], str]] = {
     "transactions": (Transaction.objects, "user"),
     "sip_plans": (SIPPlan.objects, "user"),
     "channels": (UserChannel.objects, "user"),
+    "snapshot_rebuilds": (SnapshotRebuild.objects, "user"),
     "snapshots": (DailySnapshot.objects, "user"),
     "sync_states": (QuoteSyncState.objects, "user"),
     "redemption_receipts": (RedemptionReceipt.objects, "transaction__user"),

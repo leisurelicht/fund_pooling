@@ -7,13 +7,14 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import current_user
+from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
 from portfolio.pagination import PositionPagination
 from portfolio.serializers import PositionPaginatedResponseSerializer, SummarySerializer
 from portfolio.services.positions import list_positions
 from portfolio.services.summary import portfolio_summary
 
 
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class SummaryView(APIView):
     """总览数字与提示位。
 
@@ -22,7 +23,7 @@ class SummaryView(APIView):
     市值、成本和收益与持仓列表共用估值逻辑。当日涨跌来自快照差分。
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         responses={200: SummarySerializer},
@@ -38,13 +39,14 @@ class SummaryView(APIView):
         return Response(SummarySerializer(data).data)
 
 
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class PositionListView(APIView):
     """持仓列表（分页、排序、分组）。
 
     GET /api/portfolio/positions/
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         responses={200: PositionPaginatedResponseSerializer},

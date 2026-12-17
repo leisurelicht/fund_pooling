@@ -13,18 +13,18 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.management import CommandError, call_command
-from django.db import IntegrityError, connection, connections, transaction
+from django.db import IntegrityError, connection, connections
 from django.test import TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts.locks import lock_user
+from accounts.locks import locked_book
 from market_data.calendar import SHANGHAI, Calendar
 from market_data.models import Asset, AssetRule, FxRate
 from preferences.models import UserPreferences
+from sips.domain.cycle import DueDeduction
 from sips.models import SIPPlan
-from sips.quota import assign_slot
-from sips.schedule import DueDeduction
+from sips.services.quota import assign_slot
 from transactions.domain.ledger import load_ledger
 from transactions.models import Transaction, TransactionStatusChange
 from transactions.tests.confirmation_book import ConfirmationBook
@@ -468,8 +468,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=1) as pool:
-            with transaction.atomic():
-                lock_user(self.user.pk)
+            with locked_book(self.user.pk):
                 SIPPlan.objects.select_for_update().get(pk=self.plan.pk)
                 task = pool.submit(waiter)
                 self.assertTrue(requested.wait(10), "second connection must reach the book lock")
@@ -576,7 +575,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         def scenario_day(value: datetime | None = None) -> date:
             return window_dates.get(value) or original_date(value)
 
-        calendar = patch("sips.schedule.timezone.localdate", side_effect=scenario_day)
+        calendar = patch("sips.domain.schedule.timezone.localdate", side_effect=scenario_day)
         calendar.start()
         self.addCleanup(calendar.stop)
         with patch("sips.views.timezone.localdate", return_value=self.mon):
@@ -695,7 +694,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
             assign_slot(plan, order, automatic=automatic)
 
         with (
-            patch("sips.quota.assign_slot", side_effect=fail_one),
+            patch("sips.services.deductions.assign_slot", side_effect=fail_one),
             self.assertRaises(CommandError),
         ):
             call_command(

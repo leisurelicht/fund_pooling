@@ -17,7 +17,7 @@ from market_data.services.quotes import store_quotes
 from portfolio.domain.exposure import HoldingIntervals
 from portfolio.domain.valuation import valuation_instant
 from quote_sync.results import Batch, Failure, failure
-from snapshots.quote_gaps import pending_price_dates, pending_price_marks
+from snapshots.quote_gaps import SnapshotRange, pending_price_dates, pending_price_marks
 
 
 @dataclass
@@ -194,9 +194,11 @@ def _sync_price_kind(
     ]
 
 
-def _price_targets(user: User, as_of: datetime, held: HoldingIntervals) -> Iterator[PriceTarget]:
+def _price_targets(
+    user: User, as_of: datetime, held: HoldingIntervals, period: SnapshotRange | None = None
+) -> Iterator[PriceTarget]:
     gaps: dict[int, dict[str, set[date]]] = defaultdict(lambda: defaultdict(set))
-    for asset_id, kind, day in pending_price_dates(user, as_of.astimezone(SHANGHAI).date()):
+    for asset_id, kind, day in pending_price_dates(user, as_of.astimezone(SHANGHAI).date(), period):
         gaps[asset_id][kind].add(day)
     assets = (
         Asset.objects.filter(pk__in=held.keys() | gaps.keys())
@@ -215,16 +217,22 @@ def _price_targets(user: User, as_of: datetime, held: HoldingIntervals) -> Itera
                 yield target
 
 
-def sync_prices(user: User, as_of: datetime, held: HoldingIntervals) -> Batch:
+def sync_prices(
+    user: User, as_of: datetime, held: HoldingIntervals, period: SnapshotRange | None = None
+) -> Batch:
     """按共享资产和价格种类分别请求，单个来源失败时继续同步其他行情。"""
     batch = Batch()
-    for target in _price_targets(user, as_of, held):
+    for target in _price_targets(user, as_of, held, period):
+        if period:
+            batch.request(target.asset.code, target.kind, target.days)
         changed, missing = _sync_price_kind(target, as_of, held.get(target.asset.pk, []))
         batch.finish(target.asset.code, changed, missing)
     return batch
 
 
-def _outstanding_price_days(user: User, target: PriceTarget, as_of: datetime) -> set[date]:
+def _outstanding_price_days(
+    user: User, target: PriceTarget, as_of: datetime, period: SnapshotRange | None = None
+) -> set[date]:
     """Report held-day obligations and the newest due mark for each independent valuation."""
     asset, kind = target.asset, target.kind
     required = target.held_required.copy()
@@ -236,7 +244,7 @@ def _outstanding_price_days(user: User, target: PriceTarget, as_of: datetime) ->
     # is an independent failure. Other valuations may require different dates.
     covered = set()
     versions = list(asset.rules.all())
-    for day, mark in pending_price_marks(user, asset.pk, kind, extra):
+    for day, mark in pending_price_marks(user, asset.pk, kind, extra, period):
         if (mark["asset"], mark["kind"]) != (asset.pk, kind):
             continue
         candidates = {date.fromisoformat(d) for d in mark["price_days"]}
@@ -262,12 +270,16 @@ def _outstanding_price_days(user: User, target: PriceTarget, as_of: datetime) ->
 
 
 def outstanding_price_failures(
-    user: User, as_of: datetime, held: HoldingIntervals, failures: list[Failure]
+    user: User,
+    as_of: datetime,
+    held: HoldingIntervals,
+    failures: list[Failure],
+    period: SnapshotRange | None = None,
 ) -> list[Failure]:
     """After snapshot repair, retain only prices still needed for an actual valuation."""
     needed = {
         (target.asset.code, target.kind, day.isoformat())
-        for target in _price_targets(user, as_of, held)
-        for day in _outstanding_price_days(user, target, as_of)
+        for target in _price_targets(user, as_of, held, period)
+        for day in _outstanding_price_days(user, target, as_of, period)
     }
     return [f for f in failures if (f["code"], f["kind"], f["date"]) in needed]

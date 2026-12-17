@@ -6,17 +6,21 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
-from rest_framework.exceptions import APIException, ValidationError
+from django.dispatch import Signal
 
+from core.errors import ConflictError, InvalidInputError
 from transactions.domain.balances import paired_settlements
 from transactions.domain.ledger import ZERO, Ledger
 from transactions.models import Transaction
 
+# The receiver records its own work within the same transaction as the posting.
+ledger_changed = Signal()
 
-class LedgerConflict(APIException):
-    """A proposed entry conflicts with an existing ledger fact."""
 
-    status_code = 409
+def notify_ledger_change(user_id: int, since: date | None) -> None:
+    """Report the first changed cash or settlement date under the owner's lock."""
+    if since is not None:
+        ledger_changed.send(sender=Transaction, user_id=user_id, since=since)
 
 
 @dataclass
@@ -90,9 +94,11 @@ def check_share_events(
             reason = f"份额不足，可用 {prior_available} 份"
         if shortage > 0:
             if key[:3] == entry:
-                raise ValidationError({"detail": reason, "available_shares": str(prior_available)})
+                raise InvalidInputError(
+                    {"detail": reason, "available_shares": str(prior_available)}
+                )
             day, _, pk, _ = key
-            raise LedgerConflict(
+            raise ConflictError(
                 {
                     "detail": f"{day} 的流水 {pk} 将短缺 {shortage} 份，{reason}",
                     "transaction_id": str(pk),

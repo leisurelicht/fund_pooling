@@ -5,9 +5,13 @@ from typing import Any, cast
 from django.contrib.auth.models import User
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import permissions, serializers
+from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
-from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.views import APIView, exception_handler
+
+from core.errors import ConflictError, InvalidInputError, MissingRecordError
 
 
 def current_user(request: Request) -> User:
@@ -46,3 +50,16 @@ class AssetChannelFilterSerializer(serializers.Serializer[Any]):
 
     asset_code = serializers.CharField(required=False, max_length=8)
     channel_id = serializers.IntegerField(required=False, min_value=1)
+
+
+def handle_exception(exc: Exception, context: dict[str, Any]) -> Response | None:
+    """Map business failures at the HTTP boundary and retain DRF's standard error handling."""
+    if isinstance(exc, InvalidInputError):
+        exc = ValidationError(exc.detail)
+    elif isinstance(exc, ConflictError):
+        conflict = APIException(exc.detail)
+        conflict.status_code = 409
+        exc = conflict
+    elif isinstance(exc, MissingRecordError):
+        exc = NotFound(exc.detail)
+    return exception_handler(exc, context)

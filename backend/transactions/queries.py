@@ -1,46 +1,49 @@
-"""Read-only transaction filters and platform outcomes for the paginated ledger.
+"""Ledger reads for per-account posting dates, the transaction list, export and asset detail."""
 
-交易流水查询：分页筛选历史成交与待确认记录，按来源、类型、日期等维度过滤，展示平台确认结果。
-"""
-
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, NamedTuple
+from uuid import UUID
 
 from django.contrib.auth.models import User
 from django.db import models
-from rest_framework import serializers
+from django.db.models.functions import Least
 
-from core.api import AssetChannelFilterSerializer
-from core.fields import ISODateField
-from transactions.domain.applications import expected_confirm_date
 from transactions.domain.balances import replay_balances
 from transactions.domain.ledger import CENT, ZERO, load_ledger
 from transactions.models import RedemptionReceipt, Transaction, TransactionStatusChange
-from transactions.serializers import TransactionRowSerializer
 
 
-class TransactionFilters(AssetChannelFilterSerializer):
-    """Inclusive trade dates, exact book dimensions and a two-leg transfer filter."""
-
-    type = serializers.ChoiceField(choices=[*Transaction.Type.values, "transfer"], required=False)
-    # The DRF metaclass moves the query field into declared_fields before Field.__init__.
-    source = serializers.ChoiceField(choices=Transaction.Source.choices, required=False)  # type: ignore[assignment]
-    venue = serializers.ChoiceField(choices=Transaction.Venue.choices, required=False)
-    status = serializers.ChoiceField(choices=Transaction.Status.choices, required=False)
-    date_from = ISODateField(required=False)
-    date_to = ISODateField(required=False)
-    ordering = serializers.ChoiceField(
-        choices=["trade_date", "-trade_date", "amount", "-amount"], default="-trade_date"
+def first_posting_dates(through: date, *, user_id: int | None = None) -> dict[int, date]:
+    """Earliest effective cash or settlement date per book, including historical SIP debits."""
+    orders = Transaction.objects.filter(channel__user_id=models.F("user_id")).exclude(
+        status=Transaction.Status.VOIDED
     )
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        """Reject unsupported plan lookups and reversed date intervals."""
-        if "create_request_id" in self.initial_data:
-            raise serializers.ValidationError({"create_request_id": "该筛选仅用于定投计划"})
-        if attrs.get("date_from", date.min) > attrs.get("date_to", date.max):
-            raise serializers.ValidationError({"date_to": "结束日期不能早于开始日期"})
-        return attrs
+    if user_id is not None:
+        orders = orders.filter(user_id=user_id)
+    # Mirror ledger.first_posting_date in one grouped query. A redemption reservation
+    # changes no value, but a deferred order may already have a settled child receipt.
+    posting = models.Case(
+        models.When(
+            type=Transaction.Type.SELL,
+            venue=Transaction.Venue.OTC,
+            then="receipts__confirm_date",
+        ),
+        models.When(
+            type=Transaction.Type.BUY,
+            venue=Transaction.Venue.OTC,
+            status=Transaction.Status.CONFIRMED,
+            then=Least("trade_date", "confirm_date"),
+        ),
+        models.When(
+            models.Q(type=Transaction.Type.BUY) | models.Q(status=Transaction.Status.CONFIRMED),
+            then="trade_date",
+        ),
+        output_field=models.DateField(),
+    )
+    starts = orders.values("user_id").annotate(first=models.Min(posting)).filter(first__lte=through)
+    return dict(starts.values_list("user_id", "first"))
 
 
 def transaction_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
@@ -75,87 +78,67 @@ def transaction_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
     )
 
 
-def confirmed_units(tx: Transaction) -> Decimal:
-    """Each OTC execution contributes exactly the units on its receipt."""
-    return sum((fill.shares for fill in tx.receipts.all()), ZERO)
-
-
-def cancelled_units(tx: Transaction) -> Decimal:
-    """A platform cancellation can accompany the last fill or close deferred units later."""
-    cancellation = getattr(tx, "remainder_cancellation", None)
-    if cancellation:
-        return cancellation.released_shares
-    if any(fill.remainder == RedemptionReceipt.Remainder.CANCEL for fill in tx.receipts.all()):
-        return (tx.shares or ZERO) - confirmed_units(tx)
-    return ZERO
-
-
-class TransactionListRowSerializer(TransactionRowSerializer):
-    """Original application with the amounts and outstanding units visible on a platform receipt."""
-
-    realized_gain = serializers.SerializerMethodField()
-    refund_amount = serializers.DecimalField(18, 2, read_only=True, allow_null=True)
-    transfer_cost = serializers.SerializerMethodField()
-    confirmed_shares = serializers.SerializerMethodField()
-    cancelled_shares = serializers.SerializerMethodField()
-    remaining_shares = serializers.SerializerMethodField()
-    restorable_void_id = serializers.IntegerField(allow_null=True, read_only=True)
-
-    class Meta(TransactionRowSerializer.Meta):
-        """List-only accounting projections; create and asset-detail contracts stay independent."""
-
-        fields = [
-            *TransactionRowSerializer.Meta.fields,
-            "refund_amount",
-            "transfer_cost",
-            "confirmed_shares",
-            "cancelled_shares",
-            "remaining_shares",
-            "restorable_void_id",
-        ]
-
-    def get_transfer_cost(self, obj: Transaction) -> str | None:
-        """Show the replayed carry alongside the amount and FX originally booked on each leg."""
-        if not obj.transfer_group or obj.status != Transaction.Status.CONFIRMED:
-            return None
-        key = (obj.user_id, obj.asset_id)
-        cache = cast(dict[str, Any], self.context).setdefault("transfer_amounts", {})
-        if key not in cache:
-            cache[key] = {}
-            replay_balances(
-                load_ledger(obj.user, date.max, asset=obj.asset), transfer_amounts=cache[key]
-            )
-        amount = cache[key][obj.transfer_group]
-        return str(amount.quantize(CENT))
-
-    def get_realized_gain(self, obj: Transaction) -> str | None:
-        """Only an opening position carries historical realized gains in CNY."""
-        return (
-            str(obj.realized_gain)
-            if obj.type == "opening_balance" and obj.realized_gain is not None
-            else None
+def status_history(order: Transaction) -> models.QuerySet[TransactionStatusChange]:
+    """Expose only replacements in the owner's ledger, ordered by actual operation."""
+    return order.status_changes.annotate(
+        visible_replacement=models.Case(
+            models.When(replacement__user_id=order.user_id, then="replacement_id")
         )
+    ).order_by("occurred_at", "pk")
 
-    def get_expected_confirm_date(self, obj: Transaction) -> date | None:
-        """Use this page's prefetched product notices for pending subscriptions."""
-        if obj.type == "buy" and obj.venue == "otc" and obj.status == "pending":
-            return expected_confirm_date(
-                obj.asset, obj.effective_application_date, list(obj.asset.rules.all())
-            )
+
+def transfer_partner(order: Transaction) -> Transaction | None:
+    """Find the other leg independently of pagination and list filters."""
+    if not order.transfer_group:
         return None
+    return Transaction.objects.exclude(pk=order.pk).get(
+        user_id=order.user_id, transfer_group=order.transfer_group
+    )
 
-    def get_confirmed_shares(self, obj: Transaction) -> str | None:
-        """Settled redemption units, including zero for a wholly failed application."""
-        return f"{confirmed_units(obj):.4f}" if obj.type == "sell" and obj.venue == "otc" else None
 
-    def get_cancelled_shares(self, obj: Transaction) -> str | None:
-        """Unfilled redemption units cancelled by the platform."""
-        return f"{cancelled_units(obj):.4f}" if obj.type == "sell" and obj.venue == "otc" else None
+class RedemptionUnits(NamedTuple):
+    """Settled, cancelled and still reserved units on a single application."""
 
-    def get_remaining_shares(self, obj: Transaction) -> str | None:
-        """Units still reserved by an outstanding OTC redemption."""
-        if obj.type != "sell" or obj.venue != "otc":
+    confirmed: Decimal
+    cancelled: Decimal
+    remaining: Decimal
+
+
+@dataclass
+class TransactionFigures:
+    """Per-response projections, shared across rows and the two sides of a transfer."""
+
+    transfers: dict[tuple[int, int], dict[UUID, Decimal]] = field(default_factory=dict)
+    redemptions: dict[int, RedemptionUnits] = field(default_factory=dict)
+
+    def transfer_cost(self, order: Transaction) -> Decimal | None:
+        """Replay unrounded costs once per book and asset, using the full current history."""
+        if not order.transfer_group or order.status != Transaction.Status.CONFIRMED:
             return None
-        if obj.status != "pending":
-            return "0.0000"
-        return f"{(obj.shares or ZERO) - confirmed_units(obj) - cancelled_units(obj):.4f}"
+        key = (order.user_id, order.asset_id)
+        if key not in self.transfers:
+            amounts: dict[UUID, Decimal] = {}
+            replay_balances(
+                load_ledger(order.user, date.max, asset=order.asset), transfer_amounts=amounts
+            )
+            self.transfers[key] = amounts
+        return self.transfers[key][order.transfer_group].quantize(CENT)
+
+    def redemption_units(self, order: Transaction) -> RedemptionUnits | None:
+        """Handle both a cancellation on the last fill and a later independent release."""
+        if order.type != Transaction.Type.SELL or order.venue != Transaction.Venue.OTC:
+            return None
+        if order.pk not in self.redemptions:
+            fills = list(order.receipts.all())
+            confirmed = sum((fill.shares for fill in fills), ZERO)
+            cancelled = ZERO
+            cancellation = getattr(order, "remainder_cancellation", None)
+            if cancellation:
+                cancelled = cancellation.released_shares
+            elif any(fill.remainder == RedemptionReceipt.Remainder.CANCEL for fill in fills):
+                cancelled = (order.shares or ZERO) - confirmed
+            remaining = ZERO
+            if order.status == Transaction.Status.PENDING:
+                remaining = (order.shares or ZERO) - confirmed - cancelled
+            self.redemptions[order.pk] = RedemptionUnits(confirmed, cancelled, remaining)
+        return self.redemptions[order.pk]

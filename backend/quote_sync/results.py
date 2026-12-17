@@ -41,6 +41,11 @@ class Batch:
 
     updated: set[str] = field(default_factory=set)
     failures: list[Failure] = field(default_factory=list)
+    requested: set[tuple[str, str, str]] = field(default_factory=set)
+
+    def request(self, code: str, kind: str, days: set[date]) -> None:
+        """Track exactly which previous errors a targeted retry may replace."""
+        self.requested.update((code, kind, d.isoformat()) for d in days)
 
     def finish(self, code: str, changed: int, failures: list[Failure]) -> None:
         """A no-op advances neither the counts nor the source's last-success timestamp."""

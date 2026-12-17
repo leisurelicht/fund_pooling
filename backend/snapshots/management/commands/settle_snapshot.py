@@ -18,7 +18,7 @@
 ``daily_gain`` 置空并写入 ``daily_gain_reason``，快照本身照常落库——否则次日会拿
 不连续的基准去差分。
 
-定时任务传 --sync，先获取账本需要的到期行情。手工补算默认使用库内价格。
+定时任务传 --sync，先获取账本需要的到期行情。单日历史补算先用库内价格，提交后再补缺少的行情。
 """
 
 from __future__ import annotations
@@ -28,11 +28,13 @@ from typing import Any
 
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db import transaction
 from django.utils import timezone
 
 from market_data.calendar import SHANGHAI
 from portfolio.domain.valuation import settlement_cutoff
 from quote_sync.services import sync_quotes
+from snapshots.rebuilds import queue_day_quotes
 from snapshots.settlement import settle_day
 
 
@@ -87,7 +89,12 @@ class Command(BaseCommand):
                         as_of=min(timezone.now(), settlement_cutoff(target_date)),
                         manual=False,
                     )
-                created = self._settle_user(user, target_date, force=force)
+                created = self._settle_user(
+                    user,
+                    target_date,
+                    force=force,
+                    recover_quotes=target_date < today and not options["sync"],
+                )
             except Exception as exc:  # noqa: BLE001 — 单个用户失败不能拖垮整批
                 self.stderr.write(self.style.ERROR(f"  {user.username} 结算失败：{exc}"))
                 failed += 1
@@ -108,8 +115,13 @@ class Command(BaseCommand):
     # 单个用户
     # ------------------------------------------------------------------
 
-    def _settle_user(self, user: User, day: dt.date, *, force: bool) -> bool:
+    @transaction.atomic
+    def _settle_user(
+        self, user: User, day: dt.date, *, force: bool, recover_quotes: bool = False
+    ) -> bool:
         """结算一个用户，返回是否写入（False 表示跳过）。"""
         written = settle_day(user, day, force=force)
+        if written and recover_quotes:
+            queue_day_quotes(user, day)
         self.stdout.write(f"  {user.username} {day} {'已写入' if written else '已有快照，跳过'}")
         return written

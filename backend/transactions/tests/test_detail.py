@@ -5,6 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 from threading import Barrier
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
@@ -16,6 +17,7 @@ from rest_framework.test import APIClient
 from market_data.models import AssetPrice
 from sips.models import SIPPlan
 from snapshots.models import DailySnapshot
+from snapshots.rebuilds import run_rebuild
 from snapshots.settlement import settle_day
 from transactions.domain.ledger import load_ledger
 from transactions.models import Transaction
@@ -153,6 +155,9 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
 
     def test_sip_corrects_only_this_payment_and_rebuilds_from_debit_date(self) -> None:
         """Correct 500 to 300 in place; verify both settled accounting and the following period."""
+        through = self.enterContext(
+            patch("snapshots.ranges.rebuild_through", return_value=self.mon)
+        )
         plan = SIPPlan.objects.create(
             user=self.user,
             asset=self.asset,
@@ -232,18 +237,14 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(snap.in_transit, 500)
         interval = {"from_date": str(self.mon), "to_date": str(self.mon)}
         self.assertEqual(updated["recalculate_ranges"], [interval])
-        self.assertEqual(
-            self.client.post(
-                reverse("snapshots:recalculate"), interval, content_type="application/json"
-            ).status_code,
-            200,
-        )
+        run_rebuild(self.user.pk)
         snap.refresh_from_db()
         self.assertEqual((snap.net_inflow, snap.in_transit), (300, 300))
+        through.return_value = self.tue
         confirmed = self.post(order, shares="29.8", nav=10, confirm_date=self.tue).json()
         self.assertEqual(confirmed["confirmed_amount"], "300.00")
         self.assertEqual(load_ledger(self.user, self.tue).in_transit, 0)
-        settle_day(self.user, self.tue)
+        run_rebuild(self.user.pk)
         self.assertEqual(
             DailySnapshot.objects.get(user=self.user, date=self.tue).remaining_cost, 1300
         )
@@ -288,10 +289,9 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
                     self.assertEqual(posted["shares"], "60.0000")
                     self.assertEqual(self.holdings(self.tue)[:2], (100, 100))
 
-    def test_delete_receipt_suggests_only_affected_snapshots_and_recalculation_is_manual(
-        self,
-    ) -> None:
+    def test_delete_receipt_and_automatic_rebuild_cover_the_same_history(self) -> None:
         """Opt in to the actual deletion receipt; 204 remains the default for existing clients."""
+        self.enterContext(patch("snapshots.ranges.rebuild_through", return_value=self.wed))
         self.order("buy", amount=300, trade_date=self.tue)
         manual = self.order("buy", amount=250, trade_date=self.tue)
         for day in (self.mon, self.tue, self.wed):
@@ -309,12 +309,7 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
         )
         snap = DailySnapshot.objects.get(user=self.user, date=self.tue)
         self.assertEqual((snap.in_transit, load_ledger(self.user, self.tue).in_transit), (550, 300))
-        self.assertEqual(
-            self.client.post(
-                reverse("snapshots:recalculate"), interval, content_type="application/json"
-            ).status_code,
-            200,
-        )
+        run_rebuild(self.user.pk)
         snap.refresh_from_db()
         self.assertEqual((snap.in_transit, snap.net_inflow), (300, 300))
         for order in (

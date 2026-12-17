@@ -6,23 +6,7 @@ from rest_framework import serializers
 
 from market_data.serializers.assets import AssetSerializer, PriceSerializer
 from portfolio.serializers import TWO_DECIMAL_PERCENT_PATTERN, PositionSerializer
-from transactions.queries import TransactionListRowSerializer
-from transactions.serializers import TransactionRowSerializer
-
-
-class RecentTransactionSerializer(TransactionListRowSerializer):
-    """Show the same settlement amounts, units and partial outcomes as the ledger."""
-
-    class Meta(TransactionListRowSerializer.Meta):
-        """Exclude list-specific actions and the additional transfer-cost replay."""
-
-        fields = [
-            *TransactionRowSerializer.Meta.fields,
-            "confirmed_shares",
-            "remaining_shares",
-            "cancelled_shares",
-            "refund_amount",
-        ]
+from transactions.serializers.listing import RecentTransactionSerializer
 
 
 class AssetPriceGroupsSerializer(serializers.Serializer[Any]):

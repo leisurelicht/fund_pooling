@@ -164,6 +164,13 @@ class Ledger:
                 self.transfer_fee += fee
 
 
+def first_posting_date(order: Transaction) -> date | None:
+    """First cash or settlement effect of an order, independent of share reservations."""
+    if order.type == Transaction.Type.SELL and order.venue == Transaction.Venue.OTC:
+        return min((fill.confirm_date for fill in order.receipts.all()), default=None)
+    return order.share_history_start
+
+
 def load_ledger(user: User, day: date, *, asset: Asset | None = None) -> Ledger:
     """Replay non-void applications and settled receipts through day, in accounting order."""
     ledger = Ledger(day)

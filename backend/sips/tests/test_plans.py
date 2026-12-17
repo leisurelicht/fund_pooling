@@ -16,6 +16,9 @@ from django.utils import timezone
 from channels.models import UserChannel
 from market_data.models import Asset, AssetRule
 from sips.models import SIPPlan
+from sips.queries import usd_rate_dates
+from sips.services.quota import quota_full
+from sips.services.scheduler import generate
 from transactions.domain.applications import expected_confirm_date
 from transactions.domain.ledger import load_ledger
 from transactions.models import Transaction, TransactionStatusChange
@@ -320,6 +323,63 @@ class SIPPlanListTests(TestCase):
                 self.client.get(self.url, {"channel_id": archive.pk}).json()["due_plan_count"], 1
             )
 
+    def test_only_actual_deductions_block_scheduled_and_manual_bookings(self) -> None:
+        """普通流水即使有计划外键，也不应占用执行日或名额。"""
+        day = date(2026, 11, 16)
+        for automatic in (True, False):
+            with self.subTest(automatic=automatic):
+                plan = self.plan(end_type="by_count", end_count=1)
+                self.order(plan, day, "pending", source="manual")
+                row = next(r for r in self.rows(str(day)) if r["id"] == plan.pk)
+                self.assertEqual(row["next_deduction_date"], str(day))
+                payload = dict(
+                    asset_code=plan.asset.code,
+                    channel_id=plan.channel_id,
+                    sip_plan_id=plan.pk,
+                    venue="otc",
+                    type="buy",
+                    trade_date=str(day),
+                    amount=500,
+                )
+                if automatic:
+                    self.assertEqual(generate(self.user.pk, plan.pk, day), "created")
+                else:
+                    result = self.client.post(
+                        reverse("transactions:list"), payload, content_type="application/json"
+                    )
+                    self.assertEqual(result.status_code, 201, result.content)
+                actual = plan.transactions.get(source="sip")
+                self.assertEqual(actual.installment_slot.plan, plan)
+                self.assertEqual(generate(self.user.pk, plan.pk, day), "skipped")
+                duplicate = self.client.post(
+                    reverse("transactions:list"), payload, content_type="application/json"
+                )
+                self.assertEqual(duplicate.status_code, 409)
+                self.assertEqual(duplicate.json()["transaction_id"], str(actual.pk))
+
+    def test_only_matching_debit_resolves_missing_rate_and_occupies_plan(self) -> None:
+        """备汇、进度和执行日必须按同一计划的真实渠道、资产和实扣来源核对。"""
+        self.asset.currency = "USD"
+        self.asset.save()
+        plan = self.plan(end_type="by_count", end_count=1)
+        day = plan.start_date
+        plan.fx_skips.create(scheduled=day, execution=day, amount=plan.amount)
+        today = day + timedelta(days=1)
+        self.order(plan, day, "pending", source="manual")
+        self.assertEqual(usd_rate_dates(self.user, today), {day, today})
+        self.order(
+            plan, day, "pending", channel=UserChannel.objects.create(user=self.user, name="其他")
+        )
+        self.order(plan, day, "pending", asset=Asset.objects.create(code="OTHER", name="其他产品"))
+        row = self.rows(str(day))[0]
+        self.assertEqual(row["pending_count"], 0)
+        self.assertFalse(quota_full(plan))
+        self.assertEqual(usd_rate_dates(self.user, today), {day, today})
+        self.order(plan, day, "pending")
+        self.assertEqual(usd_rate_dates(self.user, today), {today})
+        self.assertTrue(quota_full(plan))
+        self.assertEqual(self.rows(str(day))[0]["pending_count"], 1)
+
     def test_partial_and_full_over_target_and_failed_voided_deduplication(self) -> None:
         """全额和部分确认均计含费确认原币；失败及作废释放名额但不在原日重扣。"""
         self.asset.currency = "USD"
@@ -435,6 +495,31 @@ class SIPPlanListTests(TestCase):
         self.assertEqual(rows[daily.pk]["next_deduction_date"], "2026-11-30")
         later = {r["id"]: r for r in self.rows("2026-12-03")}
         self.assertFalse(later[fixed.pk]["show_last_skip"])
+
+    def test_latest_skip_tracks_holidays_missing_rates_and_recovered_debits(self) -> None:
+        """休市和缺汇取最近的原期，补扣后重新展示仍未解决的上次跳过。"""
+        self.asset.market = "US"
+        self.asset.currency = "USD"
+        self.asset.save()
+        plan = self.plan(deduction_day=4, on_non_trading="skip")
+        previous = date(2026, 11, 19)
+        today = date(2026, 12, 3)
+        plan.fx_skips.create(scheduled=previous, execution=previous, amount=plan.amount)
+        holiday = self.rows("2026-11-26")[0]
+        self.assertEqual(holiday["last_skip_reason"], "overseas_holiday")
+        self.assertEqual(holiday["next_deduction_date"], str(today))
+
+        plan.fx_skips.create(scheduled=today, execution=today, amount=plan.amount)
+        missed = self.rows(str(today))[0]
+        self.assertEqual(missed["last_skip_reason"], "fx_unavailable")
+        self.assertEqual(missed["last_skip_scheduled_date"], str(today))
+        self.assertEqual(missed["next_deduction_date"], "2026-12-10")
+
+        self.order(plan, today, "pending")
+        recovered = self.rows(str(today))[0]
+        self.assertEqual(recovered["last_skip_reason"], "overseas_holiday")
+        self.assertEqual(recovered["last_skip_scheduled_date"], "2026-11-26")
+        self.assertEqual(recovered["next_deduction_date"], "2026-12-10")
 
     def test_resume_preserves_biweekly_anchor_excludes_pending_postponement(self) -> None:
         """起始周的扣款日早于起始日则等到隔周。恢复当天和之前的原期均排除。"""
@@ -671,7 +756,7 @@ class SIPPlanListTests(TestCase):
         for plan in (full, free):
             self.order(plan, date(2026, 11, 19), "pending")
         SIPPlan.objects.update(end_type="unlimited", end_count=None)
-        with patch("sips.schedule.timezone.localdate", return_value=date(2026, 12, 12)):
+        with patch("sips.domain.schedule.timezone.localdate", return_value=date(2026, 12, 12)):
             rows = {r["id"]: r for r in self.rows("2026-12-12")}
         self.assertIsNone(rows[full.pk]["last_skip_reason"])
         self.assertEqual(rows[free.pk]["last_skip_scheduled_date"], "2026-11-26")
@@ -689,7 +774,7 @@ class SIPPlanListTests(TestCase):
         SIPPlan.objects.filter(pk__in=[eligible.pk, full.pk]).update(end_count=3)
         SIPPlan.objects.filter(pk=shrunk.pk).update(end_count=1)
         SIPPlan.objects.filter(pk=reanchored.pk).update(deduction_day=4)
-        with patch("sips.schedule.timezone.localdate", return_value=date(2026, 11, 27)):
+        with patch("sips.domain.schedule.timezone.localdate", return_value=date(2026, 11, 27)):
             rows = {r["id"]: r for r in self.rows("2026-11-27")}
         self.assertEqual(rows[eligible.pk]["next_deduction_date"], "2026-11-27")
         self.assertEqual(rows[full.pk]["next_deduction_date"], "2026-12-03")
@@ -714,7 +799,7 @@ class SIPPlanListTests(TestCase):
         )
         SIPPlan.objects.filter(pk=plan.pk).update(end_count=3)
         SIPPlan.objects.filter(pk=plan.pk).update(end_type="by_date", end_date=day)
-        with patch("sips.schedule.timezone.localdate", return_value=day):
+        with patch("sips.domain.schedule.timezone.localdate", return_value=day):
             for viewing in [day, day + timedelta(days=1)]:
                 after = self.rows(viewing.isoformat())[0]
                 self.assertEqual(
@@ -744,7 +829,7 @@ class SIPPlanListTests(TestCase):
         SIPPlan.objects.filter(pk=once_full.pk).update(end_count=3)
         SIPPlan.objects.filter(pk=prior_friday.pk).update(deduction_day=6)
         SIPPlan.objects.filter(pk=paused.pk).update(status="paused")
-        with patch("sips.schedule.timezone.localdate", return_value=stamp):
+        with patch("sips.domain.schedule.timezone.localdate", return_value=stamp):
             for viewing in (stamp, stamp + timedelta(days=1)):
                 rows = self.rows(viewing.isoformat())
                 self.assertEqual(
@@ -769,7 +854,7 @@ class SIPPlanListTests(TestCase):
             self.order(plan, date(2026, 11, 12), "pending")
         SIPPlan.objects.filter(pk=was_full.pk).update(end_count=2)
         SIPPlan.objects.filter(pk=had_room.pk).update(end_count=3)
-        with patch("sips.schedule.timezone.localdate", return_value=saturday):
+        with patch("sips.domain.schedule.timezone.localdate", return_value=saturday):
             for days_later in range(3):
                 rows = {
                     r["id"]: r

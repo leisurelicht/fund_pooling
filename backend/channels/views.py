@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from django.db import models, transaction
+from django.db import models
 from django.db.models.functions import Coalesce, NullIf
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import generics, permissions, serializers, status
@@ -10,7 +10,7 @@ from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from accounts.locks import lock_user
+from accounts.locks import locked_book
 from channels.models import Channel, UserChannel
 from channels.serializers import (
     ChannelSerializer,
@@ -99,21 +99,20 @@ class ChannelListCreateView(UserChannelView, generics.ListCreateAPIView[UserChan
         title = Coalesce(NullIf("name", models.Value("")), "preset__name")
         return qs.order_by("-is_default", title, "pk")
 
-    @transaction.atomic
     def perform_create(self, serializer: UserChannelWriteSerializer) -> None:  # type: ignore[override]
         """先锁账本再检查重复，首次添加也能按用户串行决定默认渠道。"""
-        user = lock_user(current_user(self.request).pk)
-        if preset_id := serializer.validated_data.get("preset_id"):
-            if not Channel.objects.select_for_update().filter(pk=preset_id).exists():
-                raise serializers.ValidationError({"preset_id": "预置渠道不存在，请刷新后重试"})
-            previous = UserChannel.objects.filter(user=user, preset_id=preset_id).first()
-            if previous:
-                raise PresetAlreadyAdded(
-                    "该渠道已归档，请恢复原渠道" if previous.is_archived else "已添加该预置渠道"
-                )
-        channel = serializer.save(user=user, is_default=False)
-        if promote_default(user) == channel:
-            channel.is_default = True
+        with locked_book(current_user(self.request).pk) as user:
+            if preset_id := serializer.validated_data.get("preset_id"):
+                if not Channel.objects.select_for_update().filter(pk=preset_id).exists():
+                    raise serializers.ValidationError({"preset_id": "预置渠道不存在，请刷新后重试"})
+                previous = UserChannel.objects.filter(user=user, preset_id=preset_id).first()
+                if previous:
+                    raise PresetAlreadyAdded(
+                        "该渠道已归档，请恢复原渠道" if previous.is_archived else "已添加该预置渠道"
+                    )
+            channel = serializer.save(user=user, is_default=False)
+            if promote_default(user) == channel:
+                channel.is_default = True
 
 
 @extend_schema_view(
@@ -124,17 +123,15 @@ class ChannelListCreateView(UserChannelView, generics.ListCreateAPIView[UserChan
 class ChannelDetailView(UserChannelView, generics.RetrieveUpdateDestroyAPIView[UserChannel]):
     """按个人渠道 ID 修改别名、私有信息、默认及归档状态，或删除未使用的渠道。"""
 
-    @transaction.atomic
     def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """与记账共用用户锁，先锁再读，避免旧状态覆盖并发修改。"""
-        lock_user(current_user(request).pk)
-        return super().update(request, *args, **kwargs)
+        with locked_book(current_user(request).pk):
+            return super().update(request, *args, **kwargs)
 
-    @transaction.atomic
     def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """在用户锁内检查引用并删除。"""
-        lock_user(current_user(request).pk)
-        return super().destroy(request, *args, **kwargs)
+        with locked_book(current_user(request).pk):
+            return super().destroy(request, *args, **kwargs)
 
     def perform_update(self, serializer: UserChannelWriteSerializer) -> None:  # type: ignore[override]
         """切换默认前释放原默认标记，归档后补齐可用默认渠道。"""

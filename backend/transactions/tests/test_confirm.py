@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from threading import Barrier
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
@@ -30,6 +31,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
 
     def test_buy_partial_and_full_with_required_inputs_and_range(self) -> None:
         """The debit stays in transit until the platform date and only accepted cost is invested."""
+        self.enterContext(patch("snapshots.ranges.rebuild_through", return_value=self.fri))
         order = self.order("buy", amount=500)
         for day in (self.mon, self.tue, self.wed, self.thu, self.fri):
             AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=10)
@@ -42,13 +44,13 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
             shares="29.5",
             nav="10",
         )
-        for patch in (
+        for invalid in (
             {"confirm_date": str(self.mon)},
             {"confirmed_amount": "501"},
             {"fee": "300"},
             {"confirm_date": "2099-01-01"},
         ):
-            self.assertEqual(self.post(order, **(data | patch)).status_code, 400)
+            self.assertEqual(self.post(order, **(data | invalid)).status_code, 400)
         for field in ("nav", "shares"):
             response = self.post(order, **{k: v for k, v in data.items() if k != field})
             self.assertIn(field, response.json())
@@ -344,6 +346,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
 
     def test_verified_t_before_debit_and_explicit_clear(self) -> None:
         """Date each share, cash and refund on the platform day even if the debit posts later."""
+        self.enterContext(patch("snapshots.ranges.rebuild_through", return_value=self.wed))
         order = self.order("buy", amount=500, trade_date=self.wed)
         for day in (self.mon, self.tue, self.wed):
             AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=10)

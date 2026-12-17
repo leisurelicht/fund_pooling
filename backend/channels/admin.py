@@ -1,10 +1,10 @@
 from typing import Any
 
 from django.contrib import admin
-from django.db import models, transaction
+from django.db import models
 from django.http import Http404, HttpRequest
 
-from accounts.locks import lock_user
+from accounts.locks import locked_book, locked_book_selection
 from channels.models import Channel, UserChannel
 from channels.services import promote_default
 
@@ -48,38 +48,34 @@ class UserChannelAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
             return ()
         return ("user", "preset", "type") if obj.preset_id else ("user", "preset")
 
-    @transaction.atomic
     def save_model(self, request: HttpRequest, obj: UserChannel, form: Any, change: bool) -> None:
         """与 API 共用用户锁，防止旧表单覆盖并发的归档与默认变更。"""
-        user = lock_user(obj.user_id)
-        if change:
-            current = UserChannel.objects.filter(user=user, pk=obj.pk).first()
-            if current is None:
-                raise Http404
-            for field in ("is_default", "is_archived"):
-                if field not in form.changed_data:
-                    setattr(obj, field, getattr(current, field))
-        if obj.is_archived:
-            obj.is_default = False
-        if obj.is_default:
-            UserChannel.objects.filter(user=user, is_default=True).exclude(pk=obj.pk).update(
-                is_default=False
-            )
-        super().save_model(request, obj, form, change)
-        promote_default(user)
+        with locked_book(obj.user_id) as user:
+            if change:
+                current = UserChannel.objects.filter(user=user, pk=obj.pk).first()
+                if current is None:
+                    raise Http404
+                for field in ("is_default", "is_archived"):
+                    if field not in form.changed_data:
+                        setattr(obj, field, getattr(current, field))
+            if obj.is_archived:
+                obj.is_default = False
+            if obj.is_default:
+                UserChannel.objects.filter(user=user, is_default=True).exclude(pk=obj.pk).update(
+                    is_default=False
+                )
+            super().save_model(request, obj, form, change)
+            promote_default(user)
 
-    @transaction.atomic
     def delete_model(self, request: HttpRequest, obj: UserChannel) -> None:
         """删除后为同一用户补齐默认渠道。"""
-        user = lock_user(obj.user_id)
-        super().delete_model(request, obj)
-        promote_default(user)
-
-    @transaction.atomic
-    def delete_queryset(self, request: HttpRequest, queryset: models.QuerySet[UserChannel]) -> None:
-        """批量删除按用户主键顺序加锁，限定为已锁定账本的选中记录。"""
-        rows = list(queryset.values_list("pk", "user_id"))
-        users = [lock_user(pk) for pk in sorted({owner for _, owner in rows})]
-        super().delete_queryset(request, queryset.filter(pk__in=[pk for pk, _ in rows]))
-        for user in users:
+        with locked_book(obj.user_id) as user:
+            super().delete_model(request, obj)
             promote_default(user)
+
+    def delete_queryset(self, request: HttpRequest, queryset: models.QuerySet[UserChannel]) -> None:
+        """批量删除后为每个受影响的账本补齐默认渠道。"""
+        with locked_book_selection(queryset) as (selected, users):
+            super().delete_queryset(request, selected)
+            for user in users:
+                promote_default(user)

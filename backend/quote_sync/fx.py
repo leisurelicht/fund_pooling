@@ -11,17 +11,26 @@ from market_data.providers import sources
 from market_data.services.quotes import store_quotes
 from portfolio.domain.exposure import HoldingIntervals
 from quote_sync.results import Batch, failure
-from sips.deductions import usd_rate_dates
-from snapshots.quote_gaps import pending_fx_dates
+from sips.queries import usd_rate_dates
+from snapshots.quote_gaps import SnapshotRange, pending_fx_dates
 
 
-def fx_days(user: User, held: HoldingIntervals, as_of: datetime, *, manual: bool) -> set[date]:
+def fx_days(
+    user: User,
+    held: HoldingIntervals,
+    as_of: datetime,
+    *,
+    manual: bool,
+    period: SnapshotRange | None = None,
+) -> set[date]:
     """合并美元持仓、定投备汇和待修复快照的需求，手动同步还请求最新汇率。"""
     latest = sources.latest_ecb_day(as_of)
     today = as_of.astimezone(SHANGHAI).date()
-    required = usd_rate_dates(user, today) | pending_fx_dates(user, today, "USD", "CNY")
+    required = pending_fx_dates(user, today, "USD", "CNY", period)
+    if period is None:
+        required.update(usd_rate_dates(user, today))
     days = {min(sources.ecb_reference_day(day), latest) for day in required}
-    if manual:
+    if manual and period is None:
         days.add(latest)
     for pk in Asset.objects.filter(pk__in=held, currency="USD").values_list("pk", flat=True):
         for start, end in held[pk]:
@@ -44,6 +53,7 @@ def sync_fx(days: set[date]) -> Batch:
     batch = Batch()
     if not days:
         return batch
+    batch.request("USD/CNY", "fx", days)
     try:
         marks = sources.usd_cny_rates(days)
         written = store_quotes(

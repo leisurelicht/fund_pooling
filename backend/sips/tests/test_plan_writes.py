@@ -197,6 +197,33 @@ class PlanWriteTests(TestCase):
             self.client.get(self.url, query | {"locate": 99999}).json(),
         )
 
+    def test_stale_companion_fields_and_status_replay(self) -> None:
+        """An edit using the old frequency receives a version conflict before date validation."""
+        row = self.create(frequency="monthly", deduction_day=25)
+        url = reverse("sips:plan-update", args=[row["id"]])
+        headers = {"X-SIP-Plan-Version": row["version"]}
+        changed = self.client.patch(
+            url,
+            {"frequency": "weekly", "deduction_day": 3},
+            headers=headers,
+            content_type="application/json",
+        )
+        self.assertEqual(changed.status_code, 200)
+        stale = self.client.patch(
+            url, {"deduction_day": 24}, headers=headers, content_type="application/json"
+        )
+        self.assertEqual(stale.status_code, 409)
+        headers["X-SIP-Plan-Version"] = changed.json()["version"]
+        paused, retry = [
+            self.client.patch(
+                url, {"status": "paused"}, headers=headers, content_type="application/json"
+            )
+            for _ in range(2)
+        ]
+        self.assertEqual((paused.status_code, retry.status_code), (200, 200))
+        self.assertEqual(retry.json(), paused.json())
+        self.assertEqual(paused.json()["deduction_day"], 3)
+
     def test_daily_normalization_and_distinct_creation_intents(self) -> None:
         """Replay the original intent after edits/archival, allowing intentional duplicate plans."""
         data = self.base | {"frequency": "daily", "deduction_day": "unused", "on_non_trading": None}

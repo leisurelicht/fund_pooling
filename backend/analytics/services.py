@@ -70,7 +70,7 @@ def performance(user: User, period: str, *, today: date) -> Performance:
     previous = None
     for snap in history:
         point = _point(snap)
-        if start is None or snap.date >= start:
+        if not snap.baseline_only and (start is None or snap.date >= start):
             points.append(point)
             # 快照的涨跌可能跨越多日甚至跨月，不能归到最后一天。
             if (

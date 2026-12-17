@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import DataError
-from django.test import TestCase
+from django.db import DataError, connection
+from django.test import TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -21,12 +21,12 @@ from portfolio.domain.position import calculate_positions
 from quote_sync.models import QuoteSyncState
 from quote_sync.services import sync_quotes
 from sips.models import SIPPlan
-from snapshots.models import DailySnapshot
+from snapshots.models import DailySnapshot, SnapshotRebuild
 from snapshots.settlement import settle_day
 from transactions.models import Transaction
 
 
-class PlanValuationTests(TestCase):
+class PlanValuationTests(TransactionTestCase):
     """交易保留扣款时汇率，日结与当前持仓使用估值日的行情。"""
 
     friday = date(2026, 11, 13)
@@ -53,6 +53,7 @@ class PlanValuationTests(TestCase):
 
     def test_first_debit_and_snapshot_backfill(self) -> None:
         """周五备汇，周一扣款，周二确认后补齐净值和估值汇率，重试不重复写入。"""
+        self.enterContext(patch("snapshots.ranges.rebuild_through", return_value=self.tuesday))
         with (
             patch.object(sources, "fund_prices") as prices,
             patch.object(sources, "usd_cny_rates", return_value={self.friday: Decimal(7)}) as fx,
@@ -65,7 +66,6 @@ class PlanValuationTests(TestCase):
         order = self.plan.transactions.get()
         self.assertEqual((order.status, order.fx_rate), (Transaction.Status.PENDING, 7))
         self.assertEqual(holding_intervals(self.user, self.monday), {})
-        settle_day(self.user, self.monday)
         confirmed = self.client.post(
             reverse("transactions:confirm", args=[order.pk]),
             {"shares": "10", "nav": "10", "confirm_date": str(self.tuesday)},
@@ -76,28 +76,30 @@ class PlanValuationTests(TestCase):
             holding_intervals(self.user, self.tuesday),
             {self.asset.pk: [(self.tuesday, self.tuesday)]},
         )
-        settle_day(self.user, self.tuesday)
-        snap = DailySnapshot.objects.get(user=self.user, date=self.tuesday)
-        self.assertTrue(snap.price_dependencies.exists())
-        self.assertTrue(snap.fx_dependencies.exists())
+        self.assertFalse(self.user.snapshots.filter(date__gte=self.monday).exists())
+
+        def get_prices(asset: Asset, kind: str, days: set[date]) -> dict[date, Decimal]:
+            self.assertFalse(connection.in_atomic_block)
+            self.assertEqual((asset, kind), (self.asset, "nav"))
+            self.assertIn(self.tuesday, days)
+            snap = DailySnapshot.objects.get(user=self.user, date=self.tuesday)
+            self.assertTrue(snap.price_dependencies.exists())
+            self.assertTrue(snap.fx_dependencies.exists())
+            return {self.tuesday: Decimal(11)}
 
         with (
             patch("quote_sync.services.timezone.now", return_value=self.close),
-            patch.object(
-                sources, "fund_prices", return_value={self.tuesday: Decimal(11)}
-            ) as prices,
+            patch.object(sources, "fund_prices", side_effect=get_prices) as prices,
             patch.object(sources, "usd_cny_rates", return_value={self.tuesday: Decimal(8)}) as fx,
         ):
-            reply = self.client.post(reverse("quote_sync:sync"), HTTP_X_USER_ID=str(self.user.pk))
-            self.assertEqual(reply.status_code, 200, reply.content)
-            self.assertEqual(reply.json()["price"], {"success": 1, "failed": 0, "failures": []})
-            self.assertEqual(reply.json()["fx"], {"success": 1, "failed": 0})
-            self.assertIn(self.tuesday, prices.call_args_list[0].args[2])
+            call_command("rebuild_snapshots")
+            prices.assert_called_once()
             fx.assert_called_once_with({self.tuesday})
+        self.assertFalse(SnapshotRebuild.objects.exists())
         self.assertEqual(AssetPrice.objects.get().provider, sources.NAV_PROVIDER)
         self.assertEqual(FxRate.objects.get(date=self.tuesday).provider, sources.FX_PROVIDER)
         order.refresh_from_db()
-        snap.refresh_from_db()
+        snap = DailySnapshot.objects.get(user=self.user, date=self.tuesday)
         self.assertEqual((order.fx_rate, order.amount), (7, 100))
         self.assertEqual(self.plan.transactions.count(), 1)
         self.assertEqual(self.user.snapshots.get(date=self.monday).in_transit, 700)
@@ -106,6 +108,9 @@ class PlanValuationTests(TestCase):
         self.assertEqual(
             (snap.total_market_value, snap.remaining_cost, snap.holding_gain), (880, 700, 180)
         )
+        self.assertEqual(snap.daily_gain, 180)
+        report = self.client.get(reverse("analytics:performance"), {"range": "all"}).json()
+        self.assertEqual(report["points"][-1]["total_gain"], "180.00")
         _, totals = calculate_positions(self.user, self.tuesday, as_of=self.close)
         self.assertEqual(
             (totals.market_value, totals.holding_gain), (snap.total_market_value, snap.holding_gain)

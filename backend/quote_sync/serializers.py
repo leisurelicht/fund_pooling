@@ -2,9 +2,13 @@
 
 from typing import Any
 
+from django.utils import timezone
 from rest_framework import serializers
 
+from market_data.calendar import SHANGHAI
+from portfolio.domain.exposure import holding_intervals
 from quote_sync.models import QuoteSyncState
+from snapshots.quote_gaps import pending_price_dates
 
 
 class SyncFailureSerializer(serializers.Serializer[Any]):
@@ -21,11 +25,20 @@ class QuoteSyncStateSerializer(serializers.ModelSerializer[QuoteSyncState]):
 
     last_sync_failures = SyncFailureSerializer(many=True, read_only=True)
 
+    has_price_targets = serializers.SerializerMethodField()
+
+    def get_has_price_targets(self, state: QuoteSyncState) -> bool:
+        """清仓后仍可能需要补齐历史快照的价格。"""
+        today = timezone.localdate(timezone=SHANGHAI)
+        return bool(holding_intervals(state.user, today)) or any(
+            pending_price_dates(state.user, today)
+        )
+
     class Meta:
         """用户偏好通过独立接口维护。"""
 
         model = QuoteSyncState
-        fields = ("price_synced_at", "fx_synced_at", "last_sync_failures")
+        fields = ("price_synced_at", "fx_synced_at", "last_sync_failures", "has_price_targets")
         read_only_fields = fields
 
 

@@ -1,4 +1,4 @@
-"""每日结算与用户确认的区间重算，共用同一套锁与写入逻辑。"""
+"""每日结算与自动、手动重算，共用同一套锁与写入逻辑。"""
 
 import datetime as dt
 from collections.abc import Iterator
@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.db import DataError, connection, transaction
 from django.utils import timezone
 
+from market_data.calendar import ONE_DAY
 from market_data.services.quotes import lock_market_data
 from portfolio.domain.position import value_ledger
 from portfolio.domain.valuation import settlement_cutoff
@@ -28,22 +29,27 @@ def _write_snapshot(
     pending_close = timezone.now() < cutoff
     ledger = load_ledger(user, day)
     _, totals = value_ledger(ledger, group="asset", as_of=cutoff)
-    snapshot, created = DailySnapshot.objects.update_or_create(
-        user=user,
-        date=day,
-        defaults={
-            "pending_close": pending_close,
-            "total_market_value": totals.market_value,
-            "remaining_cost": totals.remaining_cost,
-            "holding_gain": totals.holding_gain,
-            "realized_gain": totals.realized_gain,
-            "in_transit": ledger.in_transit.quantize(CENT),
-            "net_inflow": ledger.net_inflow.quantize(CENT),
-            "missing_price": totals.missing_price,
-            "missing_fx": totals.missing_fx,
-            "valuation_inputs": totals.valuation_marks,
-        },
+    valuation = {
+        "pending_close": pending_close,
+        "baseline_only": False,
+        "total_market_value": totals.market_value,
+        "remaining_cost": totals.remaining_cost,
+        "holding_gain": totals.holding_gain,
+        "realized_gain": totals.realized_gain,
+        "in_transit": ledger.in_transit.quantize(CENT),
+        "net_inflow": ledger.net_inflow.quantize(CENT),
+        "missing_price": totals.missing_price,
+        "missing_fx": totals.missing_fx,
+        "valuation_inputs": totals.valuation_marks,
+    }
+    snapshot, created = DailySnapshot.objects.select_for_update().get_or_create(
+        user=user, date=day, defaults=valuation
     )
+    # An identical replay should leave the browser's history revision unchanged.
+    if not created and any(getattr(snapshot, name) != value for name, value in valuation.items()):
+        for name, value in valuation.items():
+            setattr(snapshot, name, value)
+        snapshot.save(update_fields=[*valuation, "updated_at"])
     save_gaps(snapshot, DependencyScope.VALUATION, totals.valuation_gaps)
     inputs = freeze_inputs(user, ledger, totals, previous)
     refresh_return(snapshot, previous, inputs)
@@ -82,7 +88,7 @@ class RecalculateResult(TypedDict):
 
 
 @contextmanager
-def _range_transaction(user: User) -> Iterator[None]:
+def range_transaction(user: User) -> Iterator[None]:
     """Pin the read version *after* any competing settlement or quote batch commits."""
     # Lock acquisition itself takes an MVCC snapshot. On one REPEATABLE READ
     # connection, waiting for a quote batch could then miss both its price and
@@ -100,24 +106,39 @@ def _range_transaction(user: User) -> Iterator[None]:
             yield
 
 
-def recalculate_range(user: User, start: dt.date, end: dt.date) -> RecalculateResult:
-    """Replay the selected book in order, leaving the successor outside the range frozen."""
-    with _range_transaction(user):
-        return _recalculate_days(user, start, end)
+def _ensure_previous(
+    user: User, start: dt.date, previous: DailySnapshot | None
+) -> DailySnapshot | None:
+    """Supply the first day's real opening valuation without changing a finalized close."""
+    if start == dt.date.min:
+        return previous
+    day = start - ONE_DAY
+    if previous and previous.date == day:
+        return previous
+    base, created = _write_snapshot(user, day, previous)
+    if created and previous is None:
+        # The initial reference has no return of its own. A subsequent posting
+        # on this day promotes it to a regular close through _write_snapshot.
+        base.baseline_only = True
+        base.save(update_fields=["baseline_only"])
+    return base
 
 
-def _recalculate_days(user: User, start: dt.date, end: dt.date) -> RecalculateResult:
+def recalculate_days(
+    user: User, days: list[dt.date], *, ensure_previous: bool = False
+) -> RecalculateResult:
+    """Replay consecutive dates under the range lock, including gaps in storage."""
     previous = (
-        DailySnapshot.objects.filter(user=user, date__lt=start, pending_close=False)
+        DailySnapshot.objects.filter(user=user, date__lt=days[0], pending_close=False)
         .order_by("-date")
         .first()
     )
-    total = (end - start).days + 1
-    days = [start + dt.timedelta(days=offset) for offset in range(total)]
-    result = RecalculateResult(recalculated=[], skipped=[], total=total)
+    result = RecalculateResult(recalculated=[], skipped=[], total=len(days))
     for offset, day in enumerate(days):
         try:
             with transaction.atomic():
+                if ensure_previous and offset == 0:
+                    previous = _ensure_previous(user, day, previous)
                 previous, _ = _write_snapshot(user, day, previous)
         except (DataError, ArithmeticError):
             # Roll back the failed day, including its dependencies. Later days

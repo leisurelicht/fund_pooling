@@ -6,6 +6,7 @@ from decimal import Decimal
 from threading import Barrier
 from time import monotonic, sleep
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
@@ -296,27 +297,25 @@ class TransactionEntryTests(TestCase):
         )
         self.assertEqual(Transaction.objects.count(), 1)
 
-    def test_recalculation_batches_cover_existing_affected_snapshots(self) -> None:
-        """Every proposed batch includes a real affected snapshot and fits the range API."""
+    def test_recalculation_batches_cover_calendar_days_without_snapshots(self) -> None:
+        """A posting predating every close still gets contiguous ranges up to the cutoff."""
         last = date(2026, 9, 14)
-        settle_day(self.user, last)
+        self.enterContext(patch("snapshots.ranges.rebuild_through", return_value=last))
         old = self.post("buy", venue="exchange", nav=10, shares=1, trade_date="2024-09-01")
-        self.assertEqual(
-            old.json()["recalculate_ranges"], [{"from_date": "2026-09-14", "to_date": "2026-09-14"}]
-        )
+        expected = [
+            {"from_date": "2024-09-01", "to_date": "2025-08-31"},
+            {"from_date": "2025-09-01", "to_date": "2026-08-31"},
+            {"from_date": "2026-09-01", "to_date": "2026-09-14"},
+        ]
+        self.assertEqual(old.json()["recalculate_ranges"], expected)
+        self.assertFalse(self.user.snapshots.exists())
+        settle_day(self.user, last)
         first = date(2024, 9, 2)
         settle_day(self.user, first)
         settle_day(self.user, date(2025, 9, 1))
         settle_day(self.user, date(2025, 9, 2))
         result = self.post("buy", amount=10, trade_date="2024-09-01")
-        self.assertEqual(
-            result.json()["recalculate_ranges"],
-            [
-                {"from_date": "2024-09-02", "to_date": "2025-09-01"},
-                {"from_date": "2025-09-02", "to_date": "2025-09-02"},
-                {"from_date": "2026-09-14", "to_date": "2026-09-14"},
-            ],
-        )
+        self.assertEqual(result.json()["recalculate_ranges"], expected)
         self.assertEqual(self.user.snapshots.count(), 4)
         self.assertEqual(self.user.snapshots.get(date=last).in_transit, 0)
 

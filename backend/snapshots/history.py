@@ -21,6 +21,7 @@ class SettledDay(NamedTuple):
     missing_price: int
     missing_fx: int
     revisable: bool
+    baseline_only: bool
 
 
 def settled_days(user: User, start: date | None, end: date) -> Iterator[SettledDay]:
@@ -39,6 +40,7 @@ def settled_days(user: User, start: date | None, end: date) -> Iterator[SettledD
             "missing_price",
             "missing_fx",
             "revisable",
+            "baseline_only",
         )
     )
     for row in rows.iterator():

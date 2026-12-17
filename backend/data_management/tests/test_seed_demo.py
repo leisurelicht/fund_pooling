@@ -12,6 +12,7 @@ from django.test import TestCase
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice
 from sips.models import SIPPlan
+from snapshots.models import SnapshotRebuild
 from transactions.models import RedemptionReceipt, Transaction
 
 
@@ -59,9 +60,12 @@ class DemoDataTests(TestCase):
         )
         self.seed()
         first_ids = set(Transaction.objects.values_list("pk", flat=True))
+        pending = SnapshotRebuild.objects.get(user=self.user)
         self.seed()
         self.assertEqual(set(Transaction.objects.values_list("pk", flat=True)), first_ids)
+        self.assertEqual(SnapshotRebuild.objects.get().updated_at, pending.updated_at)
         self.seed(reset=True)
+        self.assertEqual(SnapshotRebuild.objects.get().user, self.user)
         real.refresh_from_db()
         self.assertEqual((real.sip_plan_id, real.status, real.amount), (plan.pk, "pending", 200))
         self.assertEqual(Transaction.objects.count(), len(first_ids))

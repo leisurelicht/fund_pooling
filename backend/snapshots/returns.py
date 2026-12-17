@@ -149,9 +149,14 @@ def refresh_return(
     inputs: dict[str, DayInputs],
 ) -> None:
     """Persist the daily difference with its opening and prior-day dependencies."""
+    fields = ["daily_gain", "daily_gain_pct", "daily_gain_reason", "return_inputs"]
+    before = [getattr(snap, name) for name in fields]
     gaps = _calculate_return(snap, previous, inputs)
     gaps.include(_previous_gaps(previous))
-    snap.save(update_fields=["daily_gain", "daily_gain_pct", "daily_gain_reason", "return_inputs"])
+    if before != [getattr(snap, name) for name in fields]:
+        fields.append("updated_at")
+    # Repair can update an opening mark in place even if the rounded gain is unchanged.
+    snap.save(update_fields=fields)
     save_gaps(snap, DependencyScope.BASELINE, gaps)
 
 

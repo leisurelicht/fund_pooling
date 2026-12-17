@@ -1,129 +1,24 @@
-"""Void ledger facts together and reconcile an original SIP debit against its real replacement.
+"""Void ledger entries or resolve an original SIP debit against its replacement."""
 
-交易撤销与恢复：撤销交易并连带清理转移记录；误作废的定投可恢复原笔，通过三选一核对解决补位冲突。
-"""
-
-import json
-from datetime import date
-from typing import Any, cast
-
-from django.contrib.auth.models import User
-from django.db import transaction
-from django.db.models import Q
-from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema
-from rest_framework import permissions, serializers
-from rest_framework.exceptions import ValidationError
-from rest_framework.renderers import JSONRenderer
+from rest_framework import permissions
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.idempotency import fingerprint
-from sips.models import SIPPlan, SIPReconciliation, SIPSlotOccupancy
-from sips.quota import (
-    Release,
-    assign_slot,
-    deductions,
-    occupy,
-    quota_full,
-    release_slot,
-    restore_or_start_slot,
-    review_candidates,
-    transfer_vacant_slot,
-)
-from transactions.domain.applications import starts_pending
-from transactions.domain.ledger import load_ledger
-from transactions.domain.ledger_writes import (
-    Holding,
-    LedgerConflict,
-    check_share_events,
-    holding_key,
-)
-from transactions.models import Transaction, TransactionStatusChange
-from transactions.queries import TransactionListRowSerializer
-from transactions.views.confirm import ConfirmationRow, book_and_plan
-
-PENDING, CONFIRMED, VOIDED = (
-    Transaction.Status.PENDING,
-    Transaction.Status.CONFIRMED,
-    Transaction.Status.VOIDED,
-)
-DECISIONS = {
-    "original_only": SIPReconciliation.Decision.ORIGINAL,
-    "replacement_only": SIPReconciliation.Decision.REPLACEMENT,
-    "both": SIPReconciliation.Decision.BOTH,
-}
+from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from sips.services.reconciliation import Review, restoration_plan
+from transactions.serializers.receipts import ConfirmationRow, reconciliation_receipt
+from transactions.serializers.reversal import RestoreConflict, RestoreInput, VoidInput
+from transactions.services.locking import locked_book_and_plan
+from transactions.services.reversal import restore_deduction, void_orders
 
 
-class VoidInput(serializers.Serializer[Any]):
-    """An optional reviewed version prevents voiding a newly changed row from a stale dialog."""
-
-    version = serializers.DateTimeField(required=False)
-
-
-class RestoreInput(serializers.Serializer[Any]):
-    """A plain restore identifies its void; a decision identifies both reviewed versions."""
-
-    void_id = serializers.IntegerField(min_value=1)
-    replacement_id = serializers.IntegerField(min_value=1, required=False)
-    original_version = serializers.DateTimeField(required=False)
-    replacement_version = serializers.DateTimeField(required=False)
-    decision = serializers.ChoiceField(choices=list(DECISIONS), required=False)
-    client_request_id = serializers.UUIDField(required=False)
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        """Require a complete, unambiguous statement before taking any action."""
-        if self.initial_data.keys() - self.fields.keys():
-            raise ValidationError("恢复请求含未知字段")
-        if len(attrs) > 1 and attrs.keys() != self.fields.keys():
-            raise ValidationError("核对须提供补位流水、两笔版本、扣款选择及请求幂等键")
-        return attrs
-
-
-def transition(order: Transaction, status: str) -> TransactionStatusChange:
-    """Retain the original platform facts and record the actual transition atomically."""
-    release = release_slot(order) if status == VOIDED else Release()
-    change = TransactionStatusChange.objects.create(
-        transaction=order,
-        previous_status=order.status,
-        new_status=status,
-        quota_slot=release.slot,
-        released_capacity=release.capacity,
-    )
-    order.status = status
-    if status == PENDING:
-        order.confirm_date = None
-    order.save(update_fields=["updated_at", "status", "confirm_date"])
-    return change
-
-
-def void(order: Transaction) -> TransactionStatusChange:
-    """Accept finalized facts and applications that have never filled."""
-    if order.status == PENDING:
-        if not starts_pending(order.venue, order.type) or order.receipts.exists():
-            raise LedgerConflict("已有成交或非场外申请，不能整笔作废，请核对平台结果")
-    elif order.status != CONFIRMED:
-        raise LedgerConflict("仅待确认申请或已确认交易可以撤销")
-    return transition(order, VOIDED)
-
-
-def validate_changes(user: User, changed: list[Transaction]) -> date | None:
-    """Check each affected holding through its last event and suggest the first changed day."""
-    if not changed:
-        return None
-    starts: dict[Holding, date] = {}
-    for order in changed:
-        key = holding_key(order)
-        starts[key] = min(starts.get(key, date.max), order.share_history_start)
-    check_share_events(load_ledger(user, date.max), starts)
-    return min(starts.values())
-
-
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class TransactionVoidView(APIView):
     """Void one transaction or both legs in ledger lock order."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         request=VoidInput,
@@ -134,213 +29,32 @@ class TransactionVoidView(APIView):
             many=False,
         ),
     )
-    @transaction.atomic
     def post(self, request: Request, pk: int) -> Response:
-        """Void a complete transfer once, regardless of which leg was selected."""
-        user = cast(User, request.user)
-        ref, _ = book_and_plan(user, pk)
-        form = VoidInput(data=request.data)
-        form.is_valid(raise_exception=True)
-        rows = Transaction.objects.filter(user=user).select_for_update().order_by("pk")
-        if ref.transfer_group:
-            orders = list(rows.filter(transfer_group=ref.transfer_group))
-            if sorted(tx.type for tx in orders) != ["transfer_in", "transfer_out"] or any(
-                tx.status != ref.status for tx in orders
-            ):
-                raise LedgerConflict("找不到本账本的完整转移流水，请核对两侧记录")
-        else:
-            orders = [rows.get(pk=pk)]
-        changed = [] if ref.status == VOIDED else orders
-        version = form.validated_data.get("version")
-        if changed and version and ref.updated_at != version:
-            raise LedgerConflict("流水状态已更新，请重新打开并核对")
-        for order in changed:
-            void(order)
-        since = validate_changes(user, changed) or min(tx.share_history_start for tx in orders)
-        result = ConfirmationRow(orders, many=True, context={"since": since}).data
-        return Response(result if ref.transfer_group else result[0])
+        """Return one revised row or both legs of a transfer."""
+        with locked_book_and_plan(current_user(request).pk, pk) as (ref, _):
+            form = VoidInput(data=request.data)
+            form.is_valid(raise_exception=True)
+            orders, since = void_orders(ref, form.validated_data.get("version"))
+            result = ConfirmationRow(orders, many=True, context={"since": since}).data
+            return Response(result if ref.transfer_group else result[0])
 
 
-class RestoreConflict(serializers.Serializer[Any]):
-    """Fresh facts for a quota conflict; a plain ledger conflict can carry a dated shortfall."""
-
-    detail = serializers.CharField()
-    original = TransactionListRowSerializer(required=False)
-    replacement = TransactionListRowSerializer(required=False, allow_null=True)
-    candidates = TransactionListRowSerializer(many=True, required=False)
-    can_reconcile = serializers.BooleanField(required=False)
-    transaction_id = serializers.CharField(required=False)
-    trade_date = serializers.DateField(required=False)
-    shortfall = serializers.CharField(required=False)
-
-
-def review(
-    original: Transaction, candidates: list[Transaction], detail: str, *, eligible: bool
-) -> Response:
-    """Return fresh typed rows for a new review without writing any successful operation."""
-    return Response(
-        {
-            "detail": detail,
-            "original": TransactionListRowSerializer(original).data,
-            "replacement": TransactionListRowSerializer(candidates[0]).data
-            if len(candidates) == 1
-            else None,
-            "candidates": TransactionListRowSerializer(candidates, many=True).data
-            if len(candidates) > 1
-            else [],
-            "can_reconcile": eligible,
-        },
-        status=409,
-    )
-
-
-def apply_decision(
-    plan: SIPPlan,
-    original: Transaction,
-    replacement: Transaction,
-    change: TransactionStatusChange,
-    data: dict[str, Any],
-) -> Response:
-    """Apply one statement and store its exact response under the reviewed operation and key."""
-    decision = DECISIONS[data["decision"]]
-    changed = []
-    if decision != SIPReconciliation.Decision.REPLACEMENT:
-        swapped = void(replacement) if decision == SIPReconciliation.Decision.ORIGINAL else None
-        transition(original, PENDING)
-        changed.append(original)
-        if swapped:
-            occupy(swapped, original)
-            assert swapped.quota_slot is not None
-            transfer_vacant_slot(plan, change.quota_slot, swapped.quota_slot)
-            changed.append(replacement)
-        else:
-            restore_or_start_slot(plan, original, change.quota_slot)
-    since = validate_changes(plan.user, changed)
-    slots = dict(
-        SIPSlotOccupancy.objects.filter(transaction__in=[original, replacement]).values_list(
-            "transaction_id", "slot"
-        )
-    )
-    audit = SIPReconciliation.objects.create(
-        change=change,
-        decision=decision,
-        reviewed_replacement=replacement,
-        original_slot=slots.get(original.pk),
-        replacement_slot=slots.get(replacement.pk),
-        client_request_id=data["client_request_id"],
-        request_fingerprint=fingerprint(data),
-    )
-    result = ConfirmationRow(original, context={"since": since}).data
-    audit.result = json.loads(JSONRenderer().render(result))
-    audit.save(update_fields=["result"])
-    return Response(result)
-
-
-def previous_restore(
-    original: Transaction,
-    candidates: list[Transaction],
-    change: TransactionStatusChange,
-    data: dict[str, Any],
-) -> Response | None:
-    """Match a completed plain restore without reactivating a newer void cycle."""
-    latest = original.latest_status_change()
-    if not latest:
-        raise LedgerConflict("找不到可核实的作废记录")
-    if latest.pk != change.pk:
-        later = original.status_changes.filter(pk__gt=change.pk)
-        restored = later.filter(previous_status=VOIDED, new_status=PENDING).exists()
-        if not restored or later.filter(new_status=VOIDED).exists() or "decision" in data:
-            return review(original, candidates, "原笔操作已更新，请重新查看流水", eligible=False)
-        return Response(ConfirmationRow(original, context={"since": original.trade_date}).data)
-    if original.restorable_void_id() != change.pk:
-        return review(
-            original, candidates, "该作废记录已核对或不能恢复，请查看操作历史", eligible=False
-        )
-    return None
-
-
-def restore_original(
-    original: Transaction,
-    candidates: list[Transaction],
-    plan: SIPPlan,
-    change: TransactionStatusChange,
-    data: dict[str, Any],
-) -> Response:
-    """Resolve the latest void only; guard exact retries before mutable status/version checks."""
-    previous = previous_restore(original, candidates, change, data)
-    if previous is not None:
-        return previous
-    busy = quota_full(plan)
-    eligible = busy and bool(candidates)
-    replacement = next((row for row in candidates if row.pk == data.get("replacement_id")), None)
-    if "decision" in data:
-        if not replacement or (
-            data["original_version"] != original.updated_at
-            or data["replacement_version"] != replacement.updated_at
-            or not eligible
-        ):
-            if not candidates:
-                known = Q(pk=change.replacement_id)
-                if change.quota_slot:
-                    known |= Q(replaced_changes__quota_slot=change.quota_slot)
-                candidates = list(
-                    deductions(plan)
-                    .filter(
-                        known,
-                        pk=data["replacement_id"],
-                    )
-                    .distinct()
-                )
-            return review(
-                original, candidates, "流水或计划名额已变更，请重新核对", eligible=eligible
-            )
-        return apply_decision(plan, original, replacement, change, data)
-    if busy:
-        message = (
-            "本次恢复将超过目标期数，请重新核对此前已登记的两笔实扣"
-            if not change.released_capacity and candidates
-            else "计划名额已满，请核对原笔与补位扣款"
-        )
-        return review(original, candidates, message, eligible=eligible)
-    transition(original, PENDING)
-    assign_slot(plan, original, preferred=change.quota_slot)
-    since = validate_changes(plan.user, [original])
-    return Response(ConfirmationRow(original, context={"since": since}).data)
-
-
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class TransactionRestoreView(APIView):
     """Restore a verified original deduction or submit a versioned two-row reconciliation."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(request=RestoreInput, responses={200: ConfirmationRow, 409: RestoreConflict})
-    @transaction.atomic
     def post(self, request: Request, pk: int) -> Response:
-        """Lock only verified owner/plan rows, and always lock them in primary-key order."""
-        user = cast(User, request.user)
-        ref, plan = book_and_plan(user, pk)
-        if plan is None or (ref.venue, ref.source, ref.type) != ("otc", "sip", "buy"):
-            raise LedgerConflict("仅可恢复待确认时作废的定投买入")
-        form = RestoreInput(data=request.data)
-        form.is_valid(raise_exception=True)
-        data = form.validated_data
-        change = get_object_or_404(
-            TransactionStatusChange,
-            transaction=ref,
-            pk=data["void_id"],
-            previous_status=PENDING,
-            new_status=VOIDED,
-        )
-        ids = review_candidates(plan, change)
-        locked = list(deductions(plan).select_for_update().filter(pk__in=[pk, *ids]).order_by("pk"))
-        original = next(order for order in locked if order.pk == pk)
-        candidates = [order for order in locked if order.pk != pk]
-        if key := data.get("client_request_id"):
-            prior = SIPReconciliation.objects.filter(
-                change__transaction__user=user, client_request_id=key
-            ).first()
-            if prior:
-                if prior.change_id == change.pk and prior.request_fingerprint == fingerprint(data):
-                    return Response(prior.result)
-                raise LedgerConflict("该核对幂等键已用于其他扣款结果")
-        return restore_original(original, candidates, plan, change, data)
+        """Freeze the same receipt that will be returned on a keyed retry."""
+        with locked_book_and_plan(current_user(request).pk, pk) as (ref, linked_plan):
+            plan = restoration_plan(ref, linked_plan)
+            form = RestoreInput(data=request.data)
+            form.is_valid(raise_exception=True)
+            result = restore_deduction(
+                ref, plan, form.validated_data, build_receipt=reconciliation_receipt
+            )
+            if isinstance(result, Review):
+                return Response(RestoreConflict(result).data, status=409)
+            return Response(result)

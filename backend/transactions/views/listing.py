@@ -4,18 +4,18 @@ from typing import Any
 
 from django.db import models
 from drf_spectacular.utils import extend_schema
-from rest_framework import generics
+from rest_framework import generics, permissions
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from core.api import StandardPagination, current_user
+from accounts.locks import locked_book
+from core.api import EXPECTED_USER_HEADER, SameSessionUser, StandardPagination, current_user
 from transactions.models import Transaction
-from transactions.queries import (
-    TransactionFilters,
-    TransactionListRowSerializer,
-    transaction_rows,
-)
-from transactions.views.entry import TransactionCreateView
+from transactions.queries import transaction_rows
+from transactions.serializers.entry import EntryIdentity, EntrySerializer
+from transactions.serializers.listing import TransactionFilters, TransactionListRowSerializer
+from transactions.serializers.receipts import EntryResultSerializer
+from transactions.services.entry import create_entry, existing_entry
 
 
 class TransactionPagination(StandardPagination):
@@ -33,9 +33,11 @@ class TransactionPagination(StandardPagination):
         return super().get_page_size(request)
 
 
-class TransactionListView(TransactionCreateView, generics.ListAPIView[Transaction]):
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
+class TransactionListView(generics.ListAPIView[Transaction]):
     """Browse the current owner's ledger or post one new entry on the same collection."""
 
+    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
     serializer_class = TransactionListRowSerializer
     pagination_class = TransactionPagination
 
@@ -52,3 +54,20 @@ class TransactionListView(TransactionCreateView, generics.ListAPIView[Transactio
         form.is_valid(raise_exception=True)
         params: dict[str, Any] = dict(form.validated_data)
         return transaction_rows(current_user(self.request), **params)
+
+    @extend_schema(
+        request=EntrySerializer, responses={200: EntryResultSerializer, 201: EntryResultSerializer}
+    )
+    def post(self, request: Request) -> Response:
+        """Replay a successful submission or validate the full entry within the same lock."""
+        identity = EntryIdentity(data=request.data)
+        identity.is_valid(raise_exception=True)
+        key = identity.validated_data.get("client_request_id")
+        with locked_book(current_user(request).pk) as user:
+            prior = existing_entry(user, identity.validated_data["type"], key)
+            if prior:
+                return Response(EntryResultSerializer(prior).data)
+            form = EntrySerializer(data=request.data)
+            form.is_valid(raise_exception=True)
+            order = create_entry(user, form.validated_data)
+            return Response(EntryResultSerializer(order).data, status=201)

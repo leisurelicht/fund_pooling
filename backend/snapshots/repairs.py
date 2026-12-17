@@ -129,6 +129,7 @@ def _repair_valuation(snapshot: DailySnapshot, changes: Iterable[QuoteChange]) -
             "missing_price",
             "missing_fx",
             "valuation_inputs",
+            "updated_at",
         ]
     )
     save_gaps(snapshot, DependencyScope.VALUATION, gaps)

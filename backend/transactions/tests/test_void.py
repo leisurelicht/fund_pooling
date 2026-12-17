@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from threading import Barrier
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth.models import User
@@ -17,6 +18,7 @@ from channels.models import UserChannel
 from market_data.models import AssetPrice
 from sips.models import SIPPlan, SIPReconciliation
 from snapshots.models import DailySnapshot
+from snapshots.rebuilds import run_rebuild
 from snapshots.settlement import settle_day
 from transactions.domain.ledger import load_ledger
 from transactions.models import Transaction
@@ -100,6 +102,28 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
             ),
         )
 
+    def test_receipt_failure_rolls_back_both_debits_and_slot(self) -> None:
+        """A review is retriable even if materializing the durable acknowledgement failed."""
+        original, replacement, data = self.pair()
+        decision = data | {"decision": "original_only"}
+        slot = replacement.installment_slot.slot
+        with (
+            patch(
+                "transactions.views.void.reconciliation_receipt", side_effect=ValueError("receipt")
+            ),
+            self.assertLogs("django.request", level="ERROR"),
+            self.assertRaisesRegex(ValueError, "receipt"),
+        ):
+            self.action(original, "restore", **decision)
+        original.refresh_from_db()
+        replacement.refresh_from_db()
+        self.assertEqual((original.status, replacement.status), ("voided", "pending"))
+        self.assertEqual(replacement.installment_slot.slot, slot)
+        self.assertFalse(SIPReconciliation.objects.exists())
+        retry = self.action(original, "restore", **decision)
+        self.assertEqual(retry.status_code, 200, retry.content)
+        self.assertEqual(SIPReconciliation.objects.get().result, retry.json())
+
     def check_choice(self, decision: str, expected: tuple[str, str], completed: int) -> None:
         """Check cash, slot count, audit, completed progress and exact replay after later fills."""
         original, replacement, data = self.pair()
@@ -147,8 +171,9 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         """Two real debits retain the target while increasing actual progress to thirteen."""
         self.check_choice("both", ("pending", "pending"), 13)
 
-    def test_restore_cycles_and_manual_snapshot_range(self) -> None:
+    def test_restore_cycles_and_automatic_snapshot_rebuild(self) -> None:
         """A restore keeps the original ID and date and never restarts the plan."""
+        self.enterContext(patch("snapshots.ranges.rebuild_through", return_value=self.fri))
         original = self.debit(self.mon)
         first = self.action(original, "void").json()
         self.assertEqual(
@@ -173,12 +198,8 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         )
         snap = DailySnapshot.objects.get(user=self.user, date=self.mon)
         self.assertEqual(snap.in_transit, 0)
-        result = self.client.post(
-            reverse("snapshots:recalculate"),
-            restored["recalculate_ranges"][0],
-            content_type="application/json",
-        )
-        self.assertEqual(result.status_code, 200)
+        self.assertEqual(restored["recalculate_ranges"][0]["from_date"], str(self.mon))
+        run_rebuild(self.user.pk)
         snap.refresh_from_db()
         self.assertEqual(snap.in_transit, 500)
         second = self.action(original, "void").json()
@@ -433,6 +454,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
 
     def test_backdated_replacement_snapshot_interval(self) -> None:
         """A later booking with an earlier actual date consumes the released slot."""
+        self.enterContext(patch("snapshots.ranges.rebuild_through", return_value=self.thu))
         original = self.debit(self.thu)
         void_id = self.action(original, "void").json()["restorable_void_id"]
         live = self.debit(self.mon)
