@@ -7,11 +7,14 @@
 | 位置 | 职责 |
 |---|---|
 | `backend/sips/models.py` | 计划、排期版本、缺汇率记录、期次占用和对账决定 |
-| `backend/sips/views.py`、`serializers.py` | 计划查询、创建、状态更新、条款校验与重试 |
-| `backend/sips/schedule.py` | 根据历史版本、执行日历和交易记录推导计划进度及下次扣款日期 |
-| `backend/sips/deductions.py`、`quota.py` | 校验补记、确定备汇日期、分配与释放期次、判断计划完成 |
-| `backend/quote_sync/fx.py` | 读取 `sips.deductions.usd_rate_dates`，合并持仓和快照需求后[同步汇率](../quote-sync/quote-sync-implement.md) |
-| `backend/transactions/views/` | 录入、确认、撤销和恢复交易。状态历史由 `transactions.TransactionStatusChange` 统一保存 |
+| `backend/sips/views.py`、`serializers.py` | 参数格式、分页、请求版本与计划卡片响应 |
+| `backend/sips/domain/` | 校验条款，按原周期、日历、历史版本与占用推导执行日期 |
+| `backend/sips/queries.py` | `deduction_rows` 统一匹配计划、账号、资产、渠道、来源、场所与买入类型。实扣查询用于预取历史、补记判重、名额管理和美元定投备汇 |
+| `backend/sips/services/` | `plans.py` 处理建单和版本化编辑，`scheduler.py` 分计划调度，新建实际扣款时通知快照应用从扣款日起按自然日补算，`deductions.py` 与 `quota.py` 处理扣款和名额，`reconciliation.py` 核对原笔与补位 |
+| `backend/quote_sync/fx.py` | 读取 `sips.queries.usd_rate_dates`，合并持仓和快照需求后[同步汇率](../quote-sync/quote-sync-implement.md) |
+| `backend/transactions/services/` | 录入、确认、撤销和恢复时统一维护流水状态及份额，按受影响日期校验后续交易 |
+| `frontend/src/composables/useSIPPlanPage.ts`、`useSIPPlanEditor.ts`、`useSIPPlanStatus.ts` | 分别协调分页定位、创建回执核对和计划状态操作，账本变化后刷新当前目标页 |
+| `frontend/src/stores/sips.ts`、`stores/calendarNotice.ts` | 按账号保存待核对的创建请求和上次渠道。日历提示只在当前标签页的登录会话中记住关闭状态 |
 | `frontend/src/api/sips.ts`、`frontend/src/types/sips.ts` | 列表筛选、创建与修改请求、计划类型。定投页和记账选择器共用 |
 
 ## 接口与调度
@@ -28,5 +31,5 @@
 ## 初始化与回归
 
 1. 在空 PostgreSQL 数据库执行完整迁移。`sips.0001_initial` 创建三张计划侧表，安装计划和资产两个触发器。`transactions.0001_initial` 建立交易与状态记录。`sips.0002_deduction_history` 建立期次占用和核对记录，分别引用交易与状态变更。详见[初始化顺序](../market-data/market-data-implement.md)。
-2. 在 `backend/` 运行 `uv run python manage.py test sips transactions.tests.test_void transactions.tests.test_integration quote_sync.tests.test_integration data_management snapshots.tests.test_recalculate`。验证物理外键、重复执行、补位、交易状态和清空统计，以及扣款到快照的完整流程。
-3. 在 `frontend/` 运行 `npm test` 和 `npm run build`。检查定投页、补记选择器与清空预览。交易状态记录由 `transaction_status_changes` 统计，补位核对由 `sip_reconciliations` 统计。
+2. 在 `backend/` 运行 `uv run python manage.py test sips transactions.tests.test_void transactions.tests.test_integration quote_sync.tests.test_integration data_management snapshots.tests.test_recalculate`。验证物理外键、重复执行、补位、交易状态和清空统计，以及从空账本扣款、历史快照自动补齐到汇率和收益更新的完整流程。
+3. 在 `frontend/` 运行 `npm test` 和 `npm run build`。`tests/sip-plan-actions.test.mjs` 验证迟到回执、版本请求和翻页定位。检查定投页、补记选择器与清空预览。交易状态记录由 `transaction_status_changes` 统计，补位核对由 `sip_reconciliations` 统计。

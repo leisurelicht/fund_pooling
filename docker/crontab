@@ -1,3 +1,5 @@
 CRON_TZ=Asia/Shanghai
+* * * * * cd /app && /app/.venv/bin/python manage.py rebuild_snapshots
+5 * * * * cd /app && /app/.venv/bin/python manage.py detect_snapshot_gaps
 0 9 * * * cd /app && /app/.venv/bin/python manage.py generate_sip_orders
 50 23 * * * cd /app && /app/.venv/bin/python manage.py settle_snapshot --sync

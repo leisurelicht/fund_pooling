@@ -8,7 +8,7 @@
 |---|---|
 | `GET /api/preferences/` | 返回 `theme`、`green_up`、`price_sync_enabled`、`fx_sync_enabled`。未保存时分别为 `system`、`false`、`true`、`true`，不创建记录 |
 | `PATCH /api/preferences/` | JSON 对象至少提交一项。主题允许 `system`、`light`、`dark`，开关只接受布尔值。未知字段、空对象或非法类型返回 400。成功返回全部偏好 |
-| `GET /api/quote-sync/status/` | 返回 `price_synced_at`、`fx_synced_at` 和 `last_sync_failures`。从未同步时两个时间为 `null`，清单为 `[]`。不创建记录 |
+| `GET /api/quote-sync/status/` | 返回是否有持仓或待补历史价格 `has_price_targets`、`price_synced_at`、`fx_synced_at` 和 `last_sync_failures`。从未同步时两个时间为 `null`，清单为 `[]`。不创建记录 |
 | `POST /api/quote-sync/` | 按任务开始时的开关同步，返回成功和失败计数 |
 
 这些请求均须认证。前端附带 `X-User-Id` 用于核对页面加载时的账号。该值与当前会话不符时返回 403。归属始终由登录会话决定，写请求使用现有 CSRF 机制。

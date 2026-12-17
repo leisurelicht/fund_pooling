@@ -1,5 +1,7 @@
 # 实施文档 7. 设置页
 
+> 当前版本在交易变更后自动重算快照，并[定期检查历史缺口](../../snapshots/snapshots-implement.md#历史缺口检测)。设置页保留手动选区间和失败修复入口。自动和手动补算都按已开启的数据源[立即补取历史行情](../../snapshots/snapshots-implement.md#补算后的行情回补)。下文涉及交易后手动确认的内容为早期验收记录，现行流程见[自动重算与恢复](../../snapshots/snapshots-implement.md#自动重算与恢复)。
+
 > **本份学什么**：Django 的 CSV 响应 (`HttpResponse` + `csv.writer`)、
 > 用户偏好和任务状态各自使用 `OneToOneField` 的读写模式、
 > Vue 的跨页面偏好管理和按账号缓存的外观预览、
@@ -99,7 +101,7 @@
 
 1. 从 `GET /api/preferences/` 读取当前账号的偏好。价格和汇率开关默认开启。`PATCH` 每次只提交改变的开关，详细契约见[用户偏好实施](../../preferences/preferences-implement.md)。
 2. 从 `GET /api/quote-sync/status/` 读取价格和汇率最近成功时间及失败清单。两种读取均不落库。
-3. `DataSourceCard.vue` 展示两行开关，显示最近同步时间或「从未同步」。缺汇率时显示折算限制。失败项按代码、日期、原因列出，每个来源标明最近的失败日期。
+3. `DataSourceCard.vue` 展示两行开关，显示最近同步时间或「从未同步」。无持仓且无待补历史价格时，价格行显示「暂无持仓，无需同步」。缺汇率时显示折算限制。失败项按代码、日期、原因列出，每个来源标明最近的失败日期。
 4. 「立即同步」调用 `POST /api/quote-sync/`。展示结果后重新获取同步状态和汇率。回执中断只读回状态与汇率，不重发任务。详见[行情同步实施](../../quote-sync/quote-sync-implement.md)。
 5. 切换账号后丢弃旧请求的返回值。读不到偏好或任务状态时，先重试读取再操作。
 

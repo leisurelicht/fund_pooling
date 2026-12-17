@@ -1,5 +1,7 @@
 # 实施文档 4. 交易页
 
+> 下文保留分步验收时的操作记录。当前版本在交易提交后[自动补齐并重算历史快照](../../snapshots/snapshots-implement.md#自动重算与恢复)，无需在交易回执中确认。
+
 交易流水、成交回单、录入辅助查询和导出由 `transactions` 应用提供。详见[交易应用与验证](../../transactions/transactions-implement.md)。
 
 > 本文涉及 DRF 的列表、录入、编辑与删除视图，
@@ -23,7 +25,7 @@
 ## 步 1：创建交易接口
 
 **后端**：
-1. `transactions/views/entry.py` 加 `TransactionCreateView`（`POST /api/transactions/`）：接收 `asset_code`、`channel_id`、`venue`（exchange/otc）、`type`、`trade_date`；`amount`、`shares` 和 `nav` 按下列类型校验。可选字段包括 `fee`（场外赎回默认 null，其他类型默认 0）、`fx_rate`、`notes`、`sip_plan_id`、`client_request_id`；仅 `opening_balance` 额外接收 `realized_gain`（CNY，可空）
+1. `transactions/views/listing.py` 的 `TransactionListView` 接收 `POST /api/transactions/`，由 `transactions/services/entry.py` 写入。请求可传 `asset_code`、`channel_id`、`venue`（exchange/otc）、`type`、`trade_date`；`amount`、`shares` 和 `nav` 按下列类型校验。可选字段包括 `fee`（场外赎回默认 null，其他类型默认 0）、`fx_rate`、`notes`、`sip_plan_id`、`client_request_id`；仅 `opening_balance` 额外接收 `realized_gain`（CNY，可空）
 2. 各类型字段校验：
    - `opening_balance`：amount、shares 必填；nav 禁止；同一 `(user, asset, channel, venue)` 仅一条未撤销，重复返回 409
    - 场外买入按实付金额创建，见下文第 4 项。场外赎回按正的申请份额创建，金额与净值未知时可空。两者初始状态均为 `pending`。场内买卖按成交价由金额或份额换算另一项，初始状态为 `confirmed`。

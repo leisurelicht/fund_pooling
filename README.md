@@ -424,7 +424,7 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 
 [收益分析](docs/analytics/analytics-design.md)提供总览和单项资产的年化计算。打开 `/analysis` 可查看已结算的累计收益走势和月度收益。
 `GET /api/analytics/performance/` 支持 `range=month|quarter|year|all`，分别对应近 30、90、365 天及全部历史，默认全部。
-缺少价格、汇率或收益基准时保留缺口。补录历史交易后，可从设置页重算受影响的快照。
+缺少价格、汇率或收益基准时保留缺口。补录或更正历史交易后，持仓随流水更新，后台从最早受影响日逐日补齐和重算快照，包含周末和节假日。已有交易即使不再修改，系统也会定期检查并补齐漏掉的日结。
 
 ### 账本数据管理
 
@@ -434,7 +434,7 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 交易流水导出和区间重算分别由交易与快照应用提供。导出的 CSV 不能用于完整恢复账本。
 
 开发时可在 `backend/` 执行 `uv run python manage.py seed_demo_holdings --username <测试账号>`。
-重跑保留现有流水，加 `--reset` 仅重建这条命令创建的交易并重算当天快照。已有个人初始持仓冲突时整次回滚。
+重跑保留现有流水，加 `--reset` 仅重建这条命令创建的交易并重算当天快照。交易变化也会触发已有历史快照更新。已有个人初始持仓冲突时整次回滚。
 
 ### 交易、定投与快照
 
@@ -446,7 +446,11 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 [定投](docs/sips/sips-design.md)通过 `/api/sips/` 管理计划。`generate_sip_orders` 自动扣款和手工补记都创建交易，按实际确认金额和份额更新进度。
 
 [快照](docs/snapshots/snapshots-design.md)通过 `/api/snapshots/` 读取每日结果，设置页通过
-`/api/snapshots/recalculate/` 重算指定区间。`settle_snapshot` 负责日结，行情变更会在同一事务内修复相关快照。
+`/api/snapshots/recalculate/` 补齐指定区间的缺失日期或手动修复。历史交易提交后，系统自动补算到最近应完成日结的日期，关闭网页也会继续。
+首日缺少前一天的快照时，系统按真实账本补建基准。仅作期初基准的记录不计入收益走势。
+Web 容器启动时及每小时第 5 分钟执行 `detect_snapshot_gaps`。它从各账本首笔有效流水检查到最近应完成的日结，把最早缺口合并到该账本的重算任务。没有有效流水的账本跳过检查。
+容器每分钟执行 `rebuild_snapshots` 处理新登记和中断的任务。`GET /api/snapshots/rebuild-status/` 提供当前账号的进度和失败提示。已失败的任务可在设置页重试。
+`settle_snapshot --sync` 在上海时间每天 23:50 执行日结。自动补算或手动重算历史快照发现缺少净值、收盘价或估值汇率时，后台会立即按已开启的数据源补取，并更新相关持仓估值、日收益和月度汇总。行情未披露或来源暂时失败时，保留缺口，在下次同步时重试。详见[补算后的行情回补](docs/snapshots/snapshots-implement.md#补算后的行情回补)。
 前端按应用直接引用 `api/transactions.ts`、`api/sips.ts`、`api/snapshots.ts` 和各自的类型文件。
 
 ### 账号偏好和行情同步
@@ -460,7 +464,7 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ### 开发库初始化
 
 当前版本以空 PostgreSQL 数据库为起点。在 `backend/` 运行 `uv run python manage.py migrate` 或启动 Web 容器。
-下列七个业务应用共创建 21 张表，另有账号与 Django 自带应用的表。`portfolio`、`analytics` 和 `data_management` 均无独立数据表。
+下列七个业务应用共创建 22 张表，另有账号与 Django 自带应用的表。`portfolio`、`analytics` 和 `data_management` 均无独立数据表。
 
 | 应用 | 表数 | 建表依赖 |
 |---|---:|---|
@@ -470,7 +474,7 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 | `sips` | 5 | 先建计划、排期和缺汇率记录。交易表就绪后再建扣款名额和对账记录 |
 | `transactions` | 4 | 交易引用用户、个人渠道、资产和定投计划。状态变更、赎回回单和余量结案关联原交易 |
 | `quote_sync` | 1 | 行情同步状态只引用用户 |
-| `snapshots` | 3 | 仅依赖用户和共享市场数据，可独立重建 |
+| `snapshots` | 4 | 每日快照、价格依赖、汇率依赖和重算任务，仅依赖用户和共享市场数据 |
 
 `sips.0001_initial` → `transactions.0001_initial` → `sips.0002_deduction_history` 的顺序让计划和交易之间的双向引用都有数据库外键约束。完整初始化请执行全部迁移。
 旧开发库应重建或切换到空库，直接跳过同名迁移会留下不一致的表结构。详见[初始化和验证](docs/market-data/market-data-implement.md)。

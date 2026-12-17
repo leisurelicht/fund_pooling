@@ -17,6 +17,8 @@ if [ -n "${DJANGO_SUPERUSER_USERNAME:-}" ] && [ -n "${DJANGO_SUPERUSER_PASSWORD:
 fi
 
 if [ "${1:-}" = gunicorn ]; then
+    # 启动时检查存量账本和停机漏结，后台登记任务，不阻塞 Web 就绪。
+    python manage.py detect_snapshot_gaps &
     supercronic /app/docker/crontab &
 fi
 

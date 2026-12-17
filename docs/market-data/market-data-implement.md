@@ -11,7 +11,7 @@
 | `backend/preferences/` | 管理每个账号的价格、汇率同步开关和外观 |
 | `backend/portfolio/domain/exposure.py` | 提供按资产合并的持有区间 |
 | `backend/quote_sync/services.py` | 汇总持仓、定投与快照需求并记录[同步结果](../quote-sync/quote-sync-implement.md) |
-| `backend/sips/deductions.py` | 返回美元定投的备汇日期及缺汇率的历史实扣日 |
+| `backend/sips/queries.py` | 返回美元定投的备汇日期及缺汇率的历史实扣日 |
 | `backend/snapshots/quote_gaps.py` | 查询快照中仍待补齐的价格、汇率日期及估值依据 |
 | `backend/snapshots/apps.py`、`backend/snapshots/repairs.py` | 应用启动时订阅 `quotes_changed`。`repair_changed_quotes` 在报价写入后、事务提交前根据快照依赖修复估值和收益 |
 | `frontend/src/api/marketData.ts`、`frontend/src/types/marketData.ts` | 行情接口及类型。个人资产详情由持仓接口提供，同步任务使用 `api/quoteSync.ts`，开关由 `api/preferences.ts` 维护 |
@@ -38,7 +38,7 @@
 
 ## 空库初始化
 
-本项目处于开发阶段。七个业务应用共维护八份建表迁移，定投分两步安装。新环境使用空 PostgreSQL 数据库。在 `backend/` 执行 `uv run python manage.py migrate`，或启动会自动迁移的 Web 容器。
+本项目处于开发阶段。七个业务应用共维护九份建表迁移和一份快照字段迁移。新环境使用空 PostgreSQL 数据库。在 `backend/` 执行 `uv run python manage.py migrate`，或启动会自动迁移的 Web 容器。
 
 | 迁移 | 前置条件 | 直接创建的对象 |
 |---|---|---|
@@ -50,13 +50,15 @@
 | `quote_sync.0001_initial` | 用户模型 | 行情同步状态 `quote_sync_quotesyncstate` |
 | `sips.0002_deduction_history` | 定投计划与交易 | 扣款名额和对账记录，关联交易和交易状态变更 |
 | `snapshots.0001_initial` | 用户和市场数据 | 每日快照以及价格、汇率依赖。价格依赖关联共享资产 |
+| `snapshots.0002_snapshotrebuild` | 快照初始迁移和用户 | 每个用户至多一条未完成的快照重算任务，外键只关联用户 |
+| `snapshots.0003_dailysnapshot_baseline_only` | 快照重算任务迁移 | 标记仅作期初基准的快照，已有记录默认保留为普通快照 |
 
-完整初始化按依赖关系执行全部迁移，共 21 张业务表、27 处外键。定投拆成两步以保证交易与计划间的外键能直接建立。快照表可独立安装，行情回补由快照应用注册。两个排期触发器都由定投应用安装，回退其初始迁移时会先移除触发器和三个函数，再移除计划表。共享市场数据可以独立读写。
+完整初始化按依赖关系执行全部迁移，共 22 张业务表、28 处外键。定投拆成两步以保证交易与计划间的外键能直接建立。快照表可独立安装，行情回补和交易变更通知由快照应用注册。两个排期触发器都由定投应用安装，回退其初始迁移时会先移除触发器和三个函数，再移除计划表。共享市场数据可以独立读写。
 
-开发库使用新空库或重建。直接复用已登记旧迁移的库会导致模型与实际表结构不一致。卸载定投会连带回退依赖它的交易表，涉及回退的验证只在独立测试库执行。
+当前表结构与初始迁移一致的开发库直接执行迁移即可，新增任务表和基准标记时会保留已有快照。已登记同名旧迁移且表结构不同的开发库使用空库重建。卸载定投会连带回退依赖它的交易表，涉及回退的验证只在独立测试库执行。
 
 ## 验证
 
 1. 在 `backend/` 运行 `uv run python manage.py makemigrations --check --dry-run` 和 `uv run python manage.py migrate --plan`。用 `uv run python manage.py sqlmigrate market_data 0001` 核对共享表的创建语句。
-2. 执行 `uv run python manage.py test preferences channels.tests.test_migration market_data transactions.tests.test_migration transactions.tests.test_integration quote_sync sips.tests.test_migration snapshots.tests.test_migration snapshots.tests.test_dependencies snapshots.tests.test_quotes snapshots.tests.test_recalculate`。测试核对真实外键、触发器、卸载和重新安装顺序、按账本回补行情与事务回滚。
+2. 执行 `uv run python manage.py test preferences channels.tests.test_migration market_data transactions.tests.test_migration transactions.tests.test_integration quote_sync sips.tests.test_migration snapshots.tests.test_migration snapshots.tests.test_dependencies snapshots.tests.test_quotes snapshots.tests.test_recalculate snapshots.tests.test_backfill`。测试核对真实外键、触发器、卸载和重新安装顺序、按账本回补行情与事务回滚。
 3. 在根目录运行 `make lint`，在 `frontend/` 运行 `npm test` 和 `npm run build`，核对资产搜索、特殊代码、价格与汇率请求，以及个人详情和同步路由。

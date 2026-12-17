@@ -1,5 +1,7 @@
 # 实施进度
 
+> 本文记录各阶段的验收结果。后续版本已新增[自动重算与恢复](../../snapshots/snapshots-implement.md#自动重算与恢复)，交易变更后会逐日补齐并重算历史快照，也会[主动检查旧账与漏结日期](../../snapshots/snapshots-implement.md#历史缺口检测)。当前表结构见[建表清单](../../market-data/market-data-implement.md#空库初始化)。
+
 > 更新：2026-12-17 | 共 9 份实施文档、65 个步骤，已完成 65 步
 
 ---

@@ -245,6 +245,9 @@ backend/staticfiles/
 backend/media/
 *.dump
 
+# 嵌套仓库（独立 Git 管理，不纳入本项目）
+/sites/start-page/
+
 # macOS
 .DS_Store
 
