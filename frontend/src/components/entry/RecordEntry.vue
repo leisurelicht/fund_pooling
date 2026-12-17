@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { originalMoney } from '@/utils/numberDisplay'
+import { dateSpan } from '@/utils/date'
 import AssetSearchSelect from '@/components/shared/AssetSearchSelect.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import SIPPlanSelect from '@/components/sips/SIPPlanSelect.vue'
@@ -15,6 +16,12 @@ import EntryDialog from './EntryDialog.vue'
 import EntryRetry from './EntryRetry.vue'
 
 const statusLabel = { pending: '待确认', confirmed: '已确认', failed: '失败', voided: '已作废' }
+const affectedDates = computed(() => {
+  const ranges = receipt.value?.recalculate_ranges
+  const first = ranges?.[0]
+  const last = ranges?.at(-1)
+  return first && last ? dateSpan(first.from_date, last.to_date) : ''
+})
 const { show, open, type, form, requestId, today, busy, error, pending, save, retry, available, channelRestriction, loadingHoldings,
   holdingsError, ratesError, retryHoldings, retryRate, editRate, currency, isOpening, otcBuy, otcSell, preview, submit, reset } = useRecordEntry(saved)
 const actionType = computed(() => {
@@ -61,17 +68,8 @@ function saved(row: Transaction) {
       <template v-if="'deleted' in receipt">已删除流水 #{{ receipt.id }}</template>
       <template v-else>已保存流水 #{{ receipt.id }} · {{ statusLabel[receipt.status] }}</template>
       <p v-if="!('deleted' in receipt) && receipt.type === 'transfer_out' && receipt.status === 'confirmed' && receipt.amount != null">已保存成对转移，录入结转成本 {{ originalMoney(receipt.amount, receipt.currency) }}。</p>
-      <template v-if="receipt.recalculate_ranges?.length">
-        <p>交易日 {{ receipt.trade_date }}。受影响的已有快照从 {{ receipt.recalculate_ranges[0]?.from_date }} 至 {{ receipt.recalculate_ranges.at(-1)?.to_date }}。</p>
-        <p v-if="receipt.recalculate_ranges.length > 1">请按日期顺序分批核对，每次最多 365 天。</p>
-        <div v-for="range in receipt.recalculate_ranges" :key="range.from_date">
-          <RouterLink :to="{ name: 'settings', query: { ...range } }"
-            @click="receipt?.recalculate_ranges?.length === 1 && (receipt = null)">
-            {{ receipt.recalculate_ranges.length === 1 ? '重算快照' : `重算 ${range.from_date} 至 ${range.to_date}` }}
-          </RouterLink>
-        </div>
-      </template>
-      <button type="button" @click="receipt = null">{{ receipt.recalculate_ranges?.length ? '暂不重算' : '关闭' }}</button>
+      <p v-if="affectedDates">系统会自动补齐并重算 {{ affectedDates }} 的快照。</p>
+      <button type="button" @click="receipt = null">关闭</button>
     </div>
     <EntryDialog v-if="show" :busy="busy" :pending="!!pending" :error="error" @close="reset">
       <div class="re__field">

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import RecordEntry from '@/components/entry/RecordEntry.vue'
 import AppTopbar from '@/components/app/AppTopbar.vue'
+import SnapshotRebuildNotice from '@/components/app/SnapshotRebuildNotice.vue'
 import BottomTabBar from '@/components/app/BottomTabBar.vue'
 import ErrorBanner from '@/components/shared/ErrorBanner.vue'
 import { logout, session } from '@/auth/session'
@@ -46,6 +47,7 @@ async function handleLogout() {
       <ErrorBanner class="logout-error" :message="logoutError" @dismiss="logoutError = ''">
         <button class="ghost-button" type="button" @click="handleLogout">重试退出</button>
       </ErrorBanner>
+      <SnapshotRebuildNotice />
       <router-view />
     </main>
     <BottomTabBar v-if="mobile" />

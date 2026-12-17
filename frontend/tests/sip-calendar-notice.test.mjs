@@ -9,9 +9,9 @@ test('日历提示仅在当前标签页的同一账本会话保持关闭', async
     removeItem: key => values.delete(key),
   } })
   try {
-    const notice = await import('../src/components/sips/calendarNotice.ts')
+    const notice = await import('../src/stores/calendarNotice.ts')
     notice.setCalendarNoticeDismissed(12)
-    const refreshed = await import('../src/components/sips/calendarNotice.ts?reload')
+    const refreshed = await import('../src/stores/calendarNotice.ts?reload')
     assert.equal(refreshed.isCalendarNoticeDismissed(12), true)
     assert.equal(refreshed.isCalendarNoticeDismissed(13), false)
     refreshed.setCalendarNoticeDismissed(null)

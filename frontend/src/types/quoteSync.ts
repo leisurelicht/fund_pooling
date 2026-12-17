@@ -8,6 +8,7 @@ export interface SyncFailure {
 }
 
 export interface QuoteSyncState {
+  has_price_targets: boolean
   price_synced_at: string | null
   fx_synced_at: string | null
   last_sync_failures: SyncFailure[]

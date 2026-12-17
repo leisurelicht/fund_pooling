@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue'
 import type { User } from '@/api/auth'
 import { session } from '@/auth/session'
-import { rememberCreate } from '@/components/sips/createRecovery'
+import { clearSipState } from '@/stores/sips'
 import type { LedgerCounts } from '@/types/dataManagement'
 import type { LedgerReceipt } from '@/types/transactions'
 
@@ -23,8 +23,7 @@ export function publishLedgerReceipt(owner: User | null, row: LedgerReceipt) {
 
 export function publishClearReceipt(owner: User, result: LedgerCounts) {
   if (owner !== session.user || owner.id !== result.user_id) return
-  rememberCreate(owner.id, null)
-  try { localStorage.removeItem(`sip-last-channel:${owner.id}`) } catch { /* 浏览器可能禁用存储 */ }
+  clearSipState(owner.id)
   ledgerReceipt.value = null
   clearReceipt.value = result
   ledgerRevision.value++

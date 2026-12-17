@@ -1,13 +1,13 @@
-import { request } from '../client'
+import { ledgerRequest } from '../ledger'
 import type { PositionsResponse, Summary } from '@/types/portfolio'
 
 export async function fetchSummary(): Promise<Summary> {
-  return request('/portfolio/summary/')
+  return ledgerRequest('/portfolio/summary/')
 }
 
 export async function fetchPositions(
   params: Record<string, string> = {},
 ): Promise<PositionsResponse> {
   const qs = new URLSearchParams(params).toString()
-  return request(`/portfolio/positions/${qs ? '?' + qs : ''}`)
+  return ledgerRequest(`/portfolio/positions/${qs ? '?' + qs : ''}`)
 }

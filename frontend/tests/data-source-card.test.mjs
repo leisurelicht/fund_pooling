@@ -8,7 +8,7 @@ const server = await createTestServer()
 const { default: Card } = await server.ssrLoadModule('/src/components/settings/DataSourceCard.vue')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const prefs = { theme: 'light', green_up: false, price_sync_enabled: true, fx_sync_enabled: true }
-const empty = { price_synced_at: null, fx_synced_at: null, last_sync_failures: [] }
+const empty = { has_price_targets: true, price_synced_at: null, fx_synced_at: null, last_sync_failures: [] }
 const defaults = { ...prefs, ...empty }
 const statusPath = '/api/quote-sync/status/'
 const preferencesPath = '/api/preferences/'
@@ -48,6 +48,17 @@ async function setup(t, responses, run) {
   }))
   return { html, calls, card }
 }
+
+test('空仓且无待补价格时，首次加载和立即同步后仅价格行显示无需同步', async t => {
+  const status = { ...empty, has_price_targets: false }
+  const skipped = { ...result, price: { success: 0, failed: 0, failures: [] } }
+  const { html } = await setup(t, [status, prefs, skipped, status], async card => {
+    assert.equal(card.settings.value.has_price_targets, false)
+    await card.perform('sync')
+  })
+  assert.match(html, /价格同步.*暂无持仓，无需同步.*汇率同步.*从未同步/s)
+  assert.equal(html.match(/从未同步/g).length, 1)
+})
 
 test('首次进入数据源，显示两个已开启的开关、未同步状态和外币折算提醒', async t => {
   const { html } = await setup(t, [empty, prefs])

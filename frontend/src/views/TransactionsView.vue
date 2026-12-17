@@ -1,16 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
-import { ApiError } from '@/api/client'
-import { fetchTransaction } from '@/api/transactions'
 import EditDialog from '@/components/transactions/EditDialog.vue'
 import ConfirmDialog from '@/components/transactions/ConfirmDialog.vue'
 import VoidRestoreDialog from '@/components/transactions/VoidRestoreDialog.vue'
 import ReceiptDialog from '@/components/transactions/ReceiptDialog.vue'
 import TransactionActions from '@/components/transactions/TransactionActions.vue'
-import { session } from '@/auth/session'
-import type { User } from '@/api/auth'
-import { ledgerReceipt, publishLedgerReceipt } from '@/stores/ledger'
-import type { LedgerReceipt, TransactionReceipt } from '@/types/transactions'
 import { useRoute, useRouter } from 'vue-router'
 import TransferForm from '@/components/transactions/TransferForm.vue'
 import DateFilter from '@/components/transactions/DateFilter.vue'
@@ -18,8 +12,9 @@ import AssetFilter from '@/components/transactions/AssetFilter.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { missingValue, money, originalMoney, shareCount, unitPrice } from '@/utils/numberDisplay'
-import { missingShares, rowActions, statusName, typeNames } from '@/components/transactions/transactionDisplay'
+import { missingShares, statusName, typeNames } from '@/components/transactions/transactionDisplay'
 import { usePendingTransactions, useTransactions } from '@/composables/useTransactions'
+import { useTransactionActions } from '@/composables/useTransactionActions'
 import { useListReturn } from '@/composables/useListReturn'
 import { assetDetailLocation } from '@/router/assetDetail'
 
@@ -56,52 +51,11 @@ restoreWhenReady(
   () => loading.value ? undefined : !!result.value?.count && saved?.fullPath === route.fullPath,
   () => pendingLoading.value ? undefined : !!pending.value?.count && pendingPage.value === initialPending,
 )
-const selected = ref<TransactionReceipt | null>(null)
-const selectedAction = ref('')
-watch(() => session.user, () => { selected.value = null })
-const changeActions = ['撤销', '作废', '恢复为待确认']
-const editActions = ['修改', '改实扣金额', '删除']
-const opening = ref(false)
-const actionError = ref('')
-let selectedOwner: User | null = null
-async function missingTransaction() {
-  selected.value = null
-  actionError.value = '该流水已删除或已无法访问。'
-  await Promise.all([load(), loadPending()])
-}
-async function openAction(id: number, action: string) {
-  if (opening.value) return
-  const owner = session.user
-  selected.value = null
-  ledgerReceipt.value = null
-  opening.value = true
-  actionError.value = ''
-  try {
-    const row = await fetchTransaction(id)
-    if (!owner || owner !== session.user) return
-    selectedOwner = owner
-    if ((changeActions.includes(action) || editActions.includes(action)) && !rowActions(row).includes(action)) {
-      actionError.value = '流水状态已更新，请重新核对'
-      await Promise.all([load(), loadPending()])
-      return
-    }
-    selectedAction.value = action
-    selected.value = row
-  } catch (e) {
-    if (owner !== session.user) return
-    if (e instanceof ApiError && e.status === 404) await missingTransaction()
-    else actionError.value = e instanceof Error ? e.message : '交易读取失败'
-  }
-  finally { opening.value = false }
-}
-async function reloadSelected() {
-  const row = selected.value
-  if (row) await Promise.all([openAction(row.id, selectedAction.value), load(), loadPending()])
-}
-function confirmed(row: LedgerReceipt) {
-  selected.value = null
-  publishLedgerReceipt(selectedOwner, row)
-}
+
+const {
+  selected, opening, actionError, openAction, closeAction, missingTransaction, reloadSelected, confirmed,
+} = useTransactionActions(() => Promise.all([load(), loadPending()]))
+
 const types = ['buy', 'sell', 'cash_dividend', 'reinvest_dividend', 'share_adjustment', 'transfer', 'opening_balance', 'transfer_out', 'transfer_in'] as const
 function inputValue(event: Event) {
   return (event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value
@@ -120,12 +74,14 @@ function sortState(field: string) {
   <div class="page transactions">
     <h2>交易记录</h2>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
-    <VoidRestoreDialog v-if="selected && changeActions.includes(selectedAction)" :row="selected" :restore="selectedAction === '恢复为待确认'" @close="selected = null" @saved="confirmed" @missing="missingTransaction" />
-    <EditDialog v-else-if="selected && editActions.includes(selectedAction)" :row="selected" :deleting="selectedAction === '删除'"
-      @close="selected = null" @saved="confirmed" @missing="missingTransaction" @reload="reloadSelected" />
-    <ReceiptDialog v-else-if="selected && (['操作历史', '查看回单'].includes(selectedAction) || selected.status !== 'pending')" :history-only="selectedAction === '操作历史'" :row="selected" @close="selected = null" />
-    <ConfirmDialog v-else-if="selected" :key="selected.version" :row="selected" @close="selected = null"
-      @saved="confirmed" @missing="missingTransaction" @reload="openAction(selected.id, '确认')" />
+    <VoidRestoreDialog v-if="selected?.dialog === 'reversal'" :row="selected.row" :restore="selected.action === 'restore'"
+      @close="closeAction" @saved="confirmed" @missing="missingTransaction" />
+    <EditDialog v-else-if="selected?.dialog === 'edit'" :row="selected.row" :deleting="selected.action === 'delete'"
+      @close="closeAction" @saved="confirmed" @missing="missingTransaction" @reload="reloadSelected" />
+    <ReceiptDialog v-else-if="selected?.dialog === 'receipt'" :history-only="selected.action === 'history'"
+      :row="selected.row" @close="closeAction" />
+    <ConfirmDialog v-else-if="selected?.dialog === 'confirm'" :key="selected.row.version" :row="selected.row"
+      @close="closeAction" @saved="confirmed" @missing="missingTransaction" @reload="reloadSelected" />
     <TransferForm v-if="route.query.form === 'transfer'" @close="closeTransfer" />
     <section v-if="pending?.count || pendingError" class="pending-panel" aria-label="待确认交易" :aria-busy="pendingLoading">
       <h3>待确认<span v-if="pending">（{{ pending.count }}）</span></h3>

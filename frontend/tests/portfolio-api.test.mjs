@@ -86,3 +86,28 @@ test('独立定投接口保留查询筛选、幂等键和更新版本', async t 
   assert.deepEqual(JSON.parse(updated.body), { status: 'paused' })
   assert.equal(updated.headers.get('X-SIP-Plan-Version'), 'latest-version')
 })
+
+test('四个账本入口共用页面账号，交易与计划的版本请求头保持独立', async t => {
+  const { session } = await server.ssrLoadModule('/src/auth/session.ts')
+  const transactions = await server.ssrLoadModule('/src/api/transactions.ts')
+  const sips = await server.ssrLoadModule('/src/api/sips.ts')
+  const snapshots = await server.ssrLoadModule('/src/api/snapshots.ts')
+  const calls = captureRequests(t)
+  globalThis.document = { cookie: 'csrftoken=test' }
+  t.after(() => { session.user = null; delete globalThis.document })
+  session.user = { id: 13 }
+  await api.fetchPositions()
+  await api.fetchAssetDetail('ABC')
+  await transactions.updateTransaction(3, { amount: '500' }, 'order-v1')
+  await sips.updateSipPlan(8, { status: 'paused' }, 'plan-v2')
+  await snapshots.recalculateSnapshots({ from_date: '2026-11-17', to_date: '2026-11-18' })
+  await snapshots.fetchSnapshotRebuild()
+  assert.equal(calls.length, 6)
+  assert.equal(calls.at(-1).path, '/snapshots/rebuild-status/')
+  assert.ok(calls.every(call => call.headers.get('X-User-Id') === '13'))
+  assert.equal(calls[2].headers.get('X-Transaction-Version'), 'order-v1')
+  assert.equal(calls[3].headers.get('X-SIP-Plan-Version'), 'plan-v2')
+  session.user = { id: 14 }
+  await api.fetchSummary()
+  assert.equal(calls.at(-1).headers.get('X-User-Id'), '14')
+})

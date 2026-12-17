@@ -3,7 +3,7 @@ export const countKeys = [
   'transactions', 'sip_plans', 'channels', 'snapshots', 'sync_states',
   'redemption_receipts', 'redemption_cancellations', 'transaction_status_changes',
   'sip_reconciliations', 'sip_slot_occupancies', 'sip_schedule_windows', 'sip_missing_rates',
-  'snapshot_price_dependencies', 'snapshot_fx_dependencies',
+  'snapshot_price_dependencies', 'snapshot_fx_dependencies', 'snapshot_rebuilds',
 ] as const
 
 export type LedgerCounts = { user_id: number } & Record<typeof countKeys[number], number>

@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { ApiError } from '@/api/client'
 import { createAssetPrice, deleteAssetPrice, fetchAssetPriceList, fetchAssetPrices } from '@/api/marketData'
+import { snapshotRevision } from '@/composables/useSnapshotRebuild'
 import type { AssetPrice, ChartPriceKind, PricePoint } from '@/types/marketData'
 import type { AssetDetail } from '@/types/portfolio'
 import { shanghaiDate } from '@/utils/date'
@@ -12,6 +13,8 @@ export type PriceRange = 1 | 3 | 12 | 'all'
 const changedPrice = shallowRef<{ code: string }>()
 
 export function onPriceChange(code: MaybeRefOrGetter<string>, refresh: () => void) {
+  // A background replay can fill more than one series, including the valuation FX rate.
+  watch(snapshotRevision, refresh)
   watch(changedPrice, change => {
     if (change?.code === toValue(code)) refresh()
   }, { flush: 'sync' })

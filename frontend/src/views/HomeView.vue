@@ -4,6 +4,7 @@ import SummaryStrip from '@/components/overview/SummaryStrip.vue'
 import PositionList from '@/components/overview/PositionList.vue'
 import DataCounts from '@/components/data-management/DataCounts.vue'
 import { usePositions } from '@/composables/usePositions'
+import { snapshotRevision } from '@/composables/useSnapshotRebuild'
 import { clearReceipt, ledgerRevision } from '@/stores/ledger'
 const summary = useTemplateRef('summaryStrip')
 const list = useTemplateRef<{ tableScroller: HTMLElement | null }>('positionList')
@@ -17,7 +18,7 @@ function refresh(periodic = false) {
 }
 
 // 指标和持仓共用同一轮刷新，保留持仓的分组、页码与排序。
-watch(ledgerRevision, () => refresh())
+watch([ledgerRevision, snapshotRevision], () => refresh())
 let timer: ReturnType<typeof setInterval>
 onMounted(() => { timer = setInterval(() => refresh(true), 60_000) })
 onBeforeUnmount(() => {

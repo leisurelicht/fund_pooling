@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { shanghaiDate } from '@/utils/date'
+import { inclusiveDays, shanghaiDate } from '@/utils/date'
 import { recalculateSnapshots } from '@/api/snapshots'
+import { session } from '@/auth/session'
+import { snapshotsRecalculated } from '@/composables/useSnapshotRebuild'
 import type { RecalculateResult, SnapshotRange } from '@/types/snapshots'
 
 const props = defineProps<{ initialRange?: SnapshotRange }>()
@@ -12,7 +14,7 @@ const range = reactive<SnapshotRange>(props.initialRange ? { ...props.initialRan
   from_date: new Date(Date.parse(today) - 30 * dayMs).toISOString().slice(0, 10),
   to_date: today,
 })
-const days = computed(() => (Date.parse(range.to_date) - Date.parse(range.from_date)) / dayMs + 1)
+const days = computed(() => inclusiveDays(range.from_date, range.to_date))
 const rangeError = computed(() => {
   if (!Number.isFinite(days.value)) return '请选择开始和结束日期'
   if (days.value < 1) return '结束日期不能早于开始日期'
@@ -31,8 +33,10 @@ async function submit() {
   if (busy.value || rangeError.value || !confirming.value) return
   busy.value = true
   error.value = ''
+  const owner = session.user
   try {
     result.value = await recalculateSnapshots({ ...range })
+    if (owner === session.user) snapshotsRecalculated()
   } catch (err) {
     error.value = err instanceof Error ? err.message : '重算失败，请重试'
   } finally {
@@ -53,7 +57,8 @@ async function submit() {
     </template>
     <template v-else-if="confirming">
       <p>{{ range.from_date }} 至 {{ range.to_date }}，共 {{ days }} 天</p>
-      <p>将根据最新流水重新计算所选日期的持仓和收益，覆盖区间内已有的快照。</p>
+      <p>将按最新流水逐日重算持仓和收益，补齐缺失日期并覆盖区间内已有的快照。</p>
+      <p>如缺少净值或汇率，后台会立即从已开启的数据源补取。行情到达后自动更新收益，关闭窗口不影响补算。</p>
       <p v-if="range.to_date === today">上海时间 23:50 前生成的当日试算结果会在日终结算时按最新流水更新。</p>
       <p v-if="error" role="alert" class="alert">{{ error }}</p>
       <footer>

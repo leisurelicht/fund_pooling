@@ -8,6 +8,7 @@ import { createTestServer } from './helpers/vite.mjs'
 const server = await createTestServer()
 const { priceListInterval, useAssetPriceList, useAssetPrices } = await server.ssrLoadModule('/src/composables/useAssetPrices.ts')
 const { useAssetDetail } = await server.ssrLoadModule('/src/composables/useAssetDetail.ts')
+const { snapshotRevision } = await server.ssrLoadModule('/src/composables/useSnapshotRebuild.ts')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const { default: PriceList } = await server.ssrLoadModule('/src/components/asset-detail/PriceList.vue')
 
@@ -151,6 +152,15 @@ test('历史补价、同日覆盖、删除后刷新列表、详情与选中区�
   assert.equal(detail.holdings.value[0].market_value, null)
   assert.equal(detailReads, 4)
   assert.equal(charts.length, 4)
+  saved = { ...input, source: 'auto' }
+  snapshotRevision.value++
+  await setImmediate()
+  assert.equal(list.through.value, iopv.date)
+  assert.deepEqual(list.rows.value, [saved])
+  assert.deepEqual(chart.points.value, [saved])
+  assert.equal(detail.holdings.value[0].market_value, input.price)
+  assert.equal(detailReads, 5)
+  assert.equal(charts.length, 5)
   assert.equal(new Set(charts).size, 1)
   assert.match(charts[0], /kind=close&from=0001-01-01/)
 })

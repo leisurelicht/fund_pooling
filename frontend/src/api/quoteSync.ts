@@ -16,7 +16,8 @@ export async function fetchSyncStatus(userId: number): Promise<QuoteSyncState> {
   const state = await request<QuoteSyncState>('/quote-sync/status/', {
     headers: { 'X-User-Id': String(userId) }, cache: 'no-store',
   })
-  if (!state || !validTime(state.price_synced_at) || !validTime(state.fx_synced_at)
+  if (!state || typeof state.has_price_targets !== 'boolean'
+    || !validTime(state.price_synced_at) || !validTime(state.fx_synced_at)
     || !validFailures(state.last_sync_failures)) {
     throw new Error('未收到完整的同步状态')
   }

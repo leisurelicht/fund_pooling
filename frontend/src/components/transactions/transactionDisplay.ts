@@ -1,4 +1,4 @@
-import type { RecentTransaction, TransactionListRow, TransactionType } from '@/types/transactions'
+import type { RecentTransaction, TransactionType } from '@/types/transactions'
 
 export const typeNames: Record<TransactionType, string> = {
   buy: '买入', sell: '卖出', cash_dividend: '现金分红', reinvest_dividend: '红利再投',
@@ -16,13 +16,4 @@ export function missingShares(row: RecentTransaction) {
   if (row.status === 'pending') return '待定'
   if (row.status === 'failed' || (row.status === 'voided' && row.confirmed_amount == null)) return '未成交'
   return '—'
-}
-
-export function rowActions(row: TransactionListRow): string[] {
-  if (row.status === 'confirmed') return row.venue === 'otc' && ['buy', 'sell'].includes(row.type)
-    ? ['查看回单', '撤销'] : ['撤销']
-  if (row.status === 'voided') return row.source === 'sip' ? [...(row.restorable_void_id ? ['恢复为待确认'] : []), '操作历史'] : []
-  if (row.status === 'failed') return ['查看回单']
-  if (Number(row.confirmed_shares) > 0) return ['查看回单', '登记剩余结果']
-  return row.source === 'sip' ? ['改实扣金额', '作废', '确认', '操作历史'] : ['修改', '删除', '确认']
 }

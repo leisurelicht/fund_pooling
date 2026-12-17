@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { TransactionListRow } from '@/types/transactions'
-import { rowActions } from './transactionDisplay'
+import { rowActions, transactionActions, type TransactionAction } from './actions'
 
 const props = defineProps<{ row: TransactionListRow; busy: boolean }>()
-const emit = defineEmits<{ action: [id: number, action: string] }>()
+const emit = defineEmits<{ action: [id: number, action: TransactionAction] }>()
 const actions = computed(() => rowActions(props.row))
 </script>
 
 <template>
   <div class="actions">
     <button v-for="action in actions" :key="action" type="button" :disabled="busy"
-      @click="emit('action', row.id, action)">{{ action }}</button>
+      @click="emit('action', row.id, action)">{{ transactionActions[action].label }}</button>
     <span v-if="!actions.length">—</span>
   </div>
 </template>

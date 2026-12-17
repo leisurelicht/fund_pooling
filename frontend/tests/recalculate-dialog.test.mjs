@@ -36,7 +36,7 @@ test('独立入口按上海日期预填过去 30 天至今天，确认页提醒�
     },
   })
   assert.match(html, /2026-10-22 至 2026-11-21，共 31 天/)
-  assert.match(html, /覆盖区间内已有的快照/)
+  assert.match(html, /补齐缺失日期并覆盖区间内已有的快照/)
   assert.match(html, /上海时间 23:50/)
   assert.match(html, /返回修改.*确认重算/s)
   assert.deepEqual(calls, [])

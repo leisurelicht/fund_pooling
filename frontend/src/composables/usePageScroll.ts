@@ -31,7 +31,7 @@ export function usePageScroll(loading: () => boolean) {
     onBeforeRouteLeave(() => save?.())
     onBeforeRouteUpdate(() => save?.())
 
-    // 同一设置页内从补记回执打开重算也会新增历史记录，但不会重新挂载页面。
+    // 同一设置页内从快照提示打开重算也会新增历史记录，但不会重新挂载页面。
     watch(router.currentRoute, (route, _previous, onCleanup) => {
       if (route.name !== page) return
       const { scrollOwner, scrollEntry, position } = history.state

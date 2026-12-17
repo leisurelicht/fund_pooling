@@ -2,6 +2,7 @@ import { ref, shallowRef, watch, type Ref } from 'vue'
 import { fetchPerformance } from '@/api/analytics'
 import { ApiError } from '@/api/client'
 import { session } from '@/auth/session'
+import { snapshotRevision } from '@/composables/useSnapshotRebuild'
 import { ledgerRevision } from '@/stores/ledger'
 import type { PerformanceRange, PerformanceReport } from '@/types/analytics'
 
@@ -10,7 +11,7 @@ export function usePerformance(range: Ref<PerformanceRange>) {
   const loading = ref(false)
   const error = ref('')
   const attempt = ref(0)
-  watch([range, () => session.user, ledgerRevision, attempt], async ([period, owner], _, cleanup) => {
+  watch([range, () => session.user, ledgerRevision, snapshotRevision, attempt], async ([period, owner], _, cleanup) => {
     const controller = new AbortController()
     cleanup(() => controller.abort())
     report.value = null

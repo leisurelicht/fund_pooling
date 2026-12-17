@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { setCalendarNoticeDismissed } from '@/components/sips/calendarNotice'
+import { setCalendarNoticeDismissed } from '@/stores/calendarNotice'
 
 import {
   fetchMe,

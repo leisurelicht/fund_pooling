@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ApiError } from '@/api/client'
 import { createSipPlan, fetchSipPlans, updateSipPlan } from '@/api/sips'
-import { session } from '@/auth/session'
+import { lastChannel, rememberChannel, type SIPCreateAttempt } from '@/stores/sips'
 import { createRequestId } from '@/utils/requestId'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import { shanghaiDate } from '@/utils/date'
@@ -10,10 +10,10 @@ import type { Asset } from '@/types/marketData'
 import type { SIPPlan, SIPPlanTerms } from '@/types/sips'
 import SIPAssetSelect from './SIPAssetSelect.vue'
 import SIPTermsSummary from './SIPTermsSummary.vue'
-import type { SIPCreateAttempt } from './createRecovery'
 import { statusLabel } from './planDisplay'
 
-const { plan, recovery, recovered, lookupError } = defineProps<{
+const { userId, plan, recovery, recovered, lookupError } = defineProps<{
+  userId: number
   plan: SIPPlan | null; recovery: SIPCreateAttempt | null; recovered: SIPPlan | null; lookupError: string
 }>()
 const emit = defineEmits<{
@@ -22,12 +22,8 @@ const emit = defineEmits<{
 const dialog = ref<HTMLDialogElement | null>(null)
 onMounted(() => dialog.value?.showModal())
 
-const channelKey = `sip-last-channel:${session.user?.id}`
-function lastChannel(): number | null {
-  try { return Number(localStorage.getItem(channelKey)) || null } catch { return null }
-}
 const asset = ref<Asset | null>(null)
-const preferredChannel = plan ? null : lastChannel()
+const preferredChannel = plan ? null : lastChannel(userId)
 const channel = ref<number | null>(null)
 const channelName = ref('')
 const amount = ref(plan?.amount ?? '')
@@ -51,9 +47,6 @@ const verifiedMatch = computed(() => currentPlan.value && attemptedTerms.value &
 
 function close() {
   if (!busy.value) emit('close', plan && attemptedTerms.value ? plan.id : undefined)
-}
-function recordCreate(channelId: number) {
-  try { localStorage.setItem(channelKey, String(channelId)) } catch { /* Storage is optional. */ }
 }
 function sameTerms(row: SIPPlan, terms: SIPPlanTerms) {
   return Number(row.amount) === Number(terms.amount) && row.frequency === terms.frequency &&
@@ -88,7 +81,7 @@ async function checkEdit() {
 async function submitCreate(attempt: SIPCreateAttempt) {
   try {
     const created = await createSipPlan(attempt.payload, attempt.key)
-    recordCreate(created.channel_id)
+    rememberChannel(userId, created.channel_id)
     emit('saved', created.id)
   } catch (e) {
     if (e instanceof ApiError && e.status < 500 && e.status !== 409) {
@@ -107,7 +100,7 @@ async function retryCreate() {
 }
 function acceptRecovered() {
   if (!recovered) return
-  recordCreate(recovered.channel_id)
+  rememberChannel(userId, recovered.channel_id)
   emit('saved', recovered.id)
 }
 async function submit() {

@@ -9,6 +9,24 @@ const server = await createTestServer()
 const { default: Dialog } = await server.ssrLoadModule('/src/components/entry/EntryDialog.vue')
 const { default: RecordEntry } = await server.ssrLoadModule('/src/components/entry/RecordEntry.vue')
 const { default: Transfer } = await server.ssrLoadModule('/src/components/transactions/TransferForm.vue')
+const { ledgerReceipt } = await server.ssrLoadModule('/src/stores/ledger.ts')
+
+test('记账回执包含自动补齐的完整区间，无资金变动时不提示补算', async t => {
+  t.after(() => { ledgerReceipt.value = null })
+  const router = createRouter({ history: createMemoryHistory(), routes: [] })
+  async function receipt(ranges) {
+    ledgerReceipt.value = { id: 7, status: 'pending', recalculate_ranges: ranges }
+    const context = {}
+    await renderToString(createSSRApp(RecordEntry).use(router), context)
+    return context.teleports.body
+  }
+  assert.match(await receipt([
+    { from_date: '2025-11-01', to_date: '2026-10-31' },
+    { from_date: '2026-11-01', to_date: '2026-11-20' },
+  ]), /自动补齐并重算 2025-11-01 至 2026-11-20 的快照/)
+  assert.match(await receipt([{ from_date: '2026-11-17', to_date: '2026-11-17' }]), /重算 2026-11-17 的快照/)
+  assert.doesNotMatch(await receipt([]), /补齐|重算/)
+})
 
 async function renderEntry(type) {
   const router = createRouter({ history: createMemoryHistory(), routes: [

@@ -45,8 +45,7 @@ function choose(value: PerformanceRange) {
       </svg>
       <h3>{{ range === 'all' ? '暂无已结算快照' : '所选时段没有已结算快照' }}</h3>
       <template v-if="range === 'all'">
-        <p>首次日结后，这里会显示累计收益走势和月度收益。已有历史交易时，可以在设置中重算快照。</p>
-        <RouterLink :to="{ name: 'settings' }">前往设置</RouterLink>
+        <p>已有交易缺少快照时，系统会定期检查并自动补齐。今天的交易将在上海时间 23:50 日结后计入。</p>
       </template>
       <button v-else type="button" class="ghost-button" @click="choose('all')">查看全部</button>
     </div>
@@ -70,7 +69,7 @@ function choose(value: PerformanceRange) {
           </tbody>
         </table>
       </section>
-      <p class="footnote">按上海时间日结。补录或更正历史交易后，可前往<RouterLink :to="{ name: 'settings' }">设置</RouterLink>重算快照。</p>
+      <p class="footnote">每天上海时间 23:50 日结。交易变更后会自动重算快照，漏掉的日结也会定期补齐。补算时如缺少净值或汇率，系统会立即从已开启的数据源获取，补齐后自动更新收益。</p>
     </template>
   </div>
 </template>
@@ -86,7 +85,6 @@ h2 { margin: 0; font-size: 24px; color: var(--text-strong); }
 .state { padding: 60px 20px; text-align: center; font-size: 14px; color: var(--text-muted); }
 .state svg { color: var(--accent); margin-bottom: 12px; }
 .state p { max-width: 32em; margin: 0 auto 16px; }
-.footnote a { white-space: nowrap; }
 .monthly p, .footnote { margin: 0; font-size: 13px; color: var(--text-muted); }
 table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; margin-top: 12px; }
 th, td { text-align: left; font-weight: 400; padding: 12px 8px; border-bottom: 1px solid var(--border); }

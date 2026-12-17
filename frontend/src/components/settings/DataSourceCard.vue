@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchSyncStatus, syncQuotes } from '@/api/quoteSync'
+import { snapshotRevision } from '@/composables/useSnapshotRebuild'
 import { preferences } from '@/stores/preferences'
 import type { QuoteSyncResult, QuoteSyncState } from '@/types/quoteSync'
 import FxRateManager from './FxRateManager.vue'
@@ -95,6 +96,13 @@ async function perform(action: Source | 'sync' | 'load') {
 }
 
 onMounted(() => perform('load'))
+let loadedRevision = snapshotRevision.value
+watch([snapshotRevision, busy, () => rates.value?.writing], ([revision, action, writing]) => {
+  if (action || writing || loadedRevision === revision) return
+  loadedRevision = revision
+  void perform('load')
+  void rates.value?.refresh()
+})
 onBeforeUnmount(() => { active = false })
 // 清空账本前等待本轮数据源操作结束，避免预览与执行期间发起新任务。
 defineExpose({ busy, loading: computed(() => busy.value === 'load' || !!rates.value?.loading) })
@@ -118,7 +126,8 @@ defineExpose({ busy, loading: computed(() => busy.value === 'load' || !!rates.va
         <strong>{{ row.label }}</strong>
         <span v-if="busy === row.key" role="status">保存中…</span>
         <p v-if="row.failedOn" class="warning">同步失败（{{ row.failedOn }}）</p>
-        <p>{{ row.updated ? '更新至 ' + row.updated : '从未同步' }}</p>
+        <p v-if="row.key === 'price' && !settings?.has_price_targets">暂无持仓，无需同步</p>
+        <p v-else>{{ row.updated ? '更新至 ' + row.updated : '从未同步' }}</p>
         <p v-if="row.key === 'fx' && !row.updated" class="warning">缺少可用汇率时，外币资产无法折算</p>
       </div>
       <button type="button" role="switch" :aria-label="row.label" :aria-checked="row.enabled"
@@ -127,6 +136,7 @@ defineExpose({ busy, loading: computed(() => busy.value === 'load' || !!rates.va
     <p v-if="settings && !settings.price_sync_enabled && !settings.fx_sync_enabled" class="note">
       同步已关闭，仅使用已有数据和手工录入的数据。
     </p>
+    <p v-else-if="settings" class="note">补算快照时会自动从已开启的数据源补取历史行情。未能补齐的行情会在下次同步时重试。</p>
     <div v-if="result" class="result" role="status">
       <div>价格成功 {{ result.price.success }} 只 / 失败 {{ result.price.failed }} 只</div>
       <div>汇率成功 {{ result.fx.success }} 对 / 失败 {{ result.fx.failed }} 对</div>
