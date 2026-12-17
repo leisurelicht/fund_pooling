@@ -23,6 +23,16 @@
   "mypy-type-checker.cwd": "${workspaceFolder}/backend",
   "mypy-type-checker.args": ["--config-file=${workspaceFolder}/backend/pyproject.toml"],
 
+  // ── 排除 Django 自动生成的迁移文件 ──────────────────────────────
+  // pyproject.toml 里已配置 extend-exclude / exclude，但以下 VS Code 扩展
+  // 不一定读取同一份配置（或读取粒度不同），因此显式在编辑器层面再排除一次。
+  "ruff.exclude": ["*/migrations/*.py"],
+  "ruff.format.exclude": ["*/migrations/*.py"],
+  "mypy-type-checker.exclude": ["**/migrations/**"],
+  "files.watcherExclude": {
+    "**/migrations/**": true
+  },
+
   // ── 编辑器一致性 ────────────────────────────────────────────────
   "files.trimTrailingWhitespace": true,
   "files.insertFinalNewline": true,
