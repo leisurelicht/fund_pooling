@@ -98,12 +98,14 @@
 ## 步 4：账号偏好与数据源卡片
 
 1. 从 `GET /api/preferences/` 读取当前账号的偏好。价格和汇率开关默认开启。`PATCH` 每次只提交改变的开关，详细契约见[用户偏好实施](../../preferences/preferences-implement.md)。
-2. 从 `GET /api/portfolio/sync-status/` 读取价格和汇率最近成功时间及失败清单。两种读取均不落库。
+2. 从 `GET /api/quote-sync/status/` 读取价格和汇率最近成功时间及失败清单。两种读取均不落库。
 3. `DataSourceCard.vue` 展示两行开关，显示最近同步时间或「从未同步」。缺汇率时显示折算限制。失败项按代码、日期、原因列出，每个来源标明最近的失败日期。
-4. 「立即同步」调用 `POST /api/portfolio/assets/sync/`。展示结果后重新获取同步状态和汇率。回执中断只核对状态，不重发任务。
+4. 「立即同步」调用 `POST /api/quote-sync/`。展示结果后重新获取同步状态和汇率。回执中断只读回状态与汇率，不重发任务。详见[行情同步实施](../../quote-sync/quote-sync-implement.md)。
 5. 切换账号后丢弃旧请求的返回值。读不到偏好或任务状态时，先重试读取再操作。
 
 ### 步 4 验收记录
+
+2026-12-17，浏览器验证设置页加载及跨页面返回后的时间与失败信息。隔离数据库通过登录、账号与 CSRF 校验、定投确认、补价及快照更新联验。重复同步不再请求已取得的报价。
 
 2026-12-16，已验证独立偏好与状态接口、并发首次更新保留两项修改、账号切换时拒绝旧标签页请求，以及单独重建偏好表后同步记录仍然可查。浏览器刷新设置页后成功显示已有同步时间和两个开关。
 
@@ -219,18 +221,18 @@
    - 赎回成交回单未提供费用时，CSV 的 `fee` 单元格留空，回单明确免收时导出 `0.00`。分次赎回合并导出时，仅在各次已成交回单的费用都已知时填写费用合计。净款照常导出。
 3. 金额/份额/价格/汇率等数值列保持原始精度；`Content-Type: text/csv`，`Content-Disposition: attachment`
 4. 路由：`/api/transactions/export/`
-5. `views/` 下加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
+5. `data_management.views` 处理统计和清空。清空提交 `confirm_text` 与预览账号 `user_id`，以登录会话限定清空范围。
 6. 按功能设计校验固定文字「确认删除」，不匹配时返回 400
 7. 删除当前用户的 Transaction、SIPPlan、UserChannel、DailySnapshot、QuoteSyncState 及其关联记录。保留 UserPreferences 和共享的 Channel、Asset、AssetPrice、FxRate，包括手工行情。
-8. 沿用交易写入的用户行锁，在同一事务清理交易及其回单、结案与操作记录，再清理其引用的个人计划和渠道。事务提交成功后返回各表删除计数；失败整笔回滚。
-9. 路由：`/api/portfolio/data/clear/`
+8. 与日结共用 `snapshots.locks`，先锁行情再锁用户，在同一事务清理交易及其回单、结案与操作记录，再清理其引用的个人计划和渠道。事务提交成功后返回各表删除计数；失败整笔回滚。
+9. 路由：`/api/data-management/clear/`
 
 **前端**：
-1. `api/transactions.ts` 提供 `exportTransactions(ownerId?): Promise<Blob>`，下载前核对当前账号。`api/portfolio/data.ts` 提供 `fetchDataStats` 和 `clearData`。
-2. 创建 `components/settings/DataActions.vue`：卡片内「导出数据」「重算快照」「清空所有数据」三个按钮
+1. `api/transactions.ts` 提供 `exportTransactions(ownerId?): Promise<Blob>`，下载前核对当前账号。`api/dataManagement.ts` 提供 `fetchDataStats` 和 `clearData`。
+2. 创建 `components/data-management/DataActions.vue`：卡片内「导出数据」「重算快照」「清空所有数据」三个按钮
 3. 「导出数据」点击直接调 `exportTransactions`，触发 CSV 下载，文件名 `transactions_YYYY-MM-DD.csv`
 4. 「清空所有数据」点击打开确认框：
-   - 先调 `GET /api/portfolio/data/stats/` 展示当前用户各类个人数据计数。预览与清空共用范围，实际删除数以提交成功的响应为准。`transaction_status_changes` 统计全部交易的状态记录，定投核对另计入 `sip_reconciliations`
+   - 先调 `GET /api/data-management/stats/` 展示当前用户各类个人数据计数。预览与清空共用范围，实际删除数以提交成功的响应为准。`transaction_status_changes` 统计全部交易的状态记录，定投核对另计入 `sip_reconciliations`
    - 确认框列出本账本将删除的交易、定投计划、渠道、快照和行情同步记录，按 `sync_states` 展示同步记录数，注明保留外观、同步开关、预置目录和共享行情。
    - 输入框提示「请输入『确认删除』」，输入完全匹配时启用「清空」按钮
    - 输入匹配后调 `clearData`，成功后跳转总览（此时总览为空状态）
@@ -246,7 +248,7 @@
 
 2026-12-15，在 Chrome 159 和本机隔离 PostgreSQL 17.12 上验证导出、清空和双账本隔离。首轮独立审查发现部分赎回沿用了申请汇率。修复后第二轮独立复审通过，另验 1,003 笔跨批次导出和三次异率成交。
 
-CSV 按流水顺序导出当前账本的全部交易，每笔申请一行，共 19 列。场外赎回保留原申请份额，毛额和净款按实际成交回单以原币合计。任一回单缺手续费时合计费用留空。没有回单时沿用原交易的汇率，单张或多张同率回单使用实际成交汇率。多张回单汇率不同时，`fx_rate` 单元格存放按成交顺序排列的 JSON 数组，每项包含 `confirm_date`、`amount`、`fee`、`net_proceeds` 和 `fx_rate`。数值用十进制字符串保留原精度，未知费用为 `null`，可按各次净款和汇率还原人民币现金流。
+CSV 按流水顺序导出当前账本的全部交易，每笔申请一行，共 19 列。场外赎回保留原申请份额，毛额和净款按实际成交回单以原币合计。任一回单缺手续费时合计费用留空。尚无成交时显示申请汇率，单张或多张同率回单使用实际成交汇率。多张回单汇率不同时，`fx_rate` 单元格存放按成交顺序排列的 JSON 数组，每项包含 `confirm_date`、`amount`、`fee`、`net_proceeds` 和 `fx_rate`。数值用十进制字符串保留原精度，未知费用为 `null`，可按各次净款和汇率还原人民币现金流。
 
 | 场景 | 实测结果 |
 |---|---|

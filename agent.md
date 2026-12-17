@@ -25,7 +25,10 @@ fund_pooling/
 │   ├── sips/            # 定投计划、排期、扣款及对账
 │   ├── snapshots/       # 日结、收益、快照重算与行情回补
 │   ├── transactions/    # 交易、状态历史、赎回、份额与成本重放、导出
-│   ├── portfolio/       # 持仓估值、收益、行情同步与个人账本管理
+│   ├── quote_sync/      # 行情同步任务、价格与汇率需求、按用户记录同步状态
+│   ├── portfolio/       # 持有区间、持仓估值、总览与个人资产详情
+│   ├── analytics/       # 年化收益、已日结的累计收益走势与月度汇总
+│   ├── data_management/ # 账本统计、清空和演示数据命令
 │   └── pyproject.toml   # uv 依赖 + ruff 规则
 ├── frontend/src/
 │   ├── api/             # fetch 封装、CSRF、错误处理
@@ -120,13 +123,22 @@ docs/<domain>/
   份额、成本和在途由 `transactions/domain/` 重放，持仓估值和快照共用同一结果。
   建表顺序为定投计划、交易、定投扣款名额与对账记录。
 - **账号偏好**使用 `/api/preferences/`，前端通过 `stores/preferences.ts` 共用当前账号的偏好。
-  行情同步结果由账本维护，`/api/portfolio/sync-status/` 只读。清空账本应保留账号偏好。
+  清空账本应当保留账号偏好，删除当前用户的同步记录。
+- **行情同步**使用 `POST /api/quote-sync/` 和 `GET /api/quote-sync/status/`，前端直接使用
+  `api/quoteSync.ts` 和 `types/quoteSync.ts`。`quote_sync` 汇总持有区间、定投备汇日期和快照缺口，
+  手动同步与 `settle_snapshot --sync` 共用 `quote_sync.services.sync_quotes`。
 - **市场数据**的接口统一放在 `/api/market-data/`，前端使用 `api/marketData.ts` 和 `types/marketData.ts`。
-  行情写入和删除通过 `market_data.services.quotes` 处理。`portfolio` 汇总持仓、定投与快照缺口并发起同步。
+  行情写入和删除通过 `market_data.services.quotes` 处理。
   `snapshots` 订阅行情变更，在同一事务内修复受影响的快照。共享行情模块保持独立，避免反向导入个人账本。
 - **定投与快照**分别使用 `/api/sips/` 和 `/api/snapshots/`，前端从 `api/sips.ts`、`api/snapshots.ts`
   以及同名 `types/` 模块直接导入。交易确认和撤销通过交易接口处理，日结与扣款调度命令由各自应用维护。
-- **前端账本接口**与类型按业务分别放在 `api/portfolio/` 和 `types/portfolio/`，
-  通过各自的 `portfolio.ts` 统一导出。
+- **持仓**在 `portfolio/domain/` 计算持有区间与估值。交易持仓选项、行情同步和日结仅复用领域计算。
+  页面查询在 `portfolio/services/` 组合账本、当日涨跌和年化，接口层负责身份、分页和序列化。
+  前端持仓、总览和资产详情从 `api/portfolio.ts` 和 `types/portfolio.ts` 导入。
+- **收益分析**的 `analytics.returns` 只处理现金流与期末价值。历史分析通过 `snapshots.history` 读取已结算快照。
+  分析页使用 `GET /api/analytics/performance/`，前端从 `api/analytics.ts` 和 `types/analytics.ts` 导入。
+- **账本数据管理**使用 `/api/data-management/`，前端从 `api/dataManagement.ts` 和 `types/dataManagement.ts` 导入。
+  清空预览与实际回执共用范围。新增个人数据表时核对关联记录、删除顺序、清空计数和账号隔离。
+  交易导出和快照重算由各自应用提供。
 - **新增页面**：`views/` 下新建组件 → `router/index.ts` 加路由（需登录则不加 `meta: { public: true }`）
 - **新增模型**：在对应 app 的 `models.py`（或 `models/` 包内按域分文件）定义 → `makemigrations` → `migrate` → 序列化器 + 视图 + 路由

@@ -29,7 +29,10 @@
 `channels` 维护渠道目录和个人配置。`market_data` 维护跨账户复用的资产、产品规则、交易日历、价格、汇率和行情源。
 [用户偏好](../preferences/preferences-design.md)维护当前账号的外观与行情同步开关。
 [交易](../transactions/transactions-design.md)按个人渠道登记流水、重放份额与成本。[定投](../sips/sips-design.md)维护计划和排期，实际扣款关联交易及其状态历史。
-`portfolio` 按重放结果估值，汇总需要同步的行情并记录同步结果。
+[持仓](../portfolio/portfolio-design.md)按重放结果计算持有区间与估值。领域计算供日结、记账和同步复用，页面查询再组合总览、列表与资产详情。
+[收益分析](../analytics/analytics-design.md)按现金流计算年化收益，按已结算的个人快照生成累计走势和月度收益。
+[账本数据管理](../data-management/data-management-design.md)协调个人记录的统计和清空，共享行情与账号偏好不在清空范围内。
+[行情同步](../quote-sync/quote-sync-design.md)汇总持仓、美元定投和历史快照需要的报价，按账号记录结果。
 [快照](../snapshots/snapshots-design.md)保存日结与收益，在行情写入的同一事务中修复受影响的历史记录。
 这样多个用户持有同一产品时也只维护一份报价，同时各自的交易、持仓及同步状态保持隔离。详见[市场数据设计](../market-data/market-data-design.md)。
 
@@ -147,16 +150,16 @@ venue 描述的是「这笔持仓在哪儿」，属于交易与持仓，不属�
 | sip_plan | 外键，可空，SET_NULL。关联自动生成或按平台实际扣款补记的定投交易 |
 | type | opening_balance / buy / sell / cash_dividend / reinvest_dividend / share_adjustment / transfer_out / transfer_in |
 | venue | exchange（场内）/ otc（场外） |
-| transfer_group | 可空，转出与转入共享同一个配对标识 |
+| transfer_group | 仅转移填写，转出与转入必须共享同一个配对标识 |
 | trade_date | 交易日 |
 | effective_application_date | 场外有效申请日 T。在买入流水中与实扣日 trade_date 分存，历史记录可为空 |
-| confirm_date | 实际份额确认日，待确认时为空；场外买入从这天起入仓，卖出的净流入按这一天归属 |
+| confirm_date | 场外确认日，待确认时为空。买入从确认日起入仓。分批赎回结案后记最后一次成交日，资金按各张回单日期到账 |
 | amount | 发生额，**以资产币种计**，取值按交易类型校验 |
-| confirmed_amount | 场外买入的含费确认金额，与实扣金额同币种。待确认时为空，旧的已确认买入缺此值时沿用实扣金额 |
-| net_proceeds | 场外赎回本次确认的净款，按资产币种保存，精度同 amount。单次成交存于交易，分次成交存于各自回单。历史成交缺此值时，用已有毛额和已记录费用计算 |
+| confirmed_amount | 场外买入的含费确认金额，与实扣金额同币种。待确认时为空。全额或部分确认时必填，整笔失败时为零 |
+| net_proceeds | 卖出净款，按资产币种保存，精度同 amount。场内成交直接记录，场外每次成交均写回单净款并更新申请合计 |
 | failed_on | 平台记录的整笔失败日期，适用于已扣款的场外申购或零成交的场外赎回。两者的份额确认日均为空 |
 | fx_rate | 成交日该币种对 CNY 的汇率，CNY 资产恒为 1 |
-| shares | 份额；份额调整与转出可为负 |
+| shares | 份额调整按增减记正负，转出为负，转入为正 |
 | nav | 成交价，原币，可空 |
 | fee | 手续费，与成交同币种。场外赎回申请和各次成交回单允许为空，表示未提供。明确免收记 0。其余类型默认 0 |
 | realized_gain | 可空，仅 opening_balance 使用：录入时的历史已实现收益（CNY） |
@@ -166,7 +169,7 @@ venue 描述的是「这笔持仓在哪儿」，属于交易与持仓，不属�
 | notes | 自由文本 |
 | created_at / updated_at | |
 
-场外赎回保留原申请份额。分次办理时，每张回单关联原申请，记录本次确认日、成交份额、净值、毛额、费用、成交汇率及剩余份额处理结果。仍有延期份额时原申请保持 pending，余量全部成交或取消后转为 confirmed。有回单的申请按回单逐笔重放，包括申请仍为 pending 时已成交的部分。已有的全额确认流水没有回单明细时沿用原交易的成交字段。
+场外赎回保留原申请份额。全额成交也要写一张回单。每张回单关联原申请，记录本次确认日、成交份额、净值、毛额、费用、成交汇率及剩余份额处理结果。仍有延期份额时原申请保持 pending，余量全部成交或取消后转为 confirmed。持仓和现金流按回单逐笔重放，包括申请仍为 pending 时已成交的部分。数据库在提交时校验申请上的毛额、净款、费用和净值与回单汇总一致。
 
 已部分成交后，平台单独取消全部延期余量时，原申请另记取消日期、取消份额与请求幂等键。从平台取消日起释放剩余占用并结案。持仓、成本、现金流和费用仍只取实际成交回单，列表显示「部分成交，已结束」。
 
@@ -184,12 +187,12 @@ venue 描述的是「这笔持仓在哪儿」，属于交易与持仓，不属�
 | transfer_in | 结转成本 | 正 | 空 | 无（转托管费另计） |
 
 约束：
-- `amount >= 0`。已填写的手续费满足 `fee >= 0`。场外赎回成交回单的手续费为空时，必须保存回单净款。
-- `shares >= 0`，仅 share_adjustment 与 transfer_out 允许为负；**负值直接落库**，
-  重放统一用 `shares += tx.shares`，不再二次取反
+- `amount >= 0`。已填写的手续费满足 `fee >= 0`。场外赎回回单必须保存净款，手续费未知时保持为空。
+- 份额调整、转出与转入按实际增减记账。卖出保存正份额，重放时扣减。
+- 转移在同一事务内提交。每组有一笔转出和一笔转入，份额等量异号，渠道或场所不同。用户、资产、日期、状态、结转金额、汇率及请求标识一致。
 - **同一 (user, asset, channel, venue) 最多一条未撤销的 opening_balance**（部分唯一索引）
 - 持仓分组键：`(asset, channel, venue)`
-- 索引：`(user, trade_date)`、`(user, asset, trade_date)`、`(user, status)`、`transfer_group`
+- 索引：`(user, trade_date)`、`(user, asset, trade_date)`、`(user, status)`。转移使用 `(transfer_group, type)` 条件唯一索引
 - 唯一约束：`(user, client_request_id, type)`，`client_request_id` 非空时生效。转移两笔共用同一个
   值，但类型不同（transfer_out / transfer_in），两行都能落库；重试时按 client_request_id 查回
   整组（转移返回两笔），因此不需要「只对首笔建索引」这种无法用条件表达的做法
@@ -304,7 +307,7 @@ UI 必须成对录入：选「转出」时指定目标渠道与场所，系统�
 | FxRate | (base, quote, date) 唯一 | 唯一索引即查询索引 |
 | Channel | 预置平台名称唯一 | 名称 |
 | UserChannel | 每人至多一个默认渠道，归档与默认互斥，同一预置平台只能绑定一次 | 用户、预置平台 |
-| Transaction | 金额/手续费非负；份额符号（调整/转出可负）；初始持仓按 (资产, 渠道, 场所) 唯一；(user, client_request_id, type) 唯一 | (user, trade_date)；(user, asset, trade_date)；(user, status) |
+| Transaction | 金额/手续费非负；份额符号（调整可正可负、转出为负、转入为正）；初始持仓按 (资产, 渠道, 场所) 唯一；(user, client_request_id, type) 唯一 | (user, trade_date)；(user, asset, trade_date)；(user, status) |
 | SIPPlan | 金额为正；周期与扣款日匹配（应用层） | (user, status) |
 | DailySnapshot | (user, date) 唯一 | 唯一索引即查询索引 |
 
@@ -337,7 +340,7 @@ UI 必须成对录入：选「转出」时指定目标渠道与场所，系统�
 | 归属 | 内容 | 生命周期 |
 |---|---|---|
 | 用户偏好 | 主题、涨跌配色、价格同步和汇率同步开关 | 登录后跨设备读取，首次修改时保存。清空账本后仍保留 |
-| 个人账本 | 价格与汇率最后成功同步的时间、最近一次失败的资产、日期与原因 | 同步任务负责写入。清空账本后重新开始记录 |
+| 行情同步 | 价格与汇率最后成功同步的时间、最近一次失败的资产、日期与原因 | 同步任务负责写入。清空账本后重新开始记录 |
 
 首次读取使用默认值，不产生记录。删除账号时两份数据一起清理。
 
@@ -473,7 +476,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 | 项 | 约定 |
 |---|---|
-| 路径 | 持仓与账本管理使用 `/api/portfolio/`，交易使用 `/api/transactions/`，渠道使用 `/api/channels/`，共享行情使用 `/api/market-data/`，定投使用 `/api/sips/`，快照使用 `/api/snapshots/`，用户偏好使用 `/api/preferences/`，统一带尾斜杠 |
+| 路径 | 持仓使用 `/api/portfolio/`，账本操作使用 `/api/data-management/`，收益分析使用 `/api/analytics/`，交易使用 `/api/transactions/`，渠道使用 `/api/channels/`，共享行情使用 `/api/market-data/`，行情同步使用 `/api/quote-sync/`，定投使用 `/api/sips/`，快照使用 `/api/snapshots/`，用户偏好使用 `/api/preferences/`，统一带尾斜杠 |
 | 鉴权 | Session Cookie；写操作校验 `X-CSRFToken` |
 | 列表 | 一律分页，结构见 5.2 |
 | 日期 | `YYYY-MM-DD`，自然日，不做时区换算 |
@@ -534,7 +537,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 ### 5.4 端点
 
-> 交易、渠道、市场数据、定投、快照和用户偏好使用表中的完整路径。其余账本资源统一使用 `/api/portfolio` 前缀。
+> 总览、持仓和个人资产详情使用 `/api/portfolio` 前缀，其他应用使用表中的完整路径。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -561,17 +564,18 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | GET | `/api/market-data/assets/{code}/prices/?kind=` | 价格区间，按 kind 分组 |
 | GET / POST / DELETE | `/api/market-data/prices/?code=` | 使用查询参数传入容易被路径规范化的代码 |
 | GET | `/api/market-data/price-list/?code=` | 同一资产在指定区间内的各类历史报价 |
-| POST | `/assets/sync/` | 按当前用户的账本需求和开关同步价格与汇率 |
+| POST | `/api/quote-sync/` | 按当前用户的账本需求和开关同步价格与汇率 |
 | POST | `/api/market-data/assets/{code}/prices/` | 手工写价格，同日 auto 行就地升级为 manual |
 | GET / POST | `/api/market-data/fx-rates/` | 按币种对分页读取汇率和来源；手工写入同日汇率 |
 | DELETE | `/api/market-data/assets/{code}/prices/?date=&kind=` | 删除手工价格行；之后同步会把它当缺失重新拉取 |
 | DELETE | `/api/market-data/fx-rates/?date=&base=&quote=` | 删除手工汇率行，语义同上 |
 | GET | `/api/preferences/` | 读取当前账号的外观和数据源开关 |
 | PATCH | `/api/preferences/` | 只修改提交的偏好 |
-| GET | `/sync-status/` | 读取当前账本的同步时间和最近失败清单 |
+| GET | `/api/quote-sync/status/` | 读取当前账本的同步时间和最近失败清单 |
 | GET | `/api/transactions/export/` | 导出流水 CSV（含原币金额、成交汇率、场所） |
-| GET | `/data/stats/` | 清空前只读预览当前用户将删除的个人数据计数，共享行情不在范围内 |
-| POST | `/data/clear/` | 按确认口令清空当前用户的账本数据。共享资产、基金价格和汇率全部保留，含自动同步及手工录入的记录 |
+| GET | `/api/analytics/performance/` | 按上海日期查看已结算的累计收益走势和月度收益，标明暂估和不可计算的日期 |
+| GET | `/api/data-management/stats/` | 清空前只读预览当前用户将删除的个人数据计数，共享行情不在范围内 |
+| POST | `/api/data-management/clear/` | 按确认口令清空当前用户的账本数据。共享资产、基金价格和汇率全部保留，含自动同步及手工录入的记录 |
 | POST | `/api/snapshots/recalculate/` | 按区间重算快照，显式触发 |
 | GET/POST | `/api/sips/` | 定投计划（分页）/ 新建 |
 | PATCH | `/api/sips/{id}/` | 暂停、恢复、修改 |
@@ -601,7 +605,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | `POST /api/market-data/assets/{code}/prices/` | `date`、`kind`、`price`；同日 auto 行就地升级为 manual |
 | `POST /api/market-data/fx-rates/` | `date`、`base`、`quote`、`rate` |
 | `PATCH /api/preferences/` | 主题、涨跌配色、价格或汇率同步开关，至少一项 |
-| `POST /data/clear/` | `confirm_text`，必须与约定口令一致 |
+| `POST /api/data-management/clear/` | 确认文字必须精确匹配。页面同时提交预览账号以核对身份，目标始终为登录用户 |
 
 **场外买入（手工与定投）**：待确认时，未知的 `shares` 和 `nav` 返回 null。首次确认时合并本次提交与交易已有的值，任一项仍缺即返回 400，保持 pending 和全额在途。两项齐全后写入确认日期并转为 confirmed。
 
@@ -668,7 +672,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 **账号偏好与同步状态**
 
-偏好接口返回当前账号的四项选择。账本单独返回两项最后成功时间和最近的失败清单，从未同步时返回空时间与空清单。同步状态只读。
+偏好接口返回当前账号的四项选择。行情同步接口单独返回两项最后成功时间和最近的失败清单，从未同步时返回空时间与空清单。同步状态只读。
 
 **同步结果**
 
@@ -859,3 +863,6 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | v58 | 2026-12-16 | 明确定投和快照的职责、接口与建表顺序，保证计划、交易和收益记录的归属一致。 |
 | v59 | 2026-12-16 | 将账号偏好与行情任务结果分别建模，避免跨设备编辑与清空账本影响彼此。 |
 | v60 | 2026-12-16 | 交易应用统一登记流水与重放份额成本，定投、持仓和日结共用成交结果，避免分别计算。 |
+| v61 | 2026-12-17 | 行情同步独立汇总持仓、定投和快照需求，手动同步与日结共用报价范围及失败判定规则。 |
+| v62 | 2026-12-17 | 将账本数据管理和收益分析拆出持仓查询，明确共享估值、历史读取和清空的边界，不增加数据表。 |
+| v63 | 2026-12-17 | 明确全额确认、赎回回单和转移配对的写入约束，使交易列表与跨日重放共用相同事实。 |

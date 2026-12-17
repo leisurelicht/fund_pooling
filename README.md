@@ -30,7 +30,10 @@ Django + Vue 3 + PostgreSQL 的全栈项目骨架，使用 **uv** 管理 Python 
 │  ├── /api/snapshots/ → 每日快照查询与区间重算                                           │
 │  ├── /api/preferences/ → 账号外观与行情同步开关                                         │
 │  ├── /api/transactions/ → 交易流水、成交确认、转移与导出                               │
-│  ├── /api/portfolio/ → 持仓、估值、行情同步与任务状态                                   │
+│  ├── /api/quote-sync/ → 行情同步与任务状态                                             │
+│  ├── /api/portfolio/ → 总览、持仓与资产详情                                             │
+│  ├── /api/analytics/ → 累计收益走势与月度收益                                           │
+│  ├── /api/data-management/ → 个人账本统计与清空                                         │
 │  ├── /admin/      → Django Admin                                                         │
 │  └── /static/     → WhiteNoise（Vue 资源 + admin 静态文件）                               │
 └───────────────────────────────────────┬──────────────────────────────────────────────────┘
@@ -74,10 +77,12 @@ fund_pooling/
 │   ├── sips/                  # 定投计划、排期、扣款名额、对账与调度命令
 │   ├── snapshots/             # 日结、区间收益、重算、行情依赖与回补
 │   ├── transactions/          # 交易流水、状态历史、回单、份额与成本重放、导出
-│   ├── portfolio/             # 个人账本
-│   │   ├── models/            # 行情同步状态
-│   │   ├── domain/            # 持仓、估值和收益
-│   │   ├── quotes/            # 按持仓、定投和快照缺口同步行情
+│   ├── quote_sync/            # 按持仓、定投和快照缺口同步行情，记录任务结果
+│   ├── analytics/             # 年化收益、日结收益走势与月度统计
+│   ├── data_management/       # 个人账本统计、清空与演示数据命令
+│   ├── portfolio/             # 持仓、总览和个人资产详情
+│   │   ├── domain/            # 持有区间、行情依据和持仓估值
+│   │   ├── services/          # 读取账本，组合总览、列表和详情
 │   │   ├── views/             # 按业务拆分的接口
 │   │   ├── serializers/       # 参数校验和响应结构
 │   │   ├── tests/             # 测试与共享辅助类
@@ -410,12 +415,33 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ### 共享市场数据
 
 所有账本共用 `market_data` 中的资产、产品公告、价格、汇率与休市日期记录。已登录用户在
-`/api/market-data/` 搜索资产和维护手工报价。个人资产详情和按持仓同步仍由 `/api/portfolio/`
-提供。清空单个账本会保留共享行情。Django Admin 可维护资产和公告，价格与汇率仅供核查。
+`/api/market-data/` 搜索资产和维护手工报价。个人资产详情由 `/api/portfolio/` 提供。
+清空单个账本会保留共享行情。Django Admin 可维护资产和公告，价格与汇率仅供核查。
+
+### 持仓与收益分析
+
+[持仓](docs/portfolio/portfolio-design.md)按交易记录估值。总览、持仓和资产详情共用同一套计算，日结按结算时点使用相同的估值规则。
+
+[收益分析](docs/analytics/analytics-design.md)提供总览和单项资产的年化计算。打开 `/analysis` 可查看已结算的累计收益走势和月度收益。
+`GET /api/analytics/performance/` 支持 `range=month|quarter|year|all`，分别对应近 30、90、365 天及全部历史，默认全部。
+缺少价格、汇率或收益基准时保留缺口。补录历史交易后，可从设置页重算受影响的快照。
+
+### 账本数据管理
+
+[账本数据管理](docs/data-management/data-management-design.md)在设置页提供清空前预览和清空操作，分别调用
+`GET /api/data-management/stats/` 和 `POST /api/data-management/clear/`。清空只影响当前账本，保留账号、偏好、预置平台和共享行情。
+提交清空请求时，`user_id` 必须与预览和登录账号一致，`confirm_text` 必须逐字填写「确认删除」。
+交易流水导出和区间重算分别由交易与快照应用提供。导出的 CSV 不能用于完整恢复账本。
+
+开发时可在 `backend/` 执行 `uv run python manage.py seed_demo_holdings --username <测试账号>`。
+重跑保留现有流水，加 `--reset` 仅重建这条命令创建的交易并重算当天快照。已有个人初始持仓冲突时整次回滚。
 
 ### 交易、定投与快照
 
 [交易](docs/transactions/transactions-design.md)通过 `/api/transactions/` 管理录入、确认、修改、转移、撤销与恢复。`/api/transactions/export/` 导出全量流水。前端继续使用 `/transactions` 页面。持仓估值和日结都以同一套份额与成本重放结果为准。
+
+场外申购确认时记录实际含费金额，场外赎回每次成交都保留回单和净款。转出、转入按等量负份额和正份额成对提交。
+约束直接写入[初始迁移](docs/transactions/transactions-implement.md)。其他已登记同名旧迁移的开发环境请使用空 PostgreSQL 库初始化。
 
 [定投](docs/sips/sips-design.md)通过 `/api/sips/` 管理计划。`generate_sip_orders` 自动扣款和手工补记都创建交易，按实际确认金额和份额更新进度。
 
@@ -423,16 +449,18 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 `/api/snapshots/recalculate/` 重算指定区间。`settle_snapshot` 负责日结，行情变更会在同一事务内修复相关快照。
 前端按应用直接引用 `api/transactions.ts`、`api/sips.ts`、`api/snapshots.ts` 和各自的类型文件。
 
-### 账号偏好和同步记录
+### 账号偏好和行情同步
 
 [用户偏好](docs/preferences/preferences-design.md)通过 `/api/preferences/` 读取和部分更新。主题、涨跌配色和两个行情同步开关随账号保存。登录同一账号的其他设备在打开页面或切回窗口时读取最新值。
 
-`/api/portfolio/sync-status/` 只读最近的同步时间和失败项。清空账本会删除这份记录，保留账号偏好和共享行情。详见[偏好接口与测试](docs/preferences/preferences-implement.md)。
+[行情同步](docs/quote-sync/quote-sync-design.md)按持有区间、美元定投和快照缺口补齐价格与汇率。设置页通过 `POST /api/quote-sync/` 发起同步，通过 `GET /api/quote-sync/status/` 读取最近的成功时间和失败项。日结命令 `settle_snapshot --sync` 复用同一流程。
+
+清空账本会删除本人的同步记录，保留账号偏好和共享行情。详见[同步接口与验证](docs/quote-sync/quote-sync-implement.md)。
 
 ### 开发库初始化
 
 当前版本以空 PostgreSQL 数据库为起点。在 `backend/` 运行 `uv run python manage.py migrate` 或启动 Web 容器。
-下列七个业务应用共创建 21 张表，另有账号与 Django 自带应用的表。
+下列七个业务应用共创建 21 张表，另有账号与 Django 自带应用的表。`portfolio`、`analytics` 和 `data_management` 均无独立数据表。
 
 | 应用 | 表数 | 建表依赖 |
 |---|---:|---|
@@ -441,7 +469,7 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 | `market_data` | 5 | 共享市场数据独立安装 |
 | `sips` | 5 | 先建计划、排期和缺汇率记录。交易表就绪后再建扣款名额和对账记录 |
 | `transactions` | 4 | 交易引用用户、个人渠道、资产和定投计划。状态变更、赎回回单和余量结案关联原交易 |
-| `portfolio` | 1 | 行情同步状态只引用用户 |
+| `quote_sync` | 1 | 行情同步状态只引用用户 |
 | `snapshots` | 3 | 仅依赖用户和共享市场数据，可独立重建 |
 
 `sips.0001_initial` → `transactions.0001_initial` → `sips.0002_deduction_history` 的顺序让计划和交易之间的双向引用都有数据库外键约束。完整初始化请执行全部迁移。

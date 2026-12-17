@@ -19,7 +19,7 @@
 ## 步 1：总览接口
 
 **后端**：
-1. `views/overview.py` 加 `SummaryView`，序列化返回：`total_market_value`、`daily_gain`、`daily_gain_pct`、`total_gain`、`total_gain_pct`、`cost_basis`、`in_transit`、`holding_days`、`annualized_return`（可 null）、`price_as_of`、`fx_as_of`、`price_missing`、`fx_missing`
+1. `portfolio/views/overview.py` 中的 `SummaryView` 调用 `portfolio.services.summary`，从 `portfolio.services.book` 取得同一时点的账本和估值。年化计算复用 `analytics.returns`。响应字段包括 `total_market_value`、`daily_gain`、`daily_gain_pct`、`total_gain`、`total_gain_pct`、`cost_basis`、`in_transit`、`holding_days`、`annualized_return`（可 null）、`price_as_of`、`fx_as_of`、`price_missing`、`fx_missing`
 2. 今日涨跌读取快照差分。按架构 §3.8 取最近的前序快照作基准，缺少基准或前序估值缺数据时，`daily_gain` 与 `daily_gain_pct` 返回 null 并给出原因。
 3. 总资产 = 各持仓 CNY 市值合计；已清仓不计入
    - 总览与持仓行共用 02.5 步 5 的价格到期规则。沿用旧价的持仓显示实际价格日期；达到缺价条件时进入缺价计数。
@@ -59,7 +59,7 @@
 ## 步 2：持仓接口（分页、排序、totals）
 
 **后端**：
-1. `views/overview.py` 加 `PositionListView`：分页、排序、按 `group=asset|channel` 分组
+1. `PositionListView` 调用 `portfolio.services.positions` 排序和分组，`portfolio.pagination` 按资产行或完整渠道分页。全量合计不受分页影响。
 2. 返回 `Paginated` 结构，额外附 `totals`（全量合计，不受分页影响，含 `missing_price`/`missing_fx`）
 3. 排序白名单：`market_value`、`holding_gain`、`holding_gain_pct`、`asset_name`、`shares`、`channel_name`；默认 `-market_value`
 4. `include_zero` 参数：false 时过滤 0 份额
@@ -134,7 +134,7 @@
 | 行情日期与缺口 | 第一次、第二次披露逾期的行分别显示 12 月 10 日、9 日的实际价格日期，第三次逾期后价格与市值均显示「—」。场外美元持仓缺汇时仍显示 11.0004 USD，同基金的场内行可同时提示缺收盘价与缺汇率。 |
 | 合计与渠道 | 按资产有 28 行，市值 6,662.00 元、持仓收益 +142.00 元、收益率 +2.18%，其中两行缺价、两行缺汇率。按渠道有 31 行，两个渠道的小计分别为 3,500.00 和 3,162.00 元。翻页、排序和显示已清仓后，表尾仍与服务端全量合计一致。 |
 | 费用与精度 | 三种状态分别显示「已知 5.00 元（1 笔未提供）」「5.00 元」「未提供（3 笔）」。1,234.00 元的费用保留千分位。零成本行说明收益率分母为零，舍入为零的微亏收益率显示 0.00%。 |
-| 分页与失败重试 | 另一会话把 21 行减为 20 行后，请求第 2 页得到 404，按原排序回到第 1 页，下一轮也刷新第 1 页。临时 503 会保留当前控件和数据，用户可重试原请求。恢复旧缓存「收益」升序后，表头箭头、读屏排序状态和首次点击降序均正确。 |
+| 分页与失败重试 | 另一会话把 21 行减为 20 行后，请求第 2 页得到 404，按原排序回到第 1 页，下一轮也刷新第 1 页。临时 503 会保留当前控件和数据，用户可重试原请求。从 URL 恢复「持仓收益」升序后，表头箭头、读屏排序状态和首次点击降序均正确。 |
 | 轮询与交互 | 修改账本净值后推进浏览器时钟 60 秒，指标与持仓各请求一次，两处市值均更新为 50,199.90 元，渠道与排序保留。滚动 120 像素后表头、表尾位置固定，深浅两种主题的表头与表体同色。已验证键盘排序、点击单元格或使用键盘进入详情、首屏加载骨架与单一「记一笔」入口。 |
 | 空账本 | 无可用渠道、已有渠道从未交易、申购在途、只有作废流水、隐藏清仓持仓五种账户分别得到对应引导。首次记账的账户显示「还没有交易记录，记第一笔吧」。关闭引导后仅显示「暂无持仓」。 |
 

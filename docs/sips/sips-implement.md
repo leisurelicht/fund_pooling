@@ -10,6 +10,7 @@
 | `backend/sips/views.py`、`serializers.py` | 计划查询、创建、状态更新、条款校验与重试 |
 | `backend/sips/schedule.py` | 根据历史版本、执行日历和交易记录推导计划进度及下次扣款日期 |
 | `backend/sips/deductions.py`、`quota.py` | 校验补记、确定备汇日期、分配与释放期次、判断计划完成 |
+| `backend/quote_sync/fx.py` | 读取 `sips.deductions.usd_rate_dates`，合并持仓和快照需求后[同步汇率](../quote-sync/quote-sync-implement.md) |
 | `backend/transactions/views/` | 录入、确认、撤销和恢复交易。状态历史由 `transactions.TransactionStatusChange` 统一保存 |
 | `frontend/src/api/sips.ts`、`frontend/src/types/sips.ts` | 列表筛选、创建与修改请求、计划类型。定投页和记账选择器共用 |
 
@@ -27,5 +28,5 @@
 ## 初始化与回归
 
 1. 在空 PostgreSQL 数据库执行完整迁移。`sips.0001_initial` 创建三张计划侧表，安装计划和资产两个触发器。`transactions.0001_initial` 建立交易与状态记录。`sips.0002_deduction_history` 建立期次占用和核对记录，分别引用交易与状态变更。详见[初始化顺序](../market-data/market-data-implement.md)。
-2. 在 `backend/` 运行 `uv run python manage.py test sips transactions.tests.test_void transactions.tests.test_integration portfolio.tests.test_data snapshots.tests.test_recalculate`。验证物理外键、重复执行、补位、交易状态和清空统计，以及扣款到快照的完整流程。
+2. 在 `backend/` 运行 `uv run python manage.py test sips transactions.tests.test_void transactions.tests.test_integration quote_sync.tests.test_integration data_management snapshots.tests.test_recalculate`。验证物理外键、重复执行、补位、交易状态和清空统计，以及扣款到快照的完整流程。
 3. 在 `frontend/` 运行 `npm test` 和 `npm run build`。检查定投页、补记选择器与清空预览。交易状态记录由 `transaction_status_changes` 统计，补位核对由 `sip_reconciliations` 统计。

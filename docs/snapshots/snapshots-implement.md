@@ -13,7 +13,8 @@
 | `backend/snapshots/apps.py`、`repairs.py`、`price_changes.py` | 订阅 `quotes_changed`，计算价格与汇率变化的影响，在同一事务内修复快照 |
 | `backend/snapshots/ranges.py` | 将历史交易变更影响的已存快照分成可重算的区间 |
 | `backend/transactions/domain/` | 按结算日加载交易并重放份额与成本 |
-| `backend/portfolio/domain/`、`backend/portfolio/models/sync.py` | 持仓估值和行情同步状态 |
+| `backend/portfolio/domain/` | 提供持有区间与持仓估值 |
+| `backend/quote_sync/` | `settle_snapshot --sync` 在日结前调用[行情同步](../quote-sync/quote-sync-implement.md)，按持仓、定投和快照需求补价 |
 | `backend/preferences/` | 账号的行情同步开关和外观，重建快照时保持原值 |
 | `frontend/src/api/snapshots.ts`、`frontend/src/types/snapshots.ts` | 提交重算，接收日期区间与执行结果 |
 
@@ -27,6 +28,6 @@
 ## 初始化与回归
 
 1. 空库运行全部迁移。`snapshots.0001_initial` 依赖用户和市场数据，创建三张表。价格依赖关联资产，价格及汇率依赖随所属快照删除。
-2. 在 `backend/` 运行 `uv run python manage.py test snapshots transactions.tests.test_integration portfolio.tests.test_quote_sync portfolio.tests.test_data`，验证重建、定稿、重算、修复、并发及按用户清空。
+2. 在 `backend/` 运行 `uv run python manage.py test snapshots transactions.tests.test_integration quote_sync data_management`，验证重建、定稿、重算、修复、并发及按用户清空。
 3. `test_sip_confirmation_and_quote_repair` 从创建计划开始，重复调度并核对唯一交易。确认 500 元、50 份后，补入净值 11 元，检查市值 550 元、收益 50 元、在途清零及另一账号不可见。
 4. 在 `frontend/` 运行 `npm test` 和 `npm run build`，核对设置弹窗、重算请求和交易回执提供的日期区间。
