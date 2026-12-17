@@ -29,7 +29,8 @@ Django + Vue 3 + PostgreSQL 的全栈项目骨架，使用 **uv** 管理 Python 
 │  ├── /api/sips/      → 定投计划、排期与执行进度                                         │
 │  ├── /api/snapshots/ → 每日快照查询与区间重算                                           │
 │  ├── /api/preferences/ → 账号外观与行情同步开关                                         │
-│  ├── /api/portfolio/ → 持仓、交易、行情同步与任务状态                                   │
+│  ├── /api/transactions/ → 交易流水、成交确认、转移与导出                               │
+│  ├── /api/portfolio/ → 持仓、估值、行情同步与任务状态                                   │
 │  ├── /admin/      → Django Admin                                                         │
 │  └── /static/     → WhiteNoise（Vue 资源 + admin 静态文件）                               │
 └───────────────────────────────────────┬──────────────────────────────────────────────────┘
@@ -72,11 +73,11 @@ fund_pooling/
 │   ├── market_data/           # 资产字典、产品规则、交易日历、行情源及共享报价
 │   ├── sips/                  # 定投计划、排期、扣款名额、对账与调度命令
 │   ├── snapshots/             # 日结、区间收益、重算、行情依赖与回补
+│   ├── transactions/          # 交易流水、状态历史、回单、份额与成本重放、导出
 │   ├── portfolio/             # 个人账本
-│   │   ├── models/            # 数据模型
-│   │   ├── domain/            # 交易重放、持仓和估值
+│   │   ├── models/            # 行情同步状态
+│   │   ├── domain/            # 持仓、估值和收益
 │   │   ├── quotes/            # 按持仓、定投和快照缺口同步行情
-│   │   ├── transactions/      # 流水查询、录入、确认、转移和撤销
 │   │   ├── views/             # 按业务拆分的接口
 │   │   ├── serializers/       # 参数校验和响应结构
 │   │   ├── tests/             # 测试与共享辅助类
@@ -412,14 +413,15 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 `/api/market-data/` 搜索资产和维护手工报价。个人资产详情和按持仓同步仍由 `/api/portfolio/`
 提供。清空单个账本会保留共享行情。Django Admin 可维护资产和公告，价格与汇率仅供核查。
 
-### 定投与快照
+### 交易、定投与快照
 
-[定投](docs/sips/sips-design.md)通过 `/api/sips/` 管理计划。自动扣款和手工补记共用账本中的交易，
-仍从 `/api/portfolio/transactions/` 确认或撤销。调度命令为 `generate_sip_orders`。
+[交易](docs/transactions/transactions-design.md)通过 `/api/transactions/` 管理录入、确认、修改、转移、撤销与恢复。`/api/transactions/export/` 导出全量流水。前端继续使用 `/transactions` 页面。持仓估值和日结都以同一套份额与成本重放结果为准。
+
+[定投](docs/sips/sips-design.md)通过 `/api/sips/` 管理计划。`generate_sip_orders` 自动扣款和手工补记都创建交易，按实际确认金额和份额更新进度。
 
 [快照](docs/snapshots/snapshots-design.md)通过 `/api/snapshots/` 读取每日结果，设置页通过
 `/api/snapshots/recalculate/` 重算指定区间。`settle_snapshot` 负责日结，行情变更会在同一事务内修复相关快照。
-前端按应用直接引用 `api/sips.ts`、`api/snapshots.ts` 和各自的类型文件。
+前端按应用直接引用 `api/transactions.ts`、`api/sips.ts`、`api/snapshots.ts` 和各自的类型文件。
 
 ### 账号偏好和同步记录
 
@@ -430,7 +432,7 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 ### 开发库初始化
 
 当前版本以空 PostgreSQL 数据库为起点。在 `backend/` 运行 `uv run python manage.py migrate` 或启动 Web 容器。
-下列六个业务应用共创建 21 张表，另有账号与 Django 自带应用的表。
+下列七个业务应用共创建 21 张表，另有账号与 Django 自带应用的表。
 
 | 应用 | 表数 | 建表依赖 |
 |---|---:|---|
@@ -438,10 +440,11 @@ docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml ps
 | `channels` | 2 | 用户，含预置平台初始化 |
 | `market_data` | 5 | 共享市场数据独立安装 |
 | `sips` | 5 | 先建计划、排期和缺汇率记录。交易表就绪后再建扣款名额和对账记录 |
-| `portfolio` | 5 | 交易引用用户、个人渠道、资产和定投计划，状态变更关联原交易和可选的补位交易。同步状态只引用用户 |
+| `transactions` | 4 | 交易引用用户、个人渠道、资产和定投计划。状态变更、赎回回单和余量结案关联原交易 |
+| `portfolio` | 1 | 行情同步状态只引用用户 |
 | `snapshots` | 3 | 仅依赖用户和共享市场数据，可独立重建 |
 
-`sips.0001_initial` → `portfolio.0001_initial` → `sips.0002_deduction_history` 的顺序让计划和交易之间的双向引用都有数据库外键约束。完整初始化请执行全部迁移。
+`sips.0001_initial` → `transactions.0001_initial` → `sips.0002_deduction_history` 的顺序让计划和交易之间的双向引用都有数据库外键约束。完整初始化请执行全部迁移。
 旧开发库应重建或切换到空库，直接跳过同名迁移会留下不一致的表结构。详见[初始化和验证](docs/market-data/market-data-implement.md)。
 
 ## 10. 测试与检查

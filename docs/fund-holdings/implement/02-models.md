@@ -16,8 +16,8 @@
 ## 步 1：创建 app 并注册
 
 **后端**：
-1. `market_data` 管理资产、产品规则、价格、汇率和休市日期，`channels` 管理预置与个人渠道，`preferences` 保存账号外观和同步开关，`portfolio` 记录交易与同步状态，`sips` 管理定投与对账，`snapshots` 管理快照与历史行情依赖。
-2. 核对 `config/settings.py` 的 `INSTALLED_APPS` 已注册上述六个应用。
+1. `market_data` 管理资产、产品规则、价格、汇率和休市日期，`channels` 管理预置与个人渠道，`preferences` 保存账号外观和同步开关，`transactions` 记录交易及回单，`portfolio` 保存行情同步状态，`sips` 管理定投与对账，`snapshots` 管理快照与历史行情依赖。
+2. 核对 `config/settings.py` 的 `INSTALLED_APPS` 已注册上述七个应用。
 
 **前端**：无。
 
@@ -77,6 +77,8 @@
 
 ## 步 6：Transaction
 
+`transactions` 直接建立交易、状态变更、赎回回单和余量结案四张表。详见[交易应用与验证](../../transactions/transactions-implement.md)。
+
 **后端**：
 1. 按架构 §3.6 建全部字段：`user`、`asset`、`channel`、`sip_plan`（可空 SET_NULL）、`venue`（exchange/otc）、`transfer_group`（可空）、`trade_date`、`confirm_date`（可空）、`amount`、`fx_rate`、`shares`、`nav`（可空）、`fee`、`realized_gain`（可空）、`status`（pending/confirmed/failed/voided）、`source`（manual/sip）、`client_request_id`（可空）、`notes`
 2. 类型枚举：opening_balance / buy / sell / cash_dividend / reinvest_dividend / share_adjustment / transfer_out / transfer_in
@@ -108,7 +110,7 @@
 1. 按架构 §3.7：`user/asset/channel FK`；`amount DECIMAL`；`frequency`（daily/weekly/biweekly/monthly）；`deduction_day`（可空）；`on_non_trading`（postpone/skip，默认 postpone）；`start_date`；`end_type`（unlimited/by_count/by_date）；`end_count/end_date` 可空；`status`（active/paused/ended）；审计字段
 2. 索引：`(user, status)`
 
-定投归属 `sips`。计划、排期版本和缺汇率记录先于交易建表，扣款名额和对账记录在交易建表后创建。`portfolio.TransactionStatusChange` 保存普通流水和定投实扣的状态历史，对账关联具体变更。计划另存可空日期 `last_resumed_on`，仅在从暂停恢复时由服务端写入。首次启用的计划留空，`start_date` 继续用作周期起点。
+定投归属 `sips`。计划、排期版本和缺汇率记录先于交易建表，扣款名额和对账记录在交易建表后创建。`transactions.TransactionStatusChange` 保存普通流水和定投实扣的状态历史，对账关联具体变更。计划另存可空日期 `last_resumed_on`，仅在从暂停恢复时由服务端写入。首次启用的计划留空，`start_date` 继续用作周期起点。
 
 **前端**：无。
 
@@ -133,7 +135,7 @@
 ## 步 9：Admin 注册
 
 **后端**：
-1. `market_data`、`channels`、`preferences`、`portfolio`、`sips` 和 `snapshots` 各自注册后台管理。行情同步状态只读。定投和快照的内部历史、行情依赖由业务流程维护。
+1. `market_data`、`channels`、`preferences`、`transactions`、`portfolio`、`sips` 和 `snapshots` 各自注册后台管理。行情同步状态只读。定投和快照的内部历史、行情依赖由业务流程维护。
 2. 交易列表默认按 `trade_date` 倒序
 3. Asset 的 `type`/`currency`/`market` 用下拉
 
@@ -164,4 +166,4 @@
 - **延期赎回余量取消**　延期余量单独取消时，保存关联原申请的唯一结案记录，含平台取消日、释放份额、请求幂等键。每张成交回单仍须有正成交份额。回放历史占用时按取消日释放，原成交日期及净款始终从成交回单读取。
 - **快照待补行情**　为需要补行情的快照记录缺少的资产、价格类型与价格所属日，或币种对与汇率日期。价格暂用旧值也保留依赖，直到重算取得应有价格。区分当日估值缺口与仅前序估值待补导致的收益缺口，供 02.5 步 5 定位回补范围。日结时保存估值依据和逐日收支，补价时按已记录的依赖查找快照。
 
-**迁移验收**　独立安装市场数据可直接维护共享资产。完整安装后，交易、定投与快照价格依赖直接指向共享资产，交易和定投引用个人渠道。回退定投初始迁移会先回退依赖它的账本和扣款历史，再移除定投触发器，保留共享资产和个人渠道。重新安装后，计划排期和产品市场变更均可记录。单独回退和重装快照应用时，交易、账号偏好及同步状态保持不变。独立重装偏好应用时，账本最近的同步结果仍可查。
+**迁移验收**　独立安装市场数据可直接维护共享资产。完整安装后，交易、定投与快照价格依赖直接指向共享资产，交易和定投引用个人渠道。回退定投初始迁移会先回退扣款历史和依赖计划的交易表，再移除定投触发器，保留共享资产和个人渠道。重新安装后，计划排期和产品市场变更均可记录。单独回退和重装快照应用时，交易、账号偏好及同步状态保持不变。独立重装偏好应用时，账本最近的同步结果仍可查。

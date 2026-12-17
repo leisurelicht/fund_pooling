@@ -24,7 +24,8 @@ fund_pooling/
 │   ├── market_data/     # 全局资产、产品规则、交易日历、价格与汇率、行情来源
 │   ├── sips/            # 定投计划、排期、扣款及对账
 │   ├── snapshots/       # 日结、收益、快照重算与行情回补
-│   ├── portfolio/       # 个人账本（domain/、models/、quotes/、transactions/、views/、serializers/）
+│   ├── transactions/    # 交易、状态历史、赎回、份额与成本重放、导出
+│   ├── portfolio/       # 持仓估值、收益、行情同步与个人账本管理
 │   └── pyproject.toml   # uv 依赖 + ruff 规则
 ├── frontend/src/
 │   ├── api/             # fetch 封装、CSRF、错误处理
@@ -114,15 +115,17 @@ docs/<domain>/
 ## 日常任务
 
 - **新增接口**时在对应 app 的 `urls.py` 注册路由。账号和系统接口分别放在 `accounts` 和 `core`。
-  账本接口按业务放在 `portfolio/views/` 或 `portfolio/transactions/`，通用序列化器放在
-  `portfolio/serializers/`。DRF 全局默认要求登录，公开接口需显式声明权限。
+  DRF 全局默认要求登录，公开接口需显式声明权限。
+- **交易**使用 `/api/transactions/`，前端直接导入 `api/transactions.ts` 和 `types/transactions.ts`。
+  份额、成本和在途由 `transactions/domain/` 重放，持仓估值和快照共用同一结果。
+  建表顺序为定投计划、交易、定投扣款名额与对账记录。
 - **账号偏好**使用 `/api/preferences/`，前端通过 `stores/preferences.ts` 共用当前账号的偏好。
   行情同步结果由账本维护，`/api/portfolio/sync-status/` 只读。清空账本应保留账号偏好。
 - **市场数据**的接口统一放在 `/api/market-data/`，前端使用 `api/marketData.ts` 和 `types/marketData.ts`。
   行情写入和删除通过 `market_data.services.quotes` 处理。`portfolio` 汇总持仓、定投与快照缺口并发起同步。
   `snapshots` 订阅行情变更，在同一事务内修复受影响的快照。共享行情模块保持独立，避免反向导入个人账本。
 - **定投与快照**分别使用 `/api/sips/` 和 `/api/snapshots/`，前端从 `api/sips.ts`、`api/snapshots.ts`
-  以及同名 `types/` 模块直接导入。交易确认和撤销通过账本接口处理，日结与扣款调度命令由各自应用维护。
+  以及同名 `types/` 模块直接导入。交易确认和撤销通过交易接口处理，日结与扣款调度命令由各自应用维护。
 - **前端账本接口**与类型按业务分别放在 `api/portfolio/` 和 `types/portfolio/`，
   通过各自的 `portfolio.ts` 统一导出。
 - **新增页面**：`views/` 下新建组件 → `router/index.ts` 加路由（需登录则不加 `meta: { public: true }`）

@@ -37,7 +37,7 @@
 
 ## 空库初始化
 
-本项目处于开发阶段。六个业务应用共维护七份建表迁移，定投分两步安装。新环境使用空 PostgreSQL 数据库。在 `backend/` 执行 `uv run python manage.py migrate`，或启动会自动迁移的 Web 容器。
+本项目处于开发阶段。七个业务应用共维护八份建表迁移，定投分两步安装。新环境使用空 PostgreSQL 数据库。在 `backend/` 执行 `uv run python manage.py migrate`，或启动会自动迁移的 Web 容器。
 
 | 迁移 | 前置条件 | 直接创建的对象 |
 |---|---|---|
@@ -45,7 +45,8 @@
 | `market_data.0001_initial` | 无 | 资产、产品规则、价格、汇率、休市日共 5 张表。产品规则、价格引用共享资产 |
 | `channels.0001_initial` | 用户模型 | 平台目录与个人渠道共 2 张表，按预置名单初始化公共平台 |
 | `sips.0001_initial` | 用户、渠道和市场数据 | 计划、排期和缺汇率记录。安装计划与资产变更触发器及其函数 |
-| `portfolio.0001_initial` | 用户、渠道、市场数据和定投计划 | 交易、交易状态变更、赎回回单、余量取消和行情同步状态。交易直接关联计划、个人渠道和共享资产 |
+| `transactions.0001_initial` | 用户、渠道、市场数据和定投计划 | 交易、交易状态变更、赎回回单和余量结案。交易直接关联计划、个人渠道和共享资产 |
+| `portfolio.0001_initial` | 用户模型 | 行情同步状态 |
 | `sips.0002_deduction_history` | 定投计划与交易 | 扣款名额和对账记录，关联交易和交易状态变更 |
 | `snapshots.0001_initial` | 用户和市场数据 | 每日快照以及价格、汇率依赖。价格依赖关联共享资产 |
 
@@ -56,5 +57,5 @@
 ## 验证
 
 1. 在 `backend/` 运行 `uv run python manage.py makemigrations --check --dry-run` 和 `uv run python manage.py migrate --plan`。用 `uv run python manage.py sqlmigrate market_data 0001` 核对共享表的创建语句。
-2. 执行 `uv run python manage.py test preferences channels.tests.test_migration market_data portfolio.tests.test_sync_status portfolio.tests.test_migration portfolio.tests.test_quote_sync sips.tests.test_migration snapshots.tests.test_migration snapshots.tests.test_dependencies snapshots.tests.test_quotes snapshots.tests.test_recalculate`。测试核对真实外键、触发器、卸载和重新安装顺序、按账本回补行情与事务回滚。
+2. 执行 `uv run python manage.py test preferences channels.tests.test_migration market_data transactions.tests.test_migration transactions.tests.test_integration portfolio.tests.test_sync_status portfolio.tests.test_migration portfolio.tests.test_quote_sync sips.tests.test_migration snapshots.tests.test_migration snapshots.tests.test_dependencies snapshots.tests.test_quotes snapshots.tests.test_recalculate`。测试核对真实外键、触发器、卸载和重新安装顺序、按账本回补行情与事务回滚。
 3. 在根目录运行 `make lint`，在 `frontend/` 运行 `npm test` 和 `npm run build`，核对资产搜索、特殊代码、价格与汇率请求，以及个人详情和同步路由。

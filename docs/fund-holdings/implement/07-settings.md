@@ -211,14 +211,14 @@
 ## 步 7：数据导出与清空接口
 
 **后端**：
-1. `views/` 下加 `ExportTransactionsView`（GET）：返回当前用户全部交易流水的 CSV 文件
+1. `transactions/views/export.py` 中的 `ExportTransactionsView`（GET）：返回当前用户全部交易流水的 CSV 文件
 2. CSV 列：`trade_date`、`asset_code`、`asset_name`、`type`、`venue`、`channel_name`、`amount`、`currency`、`fx_rate`、`shares`、`nav`、`fee`、`status`、`notes`、`created_at`
    - 末尾追加 `confirmed_amount`、`refund_amount`、`failed_on`。已确认场外买入按流水口径导出。申购全额失败时导出确认金额 0、全额应退及失败日期。待确认或不适用的结果字段留空，买入的原金额列继续表示实扣金额。
    - 整笔赎回失败导出原申请份额、`status=failed` 和平台失败日，成交毛额和手续费为 0。申购确认金额及应退款列留空。
    - 追加 `net_proceeds` 列。场外赎回导出流水中已确认的净款，分次成交填已确认净款的原币合计。整笔失败填 0，尚无成交的待确认申请及其他交易类型留空。保留原有毛额和费用列。
    - 赎回成交回单未提供费用时，CSV 的 `fee` 单元格留空，回单明确免收时导出 `0.00`。分次赎回合并导出时，仅在各次已成交回单的费用都已知时填写费用合计。净款照常导出。
 3. 金额/份额/价格/汇率等数值列保持原始精度；`Content-Type: text/csv`，`Content-Disposition: attachment`
-4. 路由：`/api/portfolio/export/transactions/`
+4. 路由：`/api/transactions/export/`
 5. `views/` 下加 `DataClearView`（POST）：接受 `confirm_text`，按当前登录用户限定清空范围
 6. 按功能设计校验固定文字「确认删除」，不匹配时返回 400
 7. 删除当前用户的 Transaction、SIPPlan、UserChannel、DailySnapshot、QuoteSyncState 及其关联记录。保留 UserPreferences 和共享的 Channel、Asset、AssetPrice、FxRate，包括手工行情。
@@ -226,7 +226,7 @@
 9. 路由：`/api/portfolio/data/clear/`
 
 **前端**：
-1. `api/portfolio.ts` 加 `exportTransactions(): Promise<Blob>`（触发浏览器下载）和 `clearData(data): Promise<ClearResult>`
+1. `api/transactions.ts` 提供 `exportTransactions(ownerId?): Promise<Blob>`，下载前核对当前账号。`api/portfolio/data.ts` 提供 `fetchDataStats` 和 `clearData`。
 2. 创建 `components/settings/DataActions.vue`：卡片内「导出数据」「重算快照」「清空所有数据」三个按钮
 3. 「导出数据」点击直接调 `exportTransactions`，触发 CSV 下载，文件名 `transactions_YYYY-MM-DD.csv`
 4. 「清空所有数据」点击打开确认框：

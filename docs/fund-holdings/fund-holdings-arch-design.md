@@ -28,7 +28,8 @@
 
 `channels` 维护渠道目录和个人配置。`market_data` 维护跨账户复用的资产、产品规则、交易日历、价格、汇率和行情源。
 [用户偏好](../preferences/preferences-design.md)维护当前账号的外观与行情同步开关。
-`portfolio` 按个人渠道记录交易、重放持仓，并汇总需要同步的行情和记录同步结果。[定投](../sips/sips-design.md)维护计划和排期，实际扣款关联账本交易。
+[交易](../transactions/transactions-design.md)按个人渠道登记流水、重放份额与成本。[定投](../sips/sips-design.md)维护计划和排期，实际扣款关联交易及其状态历史。
+`portfolio` 按重放结果估值，汇总需要同步的行情并记录同步结果。
 [快照](../snapshots/snapshots-design.md)保存日结与收益，在行情写入的同一事务中修复受影响的历史记录。
 这样多个用户持有同一产品时也只维护一份报价，同时各自的交易、持仓及同步状态保持隔离。详见[市场数据设计](../market-data/market-data-design.md)。
 
@@ -472,7 +473,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 | 项 | 约定 |
 |---|---|
-| 路径 | 个人账本使用 `/api/portfolio/`，渠道使用 `/api/channels/`，共享行情使用 `/api/market-data/`，定投使用 `/api/sips/`，快照使用 `/api/snapshots/`，用户偏好使用 `/api/preferences/`，统一带尾斜杠 |
+| 路径 | 持仓与账本管理使用 `/api/portfolio/`，交易使用 `/api/transactions/`，渠道使用 `/api/channels/`，共享行情使用 `/api/market-data/`，定投使用 `/api/sips/`，快照使用 `/api/snapshots/`，用户偏好使用 `/api/preferences/`，统一带尾斜杠 |
 | 鉴权 | Session Cookie；写操作校验 `X-CSRFToken` |
 | 列表 | 一律分页，结构见 5.2 |
 | 日期 | `YYYY-MM-DD`，自然日，不做时区换算 |
@@ -509,7 +510,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 - **`include_zero`**：默认 false；为 true 时附带 0 份额的行，不计入 totals。
 - **时间序列接口不分页**：`/api/snapshots/` 与 `/api/market-data/assets/{code}/prices/` 是区间数据，按 `from` / `to`
   一次返回，不套分页结构——一年 365 个点翻页拼不起来。
-- **待确认列表单独请求**：`/transactions/?status=pending`，同样分页；与流水表分开取，
+- **待确认列表单独请求**：`/api/transactions/?status=pending`，同样分页；与流水表分开取，
   避免「待确认区」受流水页大小影响。
 
 ### 5.3 错误与状态码
@@ -523,7 +524,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | 403 | 账号被禁用等与资源无关的拒绝 |
 | 500 | 未预期错误，不泄露堆栈 |
 
-**创建是幂等的**：`POST /transactions/` 与 `POST /transactions/transfer/` 接受可选的
+**创建是幂等的**：`POST /api/transactions/` 与 `POST /api/transactions/transfer/` 接受可选的
 `client_request_id`，同一用户内唯一（按 `user + client_request_id + type` 建唯一约束）；
 重复提交返回首次创建的对象（转移返回两笔），不再写第二笔。前端每次打开表单生成一个，
 提交结果不明时锁定首次提交的内容与请求键，允许原样重试或打开流水核对，避免把首次回执误当成修改后的保存结果。
@@ -533,22 +534,24 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 ### 5.4 端点
 
-> 渠道、市场数据、定投、快照和用户偏好使用表中的完整路径。其余账本资源统一使用 `/api/portfolio` 前缀。
+> 交易、渠道、市场数据、定投、快照和用户偏好使用表中的完整路径。其余账本资源统一使用 `/api/portfolio` 前缀。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/summary/` | 总览数字与提示位 |
 | GET | `/positions/` | `group`（asset / channel）、`ordering`、`include_zero`，分页 + 全量 totals |
-| GET | `/transactions/` | 流水分页，支持 status / asset / channel / type / 日期区间 |
-| GET | `/transactions/{id}/` | 当前用户的原申请、成交回单及结案和操作记录 |
-| GET | `/transactions/holding-options/?trade_date=` | 当前用户在该日有正份额的资产、渠道和场所，附币种与可用估值汇率 |
-| POST | `/transactions/` | 记一笔（含 venue 与 fx_rate）。分红、再投和拆合选择对应日期的持仓，外币成交汇率可按回单修改 |
-| PATCH | `/transactions/{id}/` | 修改手动待确认交易，或单独更正待确认定投买入的实扣金额 |
-| DELETE | `/transactions/{id}/` | 仅尚无成交的手动待确认流水可删。定投或已有成交回单返回 409 |
-| POST | `/transactions/{id}/confirm/` | 幂等登记平台结果。场外赎回有延期余量时继续待确认，已办理完毕的成交申请转为已确认。已扣款的场外申购或零成交的场外赎回整笔失败时转为 failed |
-| POST | `/transactions/{id}/void/` | 幂等撤销；转移自动连带对侧 |
-| POST | `/transactions/{id}/restore/` | 按作废操作记录恢复原定投至待确认。名额冲突时先返回 409 及核对所需流水，再由用户提交原笔与补位交易的核对结果。重复提交只应用一次 |
-| POST | `/transactions/transfer/` | 一次创建转出与转入两笔 |
+| GET | `/api/transactions/` | 流水分页，支持 status / asset / channel / type / 日期区间 |
+| GET | `/api/transactions/{id}/` | 当前用户的原申请、成交回单及结案和操作记录 |
+| GET | `/api/transactions/entry-rate/` | 按交易日和币种查询录入时的参考汇率 |
+| GET | `/api/transactions/{id}/confirm/` | 根据有效申请日估算确认日 |
+| GET | `/api/transactions/holding-options/?trade_date=` | 当前用户在该日有正份额的资产、渠道和场所，附币种与可用估值汇率 |
+| POST | `/api/transactions/` | 记一笔（含 venue 与 fx_rate）。分红、再投和拆合选择对应日期的持仓，外币成交汇率可按回单修改 |
+| PATCH | `/api/transactions/{id}/` | 修改手动待确认交易，或单独更正待确认定投买入的实扣金额 |
+| DELETE | `/api/transactions/{id}/` | 仅尚无成交的手动待确认流水可删。定投或已有成交回单返回 409 |
+| POST | `/api/transactions/{id}/confirm/` | 幂等登记平台结果。场外赎回有延期余量时继续待确认，已办理完毕的成交申请转为已确认。已扣款的场外申购或零成交的场外赎回整笔失败时转为 failed |
+| POST | `/api/transactions/{id}/void/` | 幂等撤销；转移自动连带对侧 |
+| POST | `/api/transactions/{id}/restore/` | 按作废操作记录恢复原定投至待确认。名额冲突时先返回 409 及核对所需流水，再由用户提交原笔与补位交易的核对结果。重复提交只应用一次 |
+| POST | `/api/transactions/transfer/` | 一次创建转出与转入两笔 |
 | GET | `/api/channels/presets/` | 系统预置目录和当前用户的添加状态 |
 | GET/POST | `/api/channels/` | 个人渠道列表（分页）、添加预置平台或创建私有渠道 |
 | GET / PATCH / DELETE | `/api/channels/{id}/` | 个人渠道详情、别名或私有信息、默认、归档及无引用删除 |
@@ -566,7 +569,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | GET | `/api/preferences/` | 读取当前账号的外观和数据源开关 |
 | PATCH | `/api/preferences/` | 只修改提交的偏好 |
 | GET | `/sync-status/` | 读取当前账本的同步时间和最近失败清单 |
-| GET | `/export/transactions/` | 导出流水 CSV（含原币金额、成交汇率、场所） |
+| GET | `/api/transactions/export/` | 导出流水 CSV（含原币金额、成交汇率、场所） |
 | GET | `/data/stats/` | 清空前只读预览当前用户将删除的个人数据计数，共享行情不在范围内 |
 | POST | `/data/clear/` | 按确认口令清空当前用户的账本数据。共享资产、基金价格和汇率全部保留，含自动同步及手工录入的记录 |
 | POST | `/api/snapshots/recalculate/` | 按区间重算快照，显式触发 |
@@ -584,15 +587,15 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 
 | 端点 | 字段 |
 |---|---|
-| `POST /transactions/` | `asset_code`、`channel_id`、`venue`、`type`、`trade_date`；`amount`、`shares`、`nav` 按类型填写（场外买入必填实付金额，场外赎回必填申请份额）；场外可传有效申请日或实际提交时间；`fee` / `fx_rate` / `notes` / `sip_plan_id` 可空；`client_request_id` 可选 |
-| `POST /transactions/transfer/` | `asset_code`、`from_channel_id`、`from_venue`、`to_channel_id`、`to_venue`、`shares`、`trade_date`、`fee` 可空、`client_request_id` 可选；`fx_rate` 与结转金额由服务端计算 |
-| `PATCH /transactions/{id}/` | 手动待确认交易可改创建字段的子集。待确认定投买入只接受 `amount`（本笔含费实扣金额），沿用原计划及扣款日 |
-| `POST /transactions/{id}/confirm/` | `shares`、`nav`、`fee` 可沿用当前值。场外买入和赎回均提交平台记录的 `confirm_date`。场外买入可另传 `confirmed_amount`，省略时全额确认。重复确认返回 200 并保留原记录 |
+| `POST /api/transactions/` | `asset_code`、`channel_id`、`venue`、`type`、`trade_date`；`amount`、`shares`、`nav` 按类型填写（场外买入必填实付金额，场外赎回必填申请份额）；场外可传有效申请日或实际提交时间；`fee` / `fx_rate` / `notes` / `sip_plan_id` 可空；`client_request_id` 可选 |
+| `POST /api/transactions/transfer/` | `asset_code`、`from_channel_id`、`from_venue`、`to_channel_id`、`to_venue`、`shares`、`trade_date`、`fee` 可空、`client_request_id` 可选；`fx_rate` 与结转金额由服务端计算 |
+| `PATCH /api/transactions/{id}/` | 手动待确认交易可改创建字段的子集。待确认定投买入只接受 `amount`（本笔含费实扣金额），沿用原计划及扣款日 |
+| `POST /api/transactions/{id}/confirm/` | `shares`、`nav`、`fee` 可沿用当前值。场外买入和赎回均提交平台记录的 `confirm_date`。场外买入可另传 `confirmed_amount`，省略时全额确认。重复确认返回 200 并保留原记录 |
 | 同端点登记整笔失败 | 显式提交 `outcome=failed` 与 `failed_on`。已扣款的场外买入按实扣全额应退；零成交的场外赎回保留原申请份额，在失败日释放占用，净赎回款为 0。两类结果的份额确认日均为空 |
 | 同端点登记分次赎回 | `shares` 为本次成交份额，小于待办理份额时必传 `remainder_action`（cancel / defer）。首次部分确认及后续各次登记携带回单请求幂等键和原申请版本，按本次成交填写日期、净值、费用与汇率 |
 | 同端点登记延期余量全部取消 | `outcome=cancel_remainder`、`cancelled_on`、原申请版本、请求幂等键。单独保存结案结果，原成交回单保留 |
 | 同端点确认场外赎回净款 | 全额及分次成交均可传原币金额 `net_proceeds`。显式 `fee: null` 表示本次回单未提供赎回费，此时必填净款。费用已知时可省略净款，由本次毛额减费用得出。净款和已知费用均为非负数，零是有效值 |
-| `POST /transactions/` 的补充字段 | `realized_gain`（仅 opening_balance） |
+| `POST /api/transactions/` 的补充字段 | `realized_gain`（仅 opening_balance） |
 | `POST /api/sips/` | `asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`（daily 可空）、`on_non_trading`（默认 postpone）、`start_date`、`end_type`、`end_count` / `end_date` |
 | `POST /api/market-data/assets/` | `code`、`name`、`type`、`currency`、`market`、`is_listed`、`manager` / `risk_level` 可空 |
 | `POST /api/market-data/assets/{code}/prices/` | `date`、`kind`、`price`；同日 auto 行就地升级为 manual |
@@ -855,3 +858,4 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | v57 | 2026-12-16 | 明确开发阶段按应用初始化的依赖顺序，直接记录定投和快照依据，减少旧库升级与推断逻辑。 |
 | v58 | 2026-12-16 | 明确定投和快照的职责、接口与建表顺序，保证计划、交易和收益记录的归属一致。 |
 | v59 | 2026-12-16 | 将账号偏好与行情任务结果分别建模，避免跨设备编辑与清空账本影响彼此。 |
+| v60 | 2026-12-16 | 交易应用统一登记流水与重放份额成本，定投、持仓和日结共用成交结果，避免分别计算。 |

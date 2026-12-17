@@ -81,13 +81,9 @@
 
 ---
 
-## 步 6：types/portfolio.ts 与 api/portfolio.ts 空壳
+## 步 6　前端接口和类型
 
-**后端**：无。
-
-**前端**：
-1. 创建 `types/portfolio.ts`：包含目标模型的所有 interface（按架构 §三（数据模型）与 §5.5（关键响应字段）声明 interface），暂时只声明类型，不收口
-2. 创建 `api/portfolio.ts`：统一用 `request<T>()` 封装，暂不定义具体函数（后续步逐个补）
+持仓与账本管理通过 `types/portfolio.ts` 和 `api/portfolio.ts` 汇总。交易页、全局记账和设置导出直接使用 `types/transactions.ts` 与 `api/transactions.ts`。渠道、行情、定投、快照和账号偏好分别使用各自模块。各应用共用 `api/client.ts` 处理请求和会话。
 
 **验证**：`vue-tsc -b` 通过，类型文件不报错。
 

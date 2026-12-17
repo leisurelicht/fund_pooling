@@ -43,13 +43,13 @@
 | 3 | 六个页面壳 | ✅ | 7 个 View（含 StatusView）；分析页显示占位文案 |
 | 4 | 全局样式令牌 | ✅ | slate 色板（浅/深）+ 涨跌色 + 提示色；去掉 body 渐变 |
 | 5 | 通用组件 | ✅ | 虚线框空状态（title + slot）+ 黄条报错（可关闭） |
-| 6 | types/portfolio.ts 与 api/portfolio.ts 空壳 | ✅ | 10 个 interface + 14 个 API 函数签名（每个标注了由哪份文档实现） |
+| 6 | 前端类型与 API | ✅ | 交易使用 `types/transactions.ts` 和 `api/transactions.ts`，持仓与账本管理使用 `portfolio` 模块 |
 
 ## `02-models` — 数据模型
 
 | 步 | 内容 | 状态 | 备注 |
 |---|---|---|---|
-| 1 | 创建 app 并注册 | ✅ | `channels`、`market_data`、`portfolio`、`sips`、`snapshots` 均已注册并通过系统检查 |
+| 1 | 创建 app 并注册 | ✅ | `channels`、`market_data`、`preferences`、`transactions`、`portfolio`、`sips`、`snapshots` 均已注册并通过系统检查 |
 | 2 | Asset | ✅ | 基金字典、市场、币种及场内标记已迁移 |
 | 3 | AssetPrice | ✅ | FK PROTECT + Decimal(12,4) + UniqueConstraint(asset,date,kind) |
 | 4 | FxRate | ✅ | Decimal(18,6) + UniqueConstraint(base,quote,date)；只存单向 |
@@ -58,7 +58,7 @@
 | 7 | SIPPlan | ✅ | 已关联交易，并存储计划最近恢复日 |
 | 8 | DailySnapshot / UserPreferences / QuoteSyncState / TradingHoliday | ✅ | 账号偏好和同步记录分别建表，清空账本保留偏好 |
 | 9 | Admin 注册 | ✅ | 9 个 ModelAdmin + autocomplete_fields + date_hierarchy |
-| 10 | 迁移 | ✅ | 六个应用直接建表，定投分计划和扣款历史两步建表。空库已核对 21 张业务表、27 处外键和两个定投触发器 |
+| 10 | 迁移 | ✅ | 七个应用直接建表，定投计划与扣款历史分两步建表，期间建立交易表。空库已核对 21 张业务表、27 处外键和两个定投触发器 |
 
 **新增模型需求（原 65 步之外）**　✅ 已完成。资产后台可按公告生效日维护产品确认与披露规则。交易可保存场外有效申请日，延期赎回可按独立取消日重放余量释放。快照可分别记录当日估值与前序收益基准缺少的价格和汇率。本节后端 128 项测试全部通过，已通过独立审查。[模型增量与迁移验收](02-models.md#新增模型需求)
 
