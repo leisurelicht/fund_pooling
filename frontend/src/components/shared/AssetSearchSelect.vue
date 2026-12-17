@@ -108,10 +108,11 @@ function closeOutside(event: FocusEvent) {
 .as { position: relative; }
 .as__input {
   width: 100%; padding: 9px 12px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--surface-muted);
+  border: 1px solid var(--border); background: var(--surface);
   font-size: 14px; color: var(--text-strong); outline: none;
 }
 .as__input:focus { border-color: var(--accent); }
+.as__input:disabled { background: var(--surface-muted); }
 .as__clear {
   position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
   border: none; background: none; font-size: 18px; cursor: pointer;

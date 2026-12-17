@@ -233,18 +233,8 @@ function saved(row: Transaction) {
 .re__input:disabled,
 .re__textarea:disabled {
   opacity: 0.5;
-  background: var(--surface-muted);
+  background-color: var(--surface-muted);
   cursor: not-allowed;
-}
-
-.re__select {
-  cursor: pointer;
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 16px;
-  padding-right: 32px;
 }
 
 .re__row {

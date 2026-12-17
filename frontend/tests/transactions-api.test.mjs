@@ -68,7 +68,7 @@ test('删除交易使用版本和回执请求头', async t => {
   const calls = captureRequests(t)
   globalThis.document = { cookie: 'csrftoken=test' }
   t.after(() => { delete globalThis.document })
-  const receipt = await api.deleteTransaction(42, 'reviewed-version', true)
+  const receipt = await api.deleteTransaction(42, 'reviewed-version')
   assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
     ['DELETE', '/transactions/42/'],
   ])

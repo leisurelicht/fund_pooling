@@ -44,46 +44,30 @@ const ALL_COLUMNS: ColumnDef[] = [
   { key: 'fee_total', label: '累计手续费', sortable: false, align: 'right', format: 'money', defaultVisible: false },
 ]
 
-const STORAGE_KEY = 'portfolio-columns'
+const STORAGE_KEY = 'position-columns'
 const catalog = new Map(ALL_COLUMNS.map(col => [col.key, col]))
 const cardKeys = new Set<keyof Position>(['asset_name', 'venue', 'market_value', 'holding_gain_pct'])
 
 interface StoredColumn {
   key: keyof Position
-  visible: boolean
-  /** 收益率未经选择时，桌面默认隐藏、卡片默认展示。旧版已保存的布尔值仍优先。 */
-  useDefault?: boolean
+  /** null 表示沿用当前设备的默认显隐。 */
+  visible: boolean | null
 }
 
-function initial(col: ColumnDef): StoredColumn {
-  const value = { key: col.key, visible: col.defaultVisible !== false }
-  return col.key === 'holding_gain_pct' ? { ...value, useDefault: true } : value
+function initial({ key }: StoredColumn | ColumnDef): StoredColumn {
+  return { key, visible: null }
 }
 
 function loadOrder(): StoredColumn[] {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null')
-    if (!Array.isArray(parsed)) return ALL_COLUMNS.map(initial)
-
-    const merged: StoredColumn[] = []
-    for (const item of parsed) {
-      const key = item?.key
-      if (!catalog.has(key) || typeof item.visible !== 'boolean' || merged.some(s => s.key === key)) continue
-      merged.push(key === 'holding_gain_pct' && !item.visible && item.useDefault === true
-        ? { key, visible: false, useDefault: true }
-        : { key, visible: item.visible })
+    const order = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null')
+    if (Array.isArray(order) && order.length === catalog.size
+        && order.every(item => catalog.has(item?.key) && (item.visible === null || typeof item.visible === 'boolean'))
+        && new Set(order.map(item => item.key)).size === catalog.size) {
+      return order
     }
-    // 新增或缺失的列跟在定义中的前一列之后，保留其余桌面列的相对次序。
-    for (const [i, col] of ALL_COLUMNS.entries()) {
-      if (merged.some(s => s.key === col.key)) continue
-      const previous = ALL_COLUMNS[i - 1]
-      const at = previous ? merged.findIndex(s => s.key === previous.key) + 1 : 0
-      merged.splice(at, 0, initial(col))
-    }
-    return merged
-  } catch {
-    return ALL_COLUMNS.map(initial)
-  }
+  } catch { /* 无法读取偏好时使用默认列 */ }
+  return ALL_COLUMNS.map(initial)
 }
 
 // 始终按桌面顺序保存，移动端只按固定定义读取开关。
@@ -122,7 +106,8 @@ export function useColumnSettings(mobile = ref(false)) {
 
   function isVisible(key: keyof Position): boolean {
     const item = settings.value.find(s => s.key === key)
-    return item?.useDefault ? mobile.value : item?.visible ?? false
+    if (!item) return false
+    return item.visible ?? (key === 'holding_gain_pct' ? mobile.value : catalog.get(key)?.defaultVisible !== false)
   }
 
   const visibleColumns = computed(() => allColumns.value.filter(col =>
@@ -147,7 +132,7 @@ export function useColumnSettings(mobile = ref(false)) {
 
   function reset() {
     // 手机的顺序本来就固定，只恢复显隐。桌面重置还原拖拽顺序。
-    save(mobile.value ? settings.value.map(item => initial(catalog.get(item.key)!)) : ALL_COLUMNS.map(initial))
+    save(mobile.value ? settings.value.map(initial) : ALL_COLUMNS.map(initial))
   }
 
   return { allColumns, visibleColumns, isVisible, toggle, reorder, reset, saveFailed }

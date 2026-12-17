@@ -101,6 +101,77 @@ button, input, select, textarea {
   font-family: inherit;
 }
 
+/* 单选下拉框与自定义选择按钮共用箭头，保留多选框和列表框的原生外观。 */
+:root select:not([multiple]):is(:not([size]), [size="1"]),
+:root button.select-trigger {
+  appearance: none;
+  padding-right: 38px;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px;
+  text-overflow: ellipsis;
+}
+
+:where(select, .select-trigger):enabled {
+  cursor: pointer;
+}
+
+/* 由浏览器负责弹层定位和键盘交互，不支持自定义选择器时沿用系统菜单。 */
+@supports (appearance: base-select) and selector(::picker(select)) {
+  @media (forced-colors: none) {
+    :root select:not([multiple]):is(:not([size]), [size="1"]) {
+      appearance: base-select;
+      align-items: center;
+
+      &::picker-icon { display: none; }
+
+      &::picker(select) {
+        appearance: base-select;
+        box-sizing: border-box;
+        width: anchor-size(width);
+        max-height: min(320px, 45dvh);
+        overflow-y: auto;
+        margin-block: 5px;
+        padding: 5px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: var(--shadow);
+        font: inherit;
+      }
+
+      option {
+        padding: 9px 12px;
+        border-radius: 7px;
+        line-height: 1.45;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+
+      option::checkmark { order: 1; margin-left: auto; }
+      option:enabled:hover { background-color: var(--surface-muted); }
+      option:enabled:checked {
+        background-color: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      option:focus-visible { outline-offset: -2px; }
+      option:disabled { color: var(--text-muted); cursor: default; }
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  :root select:not([multiple]):is(:not([size]), [size="1"]) {
+    appearance: auto;
+    background-image: none;
+    padding-right: 10px;
+  }
+}
+
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 3px;

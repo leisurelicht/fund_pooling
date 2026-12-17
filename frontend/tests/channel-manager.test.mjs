@@ -467,6 +467,26 @@ test('预置列表按名称和类别搜索，已添加、可恢复的渠道有�
   assert.deepEqual(changes, [null])
 })
 
+test('没有可选渠道时用提示替代录入下拉框，交易筛选仍保留全部渠道', async t => {
+  const { default: Dropdown } = await server.ssrLoadModule('/src/components/shared/ChannelDropdown.vue')
+  t.mock.method(globalThis, 'fetch', async () => Response.json(page([])))
+  const render = props => renderToString(h({
+    ...Dropdown,
+    async setup(props, ctx) {
+      const state = Dropdown.setup(props, ctx)
+      await state.load()
+      return state
+    },
+  }, { inputId: 're-channel', ...props }))
+  const empty = await render({})
+  assert.match(empty, /<output[^>]*id="re-channel"[^>]*>.*渠道管理.*添加渠道/s)
+  assert.doesNotMatch(empty, /<select|选择渠道/)
+  const archived = await render({ archivedOnly: true })
+  assert.match(archived, /暂无已归档渠道/)
+  assert.doesNotMatch(archived, /<select|添加渠道/)
+  assert.match(await render({ filterMode: true }), /<select.*全部渠道/s)
+})
+
 test('私有与预置同名时下拉选项仍能识别两条个人记录', async t => {
   const { default: Dropdown } = await server.ssrLoadModule('/src/components/shared/ChannelDropdown.vue')
   t.mock.method(globalThis, 'fetch', async () =>

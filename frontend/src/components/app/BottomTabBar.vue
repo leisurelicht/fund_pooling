@@ -4,7 +4,7 @@ import NavLinks from './NavLinks.vue'
 
 <template>
   <nav class="bottom-tabs" aria-label="主导航">
-    <NavLinks mobile />
+    <NavLinks />
   </nav>
 </template>
 

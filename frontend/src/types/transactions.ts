@@ -61,8 +61,8 @@ export interface TransferInput {
 
 export interface Transaction {
   currency: Currency
-  effective_application_date?: string | null
-  expected_confirm_date?: string | null
+  effective_application_date: string | null
+  expected_confirm_date: string | null
   recalculate_ranges?: SnapshotRange[]
   id: number
   asset_code: string
@@ -73,21 +73,22 @@ export interface Transaction {
   venue: Venue
   type: TransactionType
   trade_date: string
-  confirm_date?: string | null
+  confirm_date: string | null
   amount: string | null
-  confirmed_amount?: string | null
-  net_proceeds?: string | null
-  failed_on?: string | null
+  confirmed_amount: string | null
+  net_proceeds: string | null
+  failed_on: string | null
   fx_rate: string
-  shares?: string | null
-  nav?: string | null
+  shares: string | null
+  nav: string | null
   fee: string | null
-  realized_gain?: string | null
+  realized_gain: string | null
   status: 'pending' | 'confirmed' | 'failed' | 'voided'
   source: 'manual' | 'sip'
-  sip_plan_id?: number | null
-  transfer_group?: string | null
-  notes?: string | null
+  sip_plan_id: number | null
+  transfer_group: string | null
+  notes: string
+  version: string
 }
 
 export interface RecentTransaction extends Transaction {
@@ -98,8 +99,7 @@ export interface RecentTransaction extends Transaction {
 }
 
 export interface TransactionListRow extends RecentTransaction {
-  transfer_cost?: string | null
-  version: string
+  transfer_cost: string | null
   restorable_void_id: number | null
 }
 
@@ -151,7 +151,7 @@ export interface TransactionReceipt extends TransactionListRow {
   transfer_partner: TransactionListRow | null
   receipts: {
     id: number; confirm_date: string; shares: string; nav: string; amount: string
-    fee: string | null; net_proceeds: string | null; fx_rate: string
+    fee: string | null; net_proceeds: string; fx_rate: string
     remainder: 'complete' | 'cancel' | 'defer'
   }[]
   remainder_cancellation: { cancelled_on: string; released_shares: string } | null

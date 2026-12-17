@@ -2,11 +2,11 @@
 import { computed, onBeforeUnmount, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
-import { clearData, fetchDataStats } from '@/api/portfolio'
+import { clearData, DataReceiptError, fetchDataStats } from '@/api/dataManagement'
 import { exportTransactions } from '@/api/transactions'
 import { session } from '@/auth/session'
 import { publishClearReceipt } from '@/stores/ledger'
-import type { ClearResult } from '@/types/portfolio'
+import type { LedgerCounts } from '@/types/dataManagement'
 import { shanghaiDate } from '@/utils/date'
 import DataCounts from './DataCounts.vue'
 
@@ -17,7 +17,7 @@ const owner = session.user
 const modal = useTemplateRef('modal')
 const exporting = ref(false)
 const exportError = ref('')
-const preview = ref<ClearResult | null>(null)
+const preview = ref<LedgerCounts | null>(null)
 const loading = ref(false)
 const submitting = ref(false)
 const error = ref('')
@@ -57,20 +57,14 @@ async function loadPreview() {
   error.value = confirmText.value = ''
   loading.value = true
   try {
-    const data = await fetchDataStats()
+    const data = await fetchDataStats(owner.id)
     if (attempt !== version || !active || owner !== session.user) return
-    if (data.user_id !== owner.id) {
-      error.value = '当前登录账号已变化，请刷新页面后再操作。'
-      return
-    }
-    if (![data.transactions, data.sip_plans, data.channels, data.snapshots, data.sync_states]
-      .every(count => Number.isSafeInteger(count) && count >= 0)) {
-      error.value = '未收到完整的账本统计，请重试。'
-      return
-    }
     preview.value = data
   } catch (err) {
-    if (attempt === version) error.value = err instanceof ApiError ? err.message : '无法读取账本统计，请重试。'
+    if (attempt === version && active && owner === session.user) {
+      error.value = err instanceof ApiError || err instanceof DataReceiptError
+        ? err.message : '无法读取账本统计，请重试。'
+    }
   } finally {
     if (attempt === version) loading.value = false
   }
@@ -97,11 +91,10 @@ const canClear = computed(() => !!owner && owner === session.user && preview.val
 async function submit() {
   if (!owner || !canClear.value) return
   submitting.value = true
-  let result: ClearResult
+  let result: LedgerCounts
   try {
     // 另一标签页可能已切换账号，后端也会在删除前核对预览账本。
     result = await clearData({ confirm_text: confirmText.value, user_id: owner.id })
-    if (result.user_id !== owner.id) throw new Error()
   } catch (err) {
     submitting.value = false
     confirmText.value = ''

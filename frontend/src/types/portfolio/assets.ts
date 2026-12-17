@@ -1,4 +1,4 @@
-import type { Asset, AssetPrice, ChartPriceKind, PriceKind } from '@/types/marketData'
+import type { Asset, AssetPrice, PriceKind } from '@/types/marketData'
 import type { Position } from './positions'
 import type { RecentTransaction } from '@/types/transactions'
 
@@ -22,27 +22,4 @@ export interface AssetDetail extends Asset {
   totals: AssetTotals | null
   recent_transactions: RecentTransaction[]
   annualized_return: string | null
-}
-
-export interface SyncFailure {
-  code: string
-  kind: ChartPriceKind | 'fx'
-  date: string
-  reason: string
-}
-
-export interface QuoteSyncState {
-  price_synced_at: string | null
-  fx_synced_at: string | null
-  last_sync_failures: SyncFailure[]
-}
-
-export interface SyncResult {
-  price: {
-    success: number
-    failed: number
-    failures: SyncFailure[]
-  }
-  fx: { success: number; failed: number }
-  as_of: string
 }

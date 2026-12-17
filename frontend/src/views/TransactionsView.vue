@@ -13,6 +13,7 @@ import { ledgerReceipt, publishLedgerReceipt } from '@/stores/ledger'
 import type { LedgerReceipt, TransactionReceipt } from '@/types/transactions'
 import { useRoute, useRouter } from 'vue-router'
 import TransferForm from '@/components/transactions/TransferForm.vue'
+import DateFilter from '@/components/transactions/DateFilter.vue'
 import AssetFilter from '@/components/transactions/AssetFilter.vue'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
@@ -29,7 +30,7 @@ function closeTransfer() {
   delete query.form
   void router.replace({ query, hash: route.hash })
 }
-const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, reset } = useTransactions()
+const { params, result, loading, error, page, pageSize, ordering, pageNumbers, load, setParam, setDates, reset } = useTransactions()
 const table = useTemplateRef<HTMLElement>('table')
 const pendingTable = useTemplateRef<HTMLElement>('pendingTable')
 const { saved, restoreWhenReady } = useListReturn('transactions', table, () => ({
@@ -169,8 +170,10 @@ function sortState(field: string) {
           <option value="">全部来源</option><option value="sip">定投</option><option value="manual">手动</option>
         </select>
       </label>
-      <label>开始日期<input type="date" :value="params.date_from || ''" :max="params.date_to" @change="setParam('date_from', inputValue($event))" /></label>
-      <label>结束日期<input type="date" :value="params.date_to || ''" :min="params.date_from" @change="setParam('date_to', inputValue($event))" /></label>
+      <div class="filter-field date-field">
+        <label for="transaction-date">交易日期</label>
+        <DateFilter :from="params.date_from" :to="params.date_to" @change="setDates" />
+      </div>
       <div class="filter-actions">
         <button class="filter-toggle" type="button" :aria-expanded="filtersOpen"
                 aria-controls="transaction-more-filters" @click="filtersOpen = !filtersOpen">
@@ -287,6 +290,13 @@ h2 { margin: 0 0 16px; font-size: 24px; color: var(--text-strong); }
   box-shadow: var(--shadow);
 }
 
+.date-field { grid-column: span 2; }
+.filters :deep(:is(select, .date-trigger, .asset-trigger)) {
+  font: inherit;
+  font-size: 14px;
+  padding-left: 10px;
+}
+
 .filters label, .filter-field {
   display: grid;
   min-width: 0;
@@ -310,19 +320,6 @@ h2 { margin: 0 0 16px; font-size: 24px; color: var(--text-strong); }
 }
 
 .filters :deep(:is(input, select)) { height: 38px; }
-.filters :deep(:is(select, .asset-trigger)) {
-  appearance: none;
-  cursor: pointer;
-  text-overflow: ellipsis;
-  background-image: var(--select-arrow);
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  padding-right: 38px;
-}
-
-@media (forced-colors: active) {
-  .filters :deep(select) { appearance: auto; background-image: none; }
-}
 .filters :deep(:is(input, select)):hover { border-color: var(--border-strong); }
 .filters :deep(:is(input, select)):focus {
   outline: none;
@@ -390,11 +387,12 @@ h2 { margin: 0 0 16px; font-size: 24px; color: var(--text-strong); }
 @media (max-width: 768px) {
   :global(.app-main:has(> .transactions)) { padding-inline: 16px; }
   .filter-toggle { flex: 1; }
-  .filters :deep(:is(input, select)) { padding-left: 6px; }
+  .filters :deep(:is(input, select, .date-trigger, .asset-trigger)) { padding-left: 6px; }
 }
 
 @media (max-width: 360px) {
   .filters { grid-template-columns: minmax(0, 1fr); }
+  .date-field { grid-column: 1; }
 }
 
 nav { display: flex; flex-wrap: wrap; }

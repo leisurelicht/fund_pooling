@@ -17,7 +17,6 @@ const SORT_FIELDS = {
 type SortColumn = keyof typeof SORT_FIELDS
 
 function sortLabel(label: string): SortColumn | undefined {
-  if (label === '收益') return '持仓收益'
   return Object.hasOwn(SORT_FIELDS, label) ? label as SortColumn : undefined
 }
 
@@ -47,14 +46,13 @@ function parseQuery(raw: Record<string, unknown>): PositionQuery {
   const ordering = typeof raw.ordering === 'string' ? raw.ordering : ''
   const column = (Object.keys(SORT_FIELDS) as SortColumn[])
     .find(label => SORT_FIELDS[label] === ordering.replace(/^-/, ''))
-  const oldLabel = typeof raw.sortColumn === 'string' ? sortLabel(raw.sortColumn) : undefined
-  const page = typeof raw.page === 'string' && /^\d+$/.test(raw.page) ? Number(raw.page) : raw.page
+  const page = typeof raw.page === 'string' && /^\d+$/.test(raw.page) ? Number(raw.page) : 1
   return {
     groupBy: raw.group === 'channel' ? 'channel' : 'asset',
-    sortColumn: column ?? oldLabel ?? '市值',
-    sortDir: (column ? !ordering.startsWith('-') : raw.sortDir === 'asc') ? 'asc' : 'desc',
-    includeZero: raw.include_zero === true || raw.include_zero === '1' || raw.include_zero === 'true',
-    currentPage: typeof page === 'number' && Number.isSafeInteger(page) && page > 0 ? page : 1,
+    sortColumn: column ?? '市值',
+    sortDir: column && !ordering.startsWith('-') ? 'asc' : 'desc',
+    includeZero: raw.include_zero === '1' || raw.include_zero === 'true',
+    currentPage: Number.isSafeInteger(page) && page > 0 ? page : 1,
   }
 }
 
@@ -68,13 +66,12 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>, s
   const route = useRoute()
   const router = useRouter()
   const { saved, restoreWhenReady } = useListReturn('positions', tableScroller, () => ({
-    ...parameters(state), showMore: showMore.value, showReturnBasis: showReturnBasis.value,
+    showMore: showMore.value, showReturnBasis: showReturnBasis.value,
   }))
   // 两个展开项都会改变首张持仓卡片的位置。首次渲染就恢复，避免定位后再播放展开动画。
   const showMore = ref(saved?.showMore === true)
   const showReturnBasis = ref(saved?.showReturnBasis === true)
-  const urlFilters = ['group', 'ordering', 'include_zero', 'page'].some(key => key in route.query)
-  const initial = parseQuery(urlFilters ? route.query : saved ?? {})
+  const initial = parseQuery(route.query)
   const state = reactive<PositionQuery>({ ...initial })
   const positions = ref<Position[]>([])
   const channelGroups = ref<ChannelSubtotal[]>([])
@@ -184,9 +181,7 @@ export function usePositions(tableScroller: Readonly<Ref<HTMLElement | null>>, s
     const next = parseQuery(query)
     if (!sameView(next, pendingQuery ?? state)) void load(next)
   })
-  if (!urlFilters || saved?.fullPath) {
-    restoreWhenReady(() => loading.value || error.value || !summaryReady() ? undefined : sameView(state, initial))
-  }
+  restoreWhenReady(() => loading.value || error.value || !summaryReady() ? undefined : sameView(state, initial))
 
   return {
     ...toRefs(state), positions, channelGroups, pageSize, totals, loading, error, totalCount, emptyReason,

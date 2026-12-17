@@ -18,7 +18,7 @@ export function restorePageScroll(to: RouteLocationNormalized, saved: Position) 
   return false
 }
 
-/** 定投与设置首次加载结束后再定位。手动滚动、换页、换账号都会取消本次恢复。 */
+/** 定投、设置和收益分析首次加载结束后再定位。手动滚动、换页、换账号都会取消本次恢复。 */
 export function usePageScroll(loading: () => boolean) {
   const router = useRouter()
   onMounted(() => {

@@ -85,15 +85,20 @@ onMounted(load)
 </script>
 
 <template>
+  <output v-if="loaded && !filterMode && !channels.length" :id="inputId" class="ch-empty">
+    {{ archivedOnly ? '暂无已归档渠道。' : '暂无可用渠道，请先在「设置 → 渠道管理」添加渠道。' }}
+  </output>
   <select
+    v-else
     :id="inputId"
     :class="{ 'ch-dropdown': !filterMode }"
     :value="invalidFilter ? '' : (modelValue ?? '')"
-    :disabled="loading"
+    :disabled="loading || (!filterMode && !!error)"
     @change="select(Number(($event.target as HTMLSelectElement).value))"
   >
     <option v-if="filterMode" value="">全部渠道</option>
-    <option v-else value="" disabled>{{ archivedOnly ? '选择已归档渠道' : '选择渠道' }}</option>
+    <option v-else-if="!loaded" value="" disabled>{{ error ? '加载失败' : '加载中…' }}</option>
+    <option v-else value="" disabled hidden>{{ archivedOnly ? '选择已归档渠道' : '选择渠道' }}</option>
     <option v-if="filterMode && modelValue != null && !loaded"
             :value="modelValue" disabled>
       {{ error ? '加载失败' : '加载中…' }}
@@ -103,15 +108,16 @@ onMounted(load)
     </option>
   </select>
   <p v-if="error" role="alert">{{ error }} <button type="button" @click="load">重试</button></p>
-  <p v-else-if="archivedOnly && !loading && !channels.length" role="status">暂无已归档渠道。</p>
-  <p v-else-if="loaded && !filterMode && !channels.length" role="status">请先在「设置 → 渠道管理」添加渠道。</p>
 </template>
 
 <style scoped>
 .ch-dropdown {
   width: 100%; padding: 9px 12px; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--surface-muted);
+  border: 1px solid var(--border);
+  background-color: var(--surface);
   font-size: 14px; color: var(--text-strong); outline: none;
 }
 .ch-dropdown:focus { border-color: var(--accent); }
+.ch-dropdown:disabled { background-color: var(--surface-muted); }
+.ch-empty { display: block; color: var(--text-muted); font-size: 14px; }
 </style>

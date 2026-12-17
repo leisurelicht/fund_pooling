@@ -19,9 +19,8 @@ const renderer = createRenderer({
   insert() {}, remove() {}, parentNode() {}, nextSibling() {},
 })
 
-async function mountList(t, path, { legacy, disabled, respond } = {}) {
+async function mountList(t, path, { disabled, respond } = {}) {
   const store = new Map()
-  if (legacy) store.set('portfolio-positions-state', JSON.stringify(legacy))
   const requests = []
   session.user = { id: 11 }
   globalThis.window = Object.assign(new EventTarget(), { scrollY: 0, scrollTo(_, top) { this.scrollY = top } })
@@ -172,22 +171,20 @@ test('交易浏览器后退保留特殊代码与组合筛选，待确认和流�
   assert.equal(window.scrollY, 68)
 })
 
-test('旧版持仓标签兼容，失效页回退到第 1 页并更新 URL，不恢复失效页滚动', async t => {
-  const { state, router } = await mountList(t, '/', {
-    legacy: { group: 'channel', sortColumn: '收益', sortDir: 'asc', page: 9, scrollTop: 50 },
+test('持仓页失效时回到第 1 页并更新 URL，保留排序和分组', async t => {
+  const { state, router } = await mountList(t, '/?group=channel&ordering=holding_gain&page=9', {
     respond: query => query.page === '9' ? new Response(null, { status: 404 }) : undefined,
   })
   assert.deepEqual(state.requests.map(q => q.page), ['9', '1'])
   assert.equal(state.requests[0].ordering, 'holding_gain')
   assert.equal(router.currentRoute.value.query.page, '1')
   assert.equal(window.scrollY, 0)
-  assert.equal(state.store.has('portfolio-positions-state'), false)
+  assert.equal(router.currentRoute.value.query.group, 'channel')
+  assert.equal(router.currentRoute.value.query.ordering, 'holding_gain')
 })
 
-test('URL 优先于旧缓存，切换账户后不恢复上一账户的滚动', async t => {
-  const { state, router, enterDetail } = await mountList(t, '/?ordering=shares', {
-    legacy: { group: 'channel', page: 2, scrollTop: 86 },
-  })
+test('从 URL 获取持仓筛选，切换账户后不恢复上一账户的滚动', async t => {
+  const { state, router, enterDetail } = await mountList(t, '/?ordering=shares')
   assert.equal(state.requests[0].group, 'asset')
   assert.equal(state.requests[0].ordering, 'shares')
   assert.equal(window.scrollY, 0)

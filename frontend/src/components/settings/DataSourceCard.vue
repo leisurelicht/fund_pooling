@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/api/client'
-import { fetchSyncStatus, syncPrices } from '@/api/portfolio'
+import { fetchSyncStatus, syncQuotes } from '@/api/quoteSync'
 import { preferences } from '@/stores/preferences'
-import type { QuoteSyncState, SyncResult } from '@/types/portfolio'
+import type { QuoteSyncResult, QuoteSyncState } from '@/types/quoteSync'
 import FxRateManager from './FxRateManager.vue'
 
 const sources = [
@@ -23,7 +23,7 @@ const settings = computed(() => {
   return account?.value && !account.loadFailed && syncState.value
     ? { ...account.value, ...syncState.value } : null
 })
-const result = ref<SyncResult | null>(null)
+const result = ref<QuoteSyncResult | null>(null)
 const busy = ref<Source | 'sync' | 'load' | null>(null)
 const actionError = ref('')
 const statusFailed = ref(false)
@@ -77,7 +77,7 @@ async function perform(action: Source | 'sync' | 'load') {
     actionError.value = ''
     result.value = null
     if (action === 'sync') {
-      result.value = await syncPrices(account.userId)
+      result.value = await syncQuotes(account.userId)
       await Promise.all([load(), rates.value?.refresh()])
     } else {
       await account.save(action === 'price'

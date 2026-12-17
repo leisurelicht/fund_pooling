@@ -41,15 +41,7 @@ export function useListReturn(
   }, { immediate: true })
 
   const cached = read(key)
-  let saved = cached?.fullPath === route.fullPath ? cached : undefined
-  if (name === 'positions' && owner != null) {
-    // 旧版使用全局键，读取一次后即移除，防止后续登录用户继承。
-    const legacy = read(base)
-    if (legacy) {
-      try { sessionStorage.removeItem(base) } catch { /* 可选缓存 */ }
-      if (legacy.owner == null || legacy.owner === owner) saved ??= legacy
-    }
-  }
+  const saved = cached?.fullPath === route.fullPath ? cached : undefined
 
   onMounted(() => {
     onBeforeRouteLeave((_to, from) => {

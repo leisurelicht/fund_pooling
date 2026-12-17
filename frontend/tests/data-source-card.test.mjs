@@ -10,7 +10,7 @@ const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const prefs = { theme: 'light', green_up: false, price_sync_enabled: true, fx_sync_enabled: true }
 const empty = { price_synced_at: null, fx_synced_at: null, last_sync_failures: [] }
 const defaults = { ...prefs, ...empty }
-const statusPath = '/api/portfolio/sync-status/'
+const statusPath = '/api/quote-sync/status/'
 const preferencesPath = '/api/preferences/'
 const failures = [
   { code: '002000', kind: 'nav', date: '2026-11-20', reason: '净值未披露' },
@@ -28,7 +28,8 @@ async function setup(t, responses, run) {
   globalThis.document = { cookie: 'csrftoken=test' }
   t.after(() => { session.user = null; delete globalThis.document })
   const calls = []
-  t.mock.method(globalThis, 'fetch', (path, { method, headers, body }) => {
+  t.mock.method(globalThis, 'fetch', (path, { method, headers, body, cache }) => {
+    if (path === statusPath) assert.equal(cache, 'no-store')
     assert.equal(headers.get('X-User-Id'), '7')
     calls.push([method, path, body && JSON.parse(body), headers.get('X-CSRFToken')])
     const response = responses.shift()
@@ -85,7 +86,7 @@ test('立即同步后刷新两类数据源，按资产只数展示结果，按�
   assert.deepEqual(calls, [
     ['GET', statusPath, undefined, null],
     ['GET', preferencesPath, undefined, null],
-    ['POST', '/api/portfolio/assets/sync/', undefined, 'test'],
+    ['POST', '/api/quote-sync/', undefined, 'test'],
     ['GET', statusPath, undefined, null],
   ])
   assert.match(html, /价格成功 3 只 \/ 失败 1 只/)
@@ -146,4 +147,22 @@ test('偏好加载失败时不使用默认开关发起同步，重试后合并�
   assert.deepEqual(card.settings.value.last_sync_failures, failures)
   assert.deepEqual(calls.map(row => row[1]), [statusPath, preferencesPath, statusPath, preferencesPath])
   assert.ok(calls.every(row => row[0] === 'GET'))
+})
+
+test('状态时间无效时显示重试入口，重新读取成功后再显示同步时间', async t => {
+  const { card, html, calls } = await setup(t, [{ ...empty, fx_synced_at: 'invalid' }, prefs, partial])
+  assert.match(html, /数据源设置加载失败/)
+  assert.equal(card.settings.value, null)
+  await card.perform('load')
+  assert.equal(card.settings.value.price_synced_at, partial.price_synced_at)
+  assert.deepEqual(calls.map(row => row[0]), ['GET', 'GET', 'GET'])
+})
+
+test('同步回执缺少汇率结果时只读取最新状态，不重复提交或展示不完整统计', async t => {
+  const { card, html, calls } = await setup(t, [empty, prefs, { price: result.price }, partial],
+    card => card.perform('sync'))
+  assert.match(html, /未收到同步结果/)
+  assert.doesNotMatch(html, /价格成功/)
+  assert.deepEqual(card.settings.value.last_sync_failures, failures)
+  assert.deepEqual(calls.map(row => row[0]), ['GET', 'GET', 'POST', 'GET'])
 })

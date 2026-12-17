@@ -132,3 +132,49 @@ test('查看全部预填资产代码，仅筛选交易流水，翻页和排序�
   assert.deepEqual(router.currentRoute.value.query, { form: 'transfer' })
   assert.deepEqual(view.params.value, {})
 })
+
+test('交易日期支持单日、反向跨月区间和重新选择，闰年二月包含 29 日', async () => {
+  const { default: DateFilter } = await server.ssrLoadModule('/src/components/transactions/DateFilter.vue')
+  let calendar
+  const html = await renderToString(createSSRApp({
+    ...DateFilter,
+    setup(props, ctx) {
+      calendar = DateFilter.setup(props, ctx)
+      calendar.open()
+      return calendar
+    },
+  }, { from: '2024-02-29', to: '2024-02-29' }))
+  assert.match(html, /<span[^>]*>2024-02-29<\/span>/)
+  assert.equal(calendar.days.value.length, 29)
+  calendar.pick('2024-02-29')
+  assert.equal(calendar.rangeEnd.value, '2024-02-29')
+  calendar.shift(-1)
+  assert.equal(calendar.month.value, '2024-01')
+  calendar.pick('2024-01-31')
+  assert.equal(calendar.rangeStart.value, '2024-01-31')
+  assert.equal(calendar.rangeEnd.value, '2024-02-29')
+  calendar.pick('2024-01-17')
+  assert.equal(calendar.rangeStart.value, '2024-01-17')
+  assert.equal(calendar.rangeEnd.value, '2024-01-17')
+})
+
+test('交易日期同时更新两个边界，清除日期保留其余筛选并回到首页', async t => {
+  const router = makeRouter()
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ count: 0, results: [] }))
+  await router.push('/transactions?source=sip&page=3&date_from=2024-02-29')
+  let view
+  const html = await renderToString(createSSRApp({
+    ...TransactionsView,
+    setup(props, ctx) {
+      view = TransactionsView.setup(props, ctx)
+      return view
+    },
+  }).use(router))
+  assert.match(html, /2024-02-29 起/)
+  await view.setDates('2024-03-01', '2024-03-01')
+  assert.deepEqual(router.currentRoute.value.query, { source: 'sip', date_from: '2024-03-01', date_to: '2024-03-01' })
+  await view.setDates('2024-02-29', '2024-03-01')
+  assert.deepEqual(router.currentRoute.value.query, { source: 'sip', date_from: '2024-02-29', date_to: '2024-03-01' })
+  await view.setDates('', '')
+  assert.deepEqual(router.currentRoute.value.query, { source: 'sip' })
+})

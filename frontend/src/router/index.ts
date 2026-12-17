@@ -15,11 +15,10 @@ const options: Omit<RouterOptions, 'history'> = {
       return false
     }
     // 从长列表切换一级入口时显示新页面的开头，保留同页查询和历史导航的位置。
-    if (to.name === 'sips' || to.name === 'settings') {
+    if (to.name === 'sips' || to.name === 'settings' || to.name === 'analysis') {
       if (saved) return restorePageScroll(to, saved)
       return to.name === from.name ? false : { top: 0 }
     }
-    if (to.name === 'analysis' && to.name !== from.name) return saved ?? { top: 0 }
     return saved ?? false
   },
   routes: [

@@ -3,4 +3,3 @@
 
 export type * from './portfolio/assets'
 export type * from './portfolio/positions'
-export type * from './portfolio/data'

@@ -2,7 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, useTemplateRef, watch } from 'vue'
 import SummaryStrip from '@/components/overview/SummaryStrip.vue'
 import PositionList from '@/components/overview/PositionList.vue'
-import DataCounts from '@/components/settings/DataCounts.vue'
+import DataCounts from '@/components/data-management/DataCounts.vue'
 import { usePositions } from '@/composables/usePositions'
 import { clearReceipt, ledgerRevision } from '@/stores/ledger'
 const summary = useTemplateRef('summaryStrip')

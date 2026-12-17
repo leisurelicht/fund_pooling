@@ -90,7 +90,7 @@ function move(step: number) {
 
 <template>
   <div class="asset-filter" @focusout="blur" @keydown.esc.stop="close">
-    <button ref="trigger" type="button" id="transaction-asset" class="asset-trigger"
+    <button ref="trigger" type="button" id="transaction-asset" class="asset-trigger select-trigger"
             :aria-expanded="open" :title="label" @click="toggle">{{ label }}</button>
     <div v-if="open" ref="panel" class="asset-panel" @mousedown.prevent
          @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)">

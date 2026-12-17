@@ -16,7 +16,7 @@ function captureRequests(t) {
   return calls
 }
 
-test('共享资产与汇率使用市场数据接口，个人详情和同步留在账本', async t => {
+test('共享资产与汇率使用市场数据接口，持仓详情和行情同步各有独立入口', async t => {
   const calls = captureRequests(t)
   globalThis.document = { cookie: 'csrftoken=test' }
   t.after(() => { delete globalThis.document })
@@ -39,7 +39,8 @@ test('共享资产与汇率使用市场数据接口，个人详情和同步留�
   assert.deepEqual(JSON.parse(calls[1].body), fund)
   assert.deepEqual(JSON.parse(calls[3].body), fx)
   assert.equal(api.fetchAssetDetail, undefined)
-  assert.equal(api.syncPrices, undefined)
+  assert.equal(api.syncQuotes, undefined)
+  assert.equal(api.fetchSyncStatus, undefined)
 })
 
 test('价格区间对普通代码走子路由，对特殊代码精确传参', async t => {

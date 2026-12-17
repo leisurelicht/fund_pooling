@@ -1,6 +1,4 @@
 <script setup lang="ts">
-defineProps<{ mobile?: boolean }>()
-
 const navItems = [
   { to: '/', label: '总览', icon: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z' },
   { to: '/transactions', label: '交易', icon: 'M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3' },
@@ -8,12 +6,11 @@ const navItems = [
   { to: '/analysis', label: '分析', icon: 'M4 20V4M4 20h16M8 16l4-5 3 2 4-6' },
   { to: '/settings', label: '设置', icon: 'M4 8h5M13 8h7M11 6a2 2 0 1 1 0 4a2 2 0 1 1 0-4M4 15h8M16 15h4M14 13a2 2 0 1 1 0 4a2 2 0 1 1 0-4' },
 ]
-const mobileItems = navItems.filter(item => item.to !== '/analysis')
 </script>
 
 <template>
   <RouterLink
-    v-for="item in mobile ? mobileItems : navItems"
+    v-for="item in navItems"
     :key="item.to"
     :to="item.to"
     class="nav-link"

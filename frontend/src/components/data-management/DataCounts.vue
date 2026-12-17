@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { ClearResult } from '@/types/portfolio'
+import type { LedgerCounts } from '@/types/dataManagement'
 
-defineProps<{ counts: ClearResult }>()
+defineProps<{ counts: LedgerCounts }>()
 
 const records = {
   redemption_receipts: '赎回回单', redemption_cancellations: '赎回结案记录',

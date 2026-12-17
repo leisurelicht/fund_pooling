@@ -62,6 +62,19 @@ export function useTransactions() {
     return router.push({ query })
   }
 
+  function setDates(from: string, to: string) {
+    const query = { ...route.query }
+    delete query.page
+    if (from && to) {
+      query.date_from = from
+      query.date_to = to
+    } else {
+      delete query.date_from
+      delete query.date_to
+    }
+    return router.push({ query, hash: route.hash })
+  }
+
   function reset() {
     const query = { ...route.query }
     delete query.asset
@@ -104,7 +117,7 @@ export function useTransactions() {
     else void load()
   }, { immediate: true })
   onBeforeUnmount(() => { version++ })
-  return { result, loading, error, params, page, pageSize, ordering, pageNumbers, load, setParam, reset }
+  return { result, loading, error, params, page, pageSize, ordering, pageNumbers, load, setParam, setDates, reset }
 }
 
 export function usePendingTransactions(initialPage = 1) {

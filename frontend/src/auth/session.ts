@@ -37,8 +37,6 @@ export async function loadSession(force = false): Promise<void> {
 
 function startSession(user: User) {
   setCalendarNoticeDismissed(null)
-  // 旧版本的持仓视图没有账户标识，不能带入新登录会话。
-  try { sessionStorage.removeItem('portfolio-positions-state') } catch { /* 可选缓存 */ }
   session.user = user
   session.loaded = true
 }

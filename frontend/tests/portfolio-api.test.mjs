@@ -16,10 +16,16 @@ function captureRequests(t) {
   return calls
 }
 
-test('持仓入口保留资产详情别名、特殊代码和持仓筛选，交易使用独立入口', async t => {
+test('持仓入口支持资产详情、特殊代码和持仓筛选，交易与行情同步使用独立入口', async t => {
   const calls = captureRequests(t)
-  assert.equal(api.fetchAsset, api.fetchAssetDetail)
-  await api.fetchAsset('000001')
+  await api.fetchAssetDetail('000001')
+  await api.fetchAssetDetail('sync')
+  assert.equal(api.clearData, undefined)
+  assert.equal(api.fetchDataStats, undefined)
+  assert.equal(api.fetchPerformance, undefined)
+  assert.equal(api.syncQuotes, undefined)
+  assert.equal(api.syncPrices, undefined)
+  assert.equal(api.fetchSyncStatus, undefined)
   await api.fetchAssetDetail('A/B')
   assert.equal(api.searchAssets, undefined)
   assert.equal(api.createAsset, undefined)
@@ -33,6 +39,7 @@ test('持仓入口保留资产详情别名、特殊代码和持仓筛选，交�
   assert.equal(api.exportTransactions, undefined)
   assert.deepEqual(calls.map(call => call.path), [
     '/portfolio/assets/000001/',
+    '/portfolio/assets/sync/',
     '/portfolio/asset-detail/?code=A%2FB',
     '/portfolio/summary/',
     '/portfolio/positions/?group=channel',

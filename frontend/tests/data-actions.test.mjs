@@ -6,7 +6,7 @@ import { routerKey } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
 
 const server = await createTestServer()
-const { default: Actions } = await server.ssrLoadModule('/src/components/settings/DataActions.vue')
+const { default: Actions } = await server.ssrLoadModule('/src/components/data-management/DataActions.vue')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const ledger = await server.ssrLoadModule('/src/stores/ledger.ts')
 const recovery = await server.ssrLoadModule('/src/components/sips/createRecovery.ts')
@@ -60,6 +60,7 @@ test('CSV 原样下载 UTF-8 BOM 与原始精度，上海日期命名，连按�
   assert.match(html, /分次赎回的已确认净款按原币合计。成交汇率不同时，fx_rate 列按回单列出明细/)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, '/api/transactions/export/')
+  assert.equal(calls[0].headers.get('X-User-Id'), '7')
   assert.equal(calls[0].method, 'GET')
   assert.match(calls[0].headers.get('Accept'), /text\/csv/)
   const blob = create.mock.calls[0].arguments[0]
@@ -95,7 +96,7 @@ test('统计明确展示删除范围与保留范围，不能靠多余空格或�
       await actions.submit()
     }
   })
-  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['GET', '/api/portfolio/data/stats/']])
+  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [['GET', '/api/data-management/stats/']])
   assert.match(html, /128 条交易（含转移）.*3 个定投计划.*4 个渠道.*46 天快照和 1 条行情同步记录/s)
   assert.match(html, /赎回回单 2 条/)
   assert.match(html, /外观和数据源开关也会保留/)
@@ -177,7 +178,10 @@ test('精确确认只 POST 一次，清理当前账本遗留状态，用实际�
   assert.equal(calls.length, 2)
   const post = calls[1]
   assert.equal(post.method, 'POST')
-  assert.equal(post.url, '/api/portfolio/data/clear/')
+  assert.equal(post.url, '/api/data-management/clear/')
+  assert.equal(calls[0].headers.get('X-User-Id'), '7')
+  assert.equal(calls[0].cache, 'no-store')
+  assert.equal(post.headers.get('X-User-Id'), '7')
   assert.equal(post.headers.get('X-CSRFToken'), 'test')
   assert.deepEqual(JSON.parse(post.body), { confirm_text: '确认删除', user_id: 7 })
   assert.deepEqual(routes, [{ name: 'home' }])
@@ -186,6 +190,24 @@ test('精确确认只 POST 一次，清理当前账本遗留状态，用实际�
   assert.equal(recovery.pendingCreate(7), null)
   assert.equal(recovery.pendingCreate(8).key, 'pending-8')
   session.user = { id: 8 }
+  assert.equal(ledger.clearReceipt.value, null)
+})
+
+test('缺少关联表计数时拒绝预览，清空回执不完整时只允许重新核对', async t => {
+  const { calls, routes } = await render(t, (_, n) => Response.json(
+    n === 2 ? stats : { ...stats, snapshot_price_dependencies: undefined },
+  ), async actions => {
+    await actions.loadPreview()
+    assert.match(actions.error.value, /完整的账本统计/)
+    assert.equal(actions.preview.value, null)
+    await actions.loadPreview()
+    actions.confirmText.value = '确认删除'
+    await actions.submit()
+    assert.match(actions.error.value, /未收到清空结果/)
+    await actions.submit()
+  })
+  assert.deepEqual(calls.map(c => c.method), ['GET', 'GET', 'POST'])
+  assert.deepEqual(routes, [])
   assert.equal(ledger.clearReceipt.value, null)
 })
 

@@ -7,7 +7,7 @@ import { createTestServer } from './helpers/vite.mjs'
 const server = await createTestServer()
 const { useColumnSettings, useColumnSync } = await server.ssrLoadModule('/src/composables/useColumnSettings.ts')
 const { default: Panel } = await server.ssrLoadModule('/src/components/overview/ColumnSettings.vue')
-const storageKey = 'portfolio-columns'
+const storageKey = 'position-columns'
 const keys = [
   'asset_name', 'asset_type', 'channel_name', 'venue', 'shares', 'cost_per_share', 'latest_price',
   'market_value', 'holding_gain', 'asset_code', 'currency', 'holding_gain_pct', 'cumulative_gain_pct',
@@ -139,28 +139,37 @@ test('默认桌面九列与手机四项并存，显式切换收益率共享，�
   assert.deepEqual(shown(desktop), keys.slice(0, 9))
 })
 
-test('兼容旧版显隐和拖拽顺序，补齐缺项，丢弃无效与重复值，跨标签更新不回写', t => {
-  const legacy = [
-    { key: 'holding_gain_pct', visible: false },
-    { key: 'venue', visible: false },
-    null, { key: 'obsolete', visible: false }, { key: 'shares', visible: 'false' },
-    { key: 'asset_name', visible: true }, { key: 'venue', visible: true },
-  ]
-  const { phone, desktop, remote, writes } = browser(t, JSON.stringify(legacy))
+test('显隐和拖拽顺序跨标签同步，读取不回写', t => {
+  const orderAtStart = keys.toReversed().map(key => ({
+    key, visible: key === 'holding_gain_pct' || key === 'venue' ? false : null,
+  }))
+  const { phone, desktop, remote, writes } = browser(t, JSON.stringify(orderAtStart))
   assert.deepEqual(order(phone), keys)
   assert.deepEqual(shown(phone), ['asset_name', 'market_value'])
-  assert.equal(order(desktop).length, 18)
+  assert.deepEqual(order(desktop), keys.toReversed())
   assert.equal(desktop.isVisible('shares'), true)
   assert.ok(order(desktop).indexOf('venue') < order(desktop).indexOf('asset_name'))
   remote('[]', 'unrelated-key')
   assert.equal(phone.isVisible('venue'), false)
-  remote(JSON.stringify([{ key: 'holding_gain_pct', visible: true }]))
+  remote(JSON.stringify(keys.map(key => ({ key, visible: key === 'holding_gain_pct' ? true : null }))))
   assert.equal(desktop.isVisible('holding_gain_pct'), true)
   assert.deepEqual(shown(phone), cards)
   remote('{')
   assert.deepEqual(shown(desktop), keys.slice(0, 9))
   remote(null, null)
   assert.deepEqual(shown(phone), cards)
+  assert.equal(writes.length, 0)
+})
+
+test('不完整、重复、未知或错误类型的列设置整组回到默认值', t => {
+  const { desktop, remote, writes } = browser(t)
+  const order = keys.map(key => ({ key, visible: false }))
+  for (const first of [null, order[1], { key: 'invalid', visible: true }, { key: keys[0], visible: 'false' }]) {
+    remote(JSON.stringify([first, ...order.slice(1)]))
+    assert.deepEqual(shown(desktop), keys.slice(0, 9))
+  }
+  remote(JSON.stringify(order.slice(1)))
+  assert.deepEqual(shown(desktop), keys.slice(0, 9))
   assert.equal(writes.length, 0)
 })
 

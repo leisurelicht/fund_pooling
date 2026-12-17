@@ -6,6 +6,7 @@ import { createMemoryHistory, RouterView } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
 
 const server = await createTestServer()
+const base = (server.config.env.VITE_API_BASE ?? '/api').replace(/\/$/, '')
 const { createAppRouter } = await server.ssrLoadModule('/src/router/index.ts')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const renderer = createRenderer({
@@ -35,7 +36,8 @@ async function mount(t) {
   globalThis.window = Object.assign(new EventTarget(), { scrollX: 0, scrollY: 0, scrollTo(_, top) { this.scrollY = top } })
   const requests = new Map()
   t.mock.method(globalThis, 'fetch', async input => {
-    const endpoint = new URL(input, 'https://example.invalid').pathname.split('/').at(-2)
+    assert.ok(input.startsWith(base + '/'))
+    const endpoint = input.slice(base.length + 1).split('?')[0].replace(/\/$/, '')
     const deferred = requests.get(endpoint)
     if (deferred) await deferred.promise
     return Response.json({ count: 10, results: [] })
@@ -82,7 +84,7 @@ async function mount(t) {
 test('定投后退等待计划，设置前进等待渠道、数据源和汇率，最后一个请求完成后才恢复', async t => {
   const { navigate, release } = await mount(t)
   window.scrollY = 310
-  for (const last of ['channels', 'sync-status', 'fx-rates']) {
+  for (const last of ['channels', 'quote-sync/status', 'market-data/fx-rates']) {
     await navigate(-1, 'sips')
     assert.equal(window.scrollY, 0)
     await release('sips')
@@ -111,11 +113,11 @@ test('加载中手动滚动后回到顶部，或在滚动事件派发前完成�
 test('离开定投或在设置页改查询参数后，迟到的响应不能重新定位', async t => {
   const { navigate, release, router } = await mount(t)
   await navigate(-1, 'sips')
-  await navigate(1, 'fx-rates')
+  await navigate(1, 'market-data/fx-rates')
   await release('sips')
   assert.equal(window.scrollY, 0)
   await router.replace({ query: { source: 'fixture' } })
-  await release('fx-rates')
+  await release('market-data/fx-rates')
   assert.equal(window.scrollY, 0)
 })
 
@@ -125,8 +127,8 @@ test('换账号时，旧账号的历史位置和加载中的定位均失效', as
   session.user = { id: 2 }
   await release('sips')
   assert.equal(window.scrollY, 0)
-  await navigate(1, 'sync-status')
-  await release('sync-status')
+  await navigate(1, 'quote-sync/status')
+  await release('quote-sync/status')
   assert.equal(window.scrollY, 0)
 })
 

@@ -40,7 +40,7 @@ export function createTransaction(payload: TransactionInput): Promise<Transactio
   return request('/transactions/', { method: 'POST', body: JSON.stringify(payload) })
 }
 
-export function confirmTransaction(id: number, payload: ConfirmationInput = {}): Promise<ConfirmationResult> {
+export function confirmTransaction(id: number, payload: ConfirmationInput): Promise<ConfirmationResult> {
   return request(`/transactions/${id}/confirm/`, { method: 'POST', body: JSON.stringify(payload) })
 }
 
@@ -48,20 +48,18 @@ export function fetchTransaction(id: number): Promise<TransactionReceipt> {
   return request(`/transactions/${id}/`)
 }
 
-export function updateTransaction(id: number, data: TransactionUpdate, version?: string): Promise<TransactionReceipt> {
+export function updateTransaction(id: number, data: TransactionUpdate, version: string): Promise<TransactionReceipt> {
   return request(`/transactions/${id}/`, {
     method: 'PATCH', body: JSON.stringify(data),
-    headers: version ? { 'X-Transaction-Version': version } : undefined,
+    headers: { 'X-Transaction-Version': version },
   })
 }
 
-export function deleteTransaction(id: number, version?: string): Promise<void>
-export function deleteTransaction(id: number, version: string, withReceipt: true): Promise<DeletionReceipt>
-export function deleteTransaction(id: number, version?: string, withReceipt = false): Promise<void | DeletionReceipt> {
-  const headers = new Headers()
-  if (version) headers.set('X-Transaction-Version', version)
-  if (withReceipt) headers.set('Prefer', 'return=representation')
-  return request(`/transactions/${id}/`, { method: 'DELETE', headers })
+export function deleteTransaction(id: number, version: string): Promise<DeletionReceipt> {
+  return request(`/transactions/${id}/`, {
+    method: 'DELETE',
+    headers: { 'X-Transaction-Version': version, Prefer: 'return=representation' },
+  })
 }
 
 export function estimateConfirmation(id: number, day: string): Promise<{ expected_confirm_date: string | null }> {
@@ -69,11 +67,11 @@ export function estimateConfirmation(id: number, day: string): Promise<{ expecte
   return request(`/transactions/${id}/confirm/?${query}`)
 }
 
-export function voidTransaction(id: number, version?: string): Promise<Transaction | Transaction[]> {
+export function voidTransaction(id: number, version: string): Promise<ConfirmationResult | ConfirmationResult[]> {
   return request(`/transactions/${id}/void/`, { method: 'POST', body: JSON.stringify({ version }) })
 }
 
-export function restoreTransaction(id: number, payload: RestoreInput): Promise<Transaction> {
+export function restoreTransaction(id: number, payload: RestoreInput): Promise<ConfirmationResult> {
   return request(`/transactions/${id}/restore/`, { method: 'POST', body: JSON.stringify(payload) })
 }
 
@@ -84,11 +82,11 @@ export function createTransfer(payload: TransferInput): Promise<Transaction[]> {
   })
 }
 
-export async function exportTransactions(ownerId?: number): Promise<Blob> {
+export async function exportTransactions(ownerId: number): Promise<Blob> {
   const response = await requestRaw('/transactions/export/', {
-    headers: { Accept: 'text/csv, application/json' }, cache: 'no-store',
+    headers: { Accept: 'text/csv, application/json', 'X-User-Id': String(ownerId) }, cache: 'no-store',
   })
-  if (ownerId != null && response.headers.get('X-User-Id') !== String(ownerId)) {
+  if (response.headers.get('X-User-Id') !== String(ownerId)) {
     throw new Error('当前登录账号已变化，请刷新页面后重新导出。')
   }
   if (response.headers.get('Content-Type')?.split(';')[0]?.trim() !== 'text/csv') {

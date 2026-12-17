@@ -73,7 +73,7 @@ async function submit() {
         <p v-if="!restore && row.transfer_group">将同时撤销转出与转入两笔交易。撤销后两侧移除本次转移的份额与结转成本。</p>
         <p v-else-if="!restore">确认撤销该笔交易？撤销后不再计入持仓与收益。</p>
         <p v-else-if="!review">恢复后从原扣款日起计入在途，确认后计入已完成期数和累计已投。</p>
-        <label v-if="review && review.candidates.length > 1">按平台流水核对补位扣款
+        <label v-if="review && review.candidates.length > 1" class="candidate">按平台流水核对补位扣款
           <select v-model="candidateId" :disabled="busy" @change="choice = null; requestId = createRequestId()">
             <option :value="null" disabled>选择补位交易</option>
             <option v-for="item in review.candidates" :key="item.id" :value="item.id">
@@ -117,6 +117,16 @@ article { flex: 1 1 155px; padding: 10px; background: var(--surface-muted); bord
 article p:last-child { margin: 0; }
 fieldset { margin: 12px 0; border: 1px solid var(--border); }
 label { display: inline-flex; align-items: center; gap: 4px; margin: 5px; }
+.candidate { display: grid; grid-template-columns: minmax(0, 1fr); }
+.candidate select {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
 footer { display: flex; justify-content: end; gap: 8px; }
 button { padding: 6px 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 button[type="submit"]:enabled { background: var(--accent); color: white; }

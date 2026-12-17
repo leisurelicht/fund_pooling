@@ -80,17 +80,17 @@ test('跨过移动端断点时立即切换布局，卸载后解除监听', t => 
   assert.equal(mobile.value, false)
 })
 
-test('登录后的页面只渲染一套主导航，窄屏四项，桌面五项，当前入口随查询参数保持高亮', async t => {
+test('登录后的页面只渲染一套主导航，窄屏与桌面均有五项，当前入口随查询参数保持高亮', async t => {
   const resize = screen(t, true)
   session.user = { id: 1, username: 'fixture_user' }
   for (const mobile of [true, false]) {
     resize(mobile)
     const html = await renderPage('/transactions?page=2')
-    const count = mobile ? 4 : 5
+    const count = 5
     assert.equal(html.match(/aria-label="主导航"/g)?.length, 1)
     assert.equal(html.includes('class="bottom-tabs"'), mobile)
     assert.equal(html.includes('class="topbar__nav"'), !mobile)
-    assert.equal(html.includes('href="/analysis"'), !mobile)
+    assert.ok(html.includes('href="/analysis"'))
     assert.equal(html.match(/aria-current="page"/g)?.length, 1)
     const active = html.match(/<a\b[^>]*aria-current="page"[^>]*>/)?.[0]
     assert.match(active, /href="\/transactions"/)
@@ -110,22 +110,21 @@ test('窄屏下登录页、运维页和会话失效时都不显示站点导航',
   assert.doesNotMatch(await renderPage('/'), /<header|<nav/)
 })
 
-const desktop = [['总览', '/'], ['交易', '/transactions'], ['定投', '/sips'], ['分析', '/analysis'], ['设置', '/settings']]
-const mobile = [['总览', '/'], ['交易', '/transactions'], ['定投', '/sips'], ['设置', '/settings']]
+const navigationItems = [['总览', '/'], ['交易', '/transactions'], ['定投', '/sips'], ['分析', '/analysis'], ['设置', '/settings']]
 
-test('生产路由的一级入口名称、顺序与图标一致，分析直达时仅桌面有选中项', async t => {
+test('生产路由的一级入口名称、顺序与图标一致，分析在桌面和窄屏都能选中', async t => {
   const resize = screen(t, false)
   session.user = { id: 1, username: 'fixture_user' }
   const icons = new Map()
-  for (const entries of [desktop, mobile]) {
-    resize(entries === mobile)
+  for (const mobile of [false, true]) {
+    resize(mobile)
     const router = createAppRouter(createMemoryHistory())
-    for (const [, path] of desktop) {
+    for (const [, path] of navigationItems) {
       const html = await renderPage(path, router)
       assert.equal(router.currentRoute.value.path, path)
-      if (path === '/analysis') assert.match(html, /分析功能将在后续版本上线/)
+      if (path === '/analysis') assert.match(html, /收益分析/)
       const links = navigation(html)
-      assert.deepEqual(links.map(link => [link.label, link.href]), entries)
+      assert.deepEqual(links.map(link => [link.label, link.href]), navigationItems)
       for (const link of links) {
         assert.equal(link.active, link.href === path)
         assert.ok(link.icon)
@@ -146,16 +145,16 @@ test('未登录直达分析页，登录后恢复原地址，详情下钻不误�
   session.user = { id: 1, username: 'fixture_user' }
   const analysis = await renderPage(router.currentRoute.value.query.redirect, router)
   assert.equal(router.currentRoute.value.fullPath, target)
-  assert.match(analysis, /分析功能将在后续版本上线/)
-  assert.ok(navigation(analysis).every(link => !link.active))
-  for (const entries of [mobile, desktop]) {
-    resize(entries === mobile)
+  assert.match(analysis, /收益分析/)
+  assert.deepEqual(navigation(analysis).filter(link => link.active).map(link => link.href), ['/analysis'])
+  for (const mobile of [true, false]) {
+    resize(mobile)
     for (const path of ['/assets/000001', '/assets?code=A%2FB']) {
       const html = await renderPage(path, router)
       assert.equal(router.currentRoute.value.name, 'asset-detail')
       assert.match(html, /detail__back/)
       const links = navigation(html)
-      assert.deepEqual(links.map(link => [link.label, link.href]), entries)
+      assert.deepEqual(links.map(link => [link.label, link.href]), navigationItems)
       assert.ok(links.every(link => !link.active))
     }
   }
@@ -165,7 +164,7 @@ test('跨一级页面从顶部进入，同页操作和前后退保留原滚动�
   const router = createAppRouter(createMemoryHistory())
   const position = router.options.scrollBehavior
   const saved = { left: 0, top: 202 }
-  for (const [, path] of desktop) {
+  for (const [, path] of navigationItems) {
     const to = router.resolve(path)
     const from = router.resolve(path === '/transactions' ? '/settings' : '/transactions')
     assert.deepEqual(position(to, from, null), { top: 0 })

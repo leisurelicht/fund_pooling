@@ -30,7 +30,7 @@ async function submit() {
   error.value = ''
   try {
     if (deleting) {
-      const receipt = await deleteTransaction(row.id, row.version, true)
+      const receipt = await deleteTransaction(row.id, row.version)
       emit('saved', { ...receipt, deleted: true })
     } else {
       const data: TransactionUpdate = sip ? { amount: form.amount } : {
