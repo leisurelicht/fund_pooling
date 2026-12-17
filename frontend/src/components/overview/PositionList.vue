@@ -48,7 +48,6 @@ const visibleColumns = computed(() => groupBy.value === 'channel'
 
 /** 列设置面板开关。 */
 const colsOpen = ref(false)
-const showEmptyGuide = ref(true)
 const emptyMessages: Record<PositionEmptyReason, string> = {
   no_transactions: '还没有交易记录，记第一笔吧。',
   no_active_channel: '先创建可用渠道，再录入初始持仓。',
@@ -138,10 +137,8 @@ async function changePage(page: number) {
     <EmptyState
       v-if="totals && positions.length === 0"
       title="暂无持仓"
-      :description="showEmptyGuide ? emptyGuide : undefined"
-    >
-      <button v-if="showEmptyGuide && emptyGuide" type="button" class="pt__inline-btn" @click="showEmptyGuide = false">关闭引导</button>
-    </EmptyState>
+      :description="emptyGuide"
+    />
     <EmptyState v-if="!loading && !totals && !error" title="持仓尚未加载">
       <button type="button" class="pt__inline-btn" @click="retry">重新加载</button>
     </EmptyState>

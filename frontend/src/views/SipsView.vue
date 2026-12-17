@@ -17,7 +17,6 @@ import type { SIPPlan } from '@/types/sips'
 const { result, page, loading, error, load, stayOnPage, retry } = useSIPPlans()
 usePageScroll(() => loading.value)
 const pageElement = ref<HTMLElement | null>(null)
-const showEmptyGuide = ref(true)
 const dueNoticeDismissed = ref(false)
 const editing = ref<SIPPlan | null>(null)
 const formOpen = ref(false)
@@ -198,7 +197,7 @@ watch(() => result.value?.due_plan_count, () => { dueNoticeDismissed.value = fal
   <section ref="pageElement" class="page" :aria-busy="loading">
     <header class="page-header">
       <h2>定投计划</h2>
-      <button v-if="result && (result.count || !showEmptyGuide)" type="button" class="ghost-button" @click="openForm()">新建计划</button>
+      <button v-if="result?.count" type="button" class="ghost-button" @click="openForm()">新建计划</button>
     </header>
     <div v-if="result?.calendar_expired && !calendarNoticeDismissed" class="calendar-notice">
       <span role="status">交易日历需升级，当前按工作日判断</span>
@@ -220,10 +219,7 @@ watch(() => result.value?.due_plan_count, () => { dueNoticeDismissed.value = fal
     </div>
     <p v-else-if="loading && !result" role="status">加载中…</p>
     <EmptyState v-if="result?.count === 0" title="暂无定投计划">
-      <div v-if="showEmptyGuide" class="empty-actions">
-        <button type="button" class="ghost-button" @click="openForm()">新建计划</button>
-        <button type="button" class="ghost-button" @click="advanceNavigation(); showEmptyGuide = false">关闭引导</button>
-      </div>
+      <button type="button" class="ghost-button" @click="openForm()">新建计划</button>
     </EmptyState>
     <template v-else-if="result">
       <button v-if="result.due_plan_count > 0 && !dueNoticeDismissed" type="button" class="due-notice"
@@ -266,7 +262,6 @@ h2 { margin: 0; color: var(--text-strong); font-size: 24px; }
   color: var(--warning); font: inherit; text-align: left; cursor: pointer;
 }
 .dismiss { margin-left: auto; font-size: 12px; }
-.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 nav { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 16px; }
 .sip-error { margin-bottom: 12px; color: var(--error); }
 </style>
