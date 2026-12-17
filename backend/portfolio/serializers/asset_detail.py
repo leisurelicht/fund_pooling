@@ -58,4 +58,7 @@ class AssetDetailSerializer(serializers.Serializer[dict[str, Any]]):
 
     def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
         """Use the same flat public asset fields as the catalog."""
-        return {**AssetSerializer().get_fields(), **super().get_fields()}
+        fields = AssetSerializer().get_fields()
+        for name, field in fields.items():
+            field.source = f"asset.{name}"
+        return {**fields, **super().get_fields()}

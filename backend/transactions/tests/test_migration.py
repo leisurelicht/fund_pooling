@@ -7,7 +7,7 @@ from django.core.management import call_command
 from django.db import connection, models
 from django.test import TestCase, TransactionTestCase
 
-from portfolio.models import QuoteSyncState
+from quote_sync.models import QuoteSyncState
 from sips.models import SIPPlan, SIPReconciliation, SIPSlotOccupancy
 from snapshots.models import DailySnapshot
 from transactions.models import (

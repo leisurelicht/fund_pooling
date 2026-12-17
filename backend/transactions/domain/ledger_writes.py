@@ -58,8 +58,7 @@ def share_events(ledger: Ledger, holdings: set[Holding]) -> Iterator[tuple[Event
     for day, booked, tx, reserved in ledger.reservations:
         holding = holding_key(tx)
         if holding in holdings:
-            # Legacy same-day outcomes use the application timestamp. Check the application
-            # before bundling a subsequent fill with its release, even when timestamps coincide.
+            # Reserve before releasing, even when the application and result share a timestamp.
             phase = 0 if reserved > 0 else 1
             changes[(day, booked, tx.pk, phase), holding].reserved += reserved
 

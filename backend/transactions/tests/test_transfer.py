@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from django.contrib.auth.models import User
-from django.db import connection, connections, transaction
+from django.db import IntegrityError, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -54,6 +54,69 @@ class TransferTests(TestCase):
             shares="50",
             trade_date="2026-09-10",
         )
+
+    def test_database_rejects_invalid_transfer_legs(self) -> None:
+        """Forbid unsigned outgoing legs, orphan groups and duplicate destinations."""
+        values = dict(
+            user=self.user,
+            asset=self.asset,
+            channel=self.source,
+            venue="otc",
+            trade_date=DAY,
+            amount=10,
+            status="confirmed",
+            transfer_group=uuid4(),
+        )
+        for invalid in [
+            dict(type="transfer_out", shares=1),
+            dict(type="transfer_in", shares=-1),
+            dict(type="transfer_out", shares=-1, transfer_group=None),
+            dict(type="transfer_in", shares=1, fee=1),
+            dict(type="share_adjustment", shares=1),
+        ]:
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(IntegrityError),
+                transaction.atomic(),
+            ):
+                Transaction.objects.create(**(values | invalid))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Transaction.objects.create(**values, type="transfer_out", shares=-1)
+            Transaction.objects.create(**values, type="transfer_out", shares=-1)
+
+    def test_database_checks_both_sides_at_commit(self) -> None:
+        """Force the deferred constraint after each direct mutation, rolling back the savepoint."""
+        legs = self.move().json()
+        outgoing = Transaction.objects.filter(pk=legs[0]["id"])
+        mismatches: list[dict[str, Any]] = [
+            dict(shares=-1),
+            dict(status="voided"),
+            dict(amount=1),
+            dict(fx_rate=2),
+            dict(trade_date=DAY),
+            dict(channel=self.target, venue="exchange"),
+            dict(transfer_group=uuid4()),
+            dict(user=User.objects.create_user("wrong-owner", email="wrong@example.test")),
+        ]
+        for invalid in mismatches:
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesMessage(IntegrityError, "two matching legs"),
+                transaction.atomic(),
+            ):
+                outgoing.update(**invalid)
+                with connection.cursor() as cursor:
+                    cursor.execute("SET CONSTRAINTS complete_transfer_pair IMMEDIATE")
+        with self.assertRaisesMessage(IntegrityError, "two matching legs"), transaction.atomic():
+            outgoing.delete()
+            with connection.cursor() as cursor:
+                cursor.execute("SET CONSTRAINTS complete_transfer_pair IMMEDIATE")
+        self.assertEqual(
+            Transaction.objects.filter(transfer_group=legs[0]["transfer_group"]).count(), 2
+        )
+        Transaction.objects.filter(transfer_group=legs[0]["transfer_group"]).delete()
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS complete_transfer_pair IMMEDIATE")
 
     def move(self, **fields: Any) -> Any:
         """Post caller-selected differences from the default transfer."""
@@ -150,6 +213,8 @@ class TransferTests(TestCase):
             amount=2000,
             fx_rate=9,
             trade_date=DAY,
+            confirm_date=DAY,
+            confirmed_amount=2000,
         )
         last = UserChannel.objects.create(user=self.user, name="last")
         pair = self.move(fee=2).json()

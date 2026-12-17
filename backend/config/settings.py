@@ -93,7 +93,10 @@ INSTALLED_APPS = [
     "snapshots",
     "sips",
     "transactions",
+    "quote_sync",
     "portfolio",
+    "data_management",
+    "analytics",
 ]
 
 MIDDLEWARE = [
@@ -247,7 +250,10 @@ SPECTACULAR_SETTINGS = {
         {"name": "snapshots", "description": "每日快照与收益重算"},
         {"name": "sips", "description": "定投计划与扣款排期"},
         {"name": "transactions", "description": "交易流水、成交与导出"},
-        {"name": "portfolio", "description": "持仓、估值、账本管理与同步状态"},
+        {"name": "quote-sync", "description": "行情同步与任务状态"},
+        {"name": "portfolio", "description": "持仓、估值与资产详情"},
+        {"name": "data-management", "description": "账本统计与清空"},
+        {"name": "analytics", "description": "收益分析"},
     ],
     # 文档页本身匿名可读（只在开发环境注册路由），但仍走默认限流
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny"],

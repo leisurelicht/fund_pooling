@@ -8,7 +8,8 @@ from typing import Any
 from uuid import uuid4
 
 from django.contrib.auth.models import User
-from django.db import connections
+from django.db import connections, transaction
+from django.db.models.deletion import RestrictedError
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
@@ -215,6 +216,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.plan.transactions.all().delete()
         order = Transaction.objects.get(type="opening_balance")
         order.type = "buy"
+        order.confirm_date, order.confirmed_amount = order.trade_date, order.amount
         order.save()
         sale = self.order("sell", shares=80, trade_date=self.wed)
         self.order("buy", shares=100, amount=1000, trade_date=self.fri, status="confirmed")
@@ -241,20 +243,21 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.holdings(self.fri)[:2], (200, 200))
 
     def test_transfer_pair_and_destination_shortfall(self) -> None:
-        """Both legs roll back together; even a legacy half-voided pair finishes atomically."""
+        """Both legs roll back together and retries via either leg are idempotent."""
         group = uuid4()
         dest = UserChannel.objects.create(user=self.user, name="目标")
-        out = self.order(
-            "transfer_out", amount=0, shares=-80, status="confirmed", transfer_group=group
-        )
-        inc = self.order(
-            "transfer_in",
-            amount=0,
-            shares=80,
-            status="confirmed",
-            transfer_group=group,
-            channel=dest,
-        )
+        with transaction.atomic():
+            out = self.order(
+                "transfer_out", amount=0, shares=-80, status="confirmed", transfer_group=group
+            )
+            inc = self.order(
+                "transfer_in",
+                amount=0,
+                shares=80,
+                status="confirmed",
+                transfer_group=group,
+                channel=dest,
+            )
         sale = self.order("sell", trade_date=self.wed, shares=80, channel=dest)
         rejected = self.action(out, "void")
         self.assertEqual(rejected.status_code, 409)
@@ -268,13 +271,12 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
             [(r["id"], r["status"]) for r in result], [(out.pk, "voided"), (inc.pk, "voided")]
         )
         self.assertEqual(self.action(inc, "void").status_code, 200)
-        Transaction.objects.filter(pk=inc.pk).update(status="confirmed")
         self.assertEqual(self.action(out, "void").status_code, 200)
-        inc.refresh_from_db()
-        self.assertEqual(inc.status, "voided")
+        self.assertEqual(out.status_changes.count(), 1)
+        self.assertEqual(inc.status_changes.count(), 1)
 
     def test_ownership_and_ineligible_history(self) -> None:
-        """Deny failed, legacy unproven, confirmed-before-void, foreign, and anonymous writes."""
+        """Deny failed, unproven, confirmed-before-void, foreign, and anonymous writes."""
         original = self.debit(self.mon)
         self.post(original, confirm_date=self.wed, shares=50, nav=10)
         self.action(original, "void")
@@ -308,11 +310,11 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         failed = self.debit(self.mon)
         self.assertEqual(self.post(failed, outcome="failed", failed_on=self.tue).status_code, 200)
         self.assertEqual(self.action(failed, "void").status_code, 409)
-        legacy = self.debit(self.tue)
-        Transaction.objects.filter(pk=legacy.pk).update(status="voided")
-        result = self.action(legacy, "void").json()
+        unverified = self.debit(self.tue)
+        Transaction.objects.filter(pk=unverified.pk).update(status="voided")
+        result = self.action(unverified, "void").json()
         self.assertIsNone(result["restorable_void_id"])
-        self.assertEqual(self.action(legacy, "restore", void_id=1).status_code, 404)
+        self.assertEqual(self.action(unverified, "restore", void_id=1).status_code, 404)
 
     def test_restore_races_plan_linked_debit(self) -> None:
         """An independent backfill and plain restore can reserve the last slot only once."""
@@ -398,6 +400,10 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(release.replacement_id, first.pk)
         self.assertEqual(first.status_changes.get(new_status=terminal).replacement_id, live.pk)
         self.assertEqual(release.reconciliation.reviewed_replacement_id, live.pk)
+        with self.assertRaises(RestrictedError):
+            live.delete()
+        middle = self.client.get(reverse("transactions:detail", args=[first.pk])).json()
+        self.assertEqual(middle["reconciliations"], [])
         for order, next_order in ((original, first), (first, live)):
             history = self.client.get(reverse("transactions:detail", args=[order.pk])).json()[
                 "status_changes"

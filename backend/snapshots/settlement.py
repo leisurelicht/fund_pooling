@@ -9,20 +9,14 @@ from django.contrib.auth.models import User
 from django.db import DataError, connection, transaction
 from django.utils import timezone
 
-from accounts.locks import lock_user
 from market_data.services.quotes import lock_market_data
-from portfolio.domain.position import calculate_positions
+from portfolio.domain.position import value_ledger
 from portfolio.domain.valuation import settlement_cutoff
+from snapshots.locks import lock_snapshot_book
 from snapshots.models import DailySnapshot, DependencyScope
 from snapshots.repairs import dependent_returns, refresh_affected
 from snapshots.returns import freeze_inputs, refresh_return, save_gaps
 from transactions.domain.ledger import CENT, load_ledger
-
-
-def lock_snapshot_book(user: User) -> None:
-    """Serialize settlement and clearing against quote repairs, then against book writes."""
-    lock_market_data(writing=False)
-    lock_user(user.pk)
 
 
 def _write_snapshot(
@@ -33,7 +27,7 @@ def _write_snapshot(
     # the ledger at the scheduled close before accepting it as a return base.
     pending_close = timezone.now() < cutoff
     ledger = load_ledger(user, day)
-    _, totals = calculate_positions(user, day, group="asset", ledger=ledger, as_of=cutoff)
+    _, totals = value_ledger(ledger, group="asset", as_of=cutoff)
     snapshot, created = DailySnapshot.objects.update_or_create(
         user=user,
         date=day,

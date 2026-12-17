@@ -6,6 +6,9 @@ from rest_framework.request import Request
 
 from market_data.models import Asset
 
+# Match the browser's unreserved, non-dot segments. Other codes travel as query values.
+ASSET_CODE_PATH = r"(?P<code>(?!\.{1,2}/)[A-Za-z0-9._~-]+)"
+
 
 def get_asset(request: Request, code: str | None) -> Asset:
     """Preserve exact path or query codes, excluding NUL which PostgreSQL rejects."""

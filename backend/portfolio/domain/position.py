@@ -11,14 +11,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from django.contrib.auth.models import User
 from django.utils import timezone
 
-from market_data.calendar import Calendar
-from market_data.models import Asset, AssetPrice, AssetRule, FxRate
-from market_data.services.disclosure import MAX_MISSED, disclosure_gaps
+from market_data.calendar import SHANGHAI
+from market_data.models import Asset, AssetPrice
+from portfolio.domain.marks import MarketMarks, load_marks, opening_marks, price_kind
 from portfolio.domain.valuation import (
     OpeningMark,
     QuoteGaps,
@@ -32,6 +32,9 @@ from transactions.models import Transaction
 
 if TYPE_CHECKING:
     from channels.models import UserChannel
+
+
+type Grouping = Literal["asset", "channel"]
 
 
 @dataclass
@@ -182,117 +185,30 @@ def position_totals(rows: list[PositionRow]) -> PositionTotals:
     )
 
 
-def _market_marks(
-    balances: list[Balance],
-    day: date,
-    *,
-    as_of: datetime | None,
-) -> tuple[
-    dict[tuple[int, str], OpeningMark],
-    set[tuple[int, str]],
-    dict[tuple[int, str], AssetPrice],
-    dict[str, Decimal],
-    bool,
-]:
-    """Batch-load end-of-day quotes and separate overdue marks from possible later arrivals."""
-    assets = {b.asset.pk: b.asset for b in balances}
-    prices = {
-        (p.asset_id, p.kind): p
-        for p in AssetPrice.objects.filter(asset_id__in=assets.keys(), date__lte=day)
-        .order_by("asset_id", "kind", "-date")
-        .distinct("asset_id", "kind")
-    }
-    fx_quotes = {
-        r.base: r
-        for r in FxRate.objects.filter(
-            base__in={b.asset.currency for b in balances if b.asset.currency != "CNY"},
-            quote="CNY",
-            date__lte=day,
-        )
-        .order_by("base", "-date")
-        .distinct("base")
-    }
-    rates = {base: quote.rate for base, quote in fx_quotes.items()}
-    rates["CNY"] = Decimal(1)
-    versions: dict[int, list[AssetRule]] = defaultdict(list)
-    for rule in AssetRule.objects.filter(asset_id__in=assets.keys(), effective_from__lte=day):
-        versions[rule.asset_id].append(rule)
-    calendars = {
-        AssetPrice.Kind.NAV: Calendar.at(as_of, nav_deadline=True),
-        AssetPrice.Kind.CLOSE: Calendar.at(as_of),
-    }
-    marks: dict[tuple[int, str], OpeningMark] = {}
-    provisional: set[tuple[int, str]] = set()
-    for balance in balances:
-        kind = (
-            AssetPrice.Kind.CLOSE
-            if balance.venue == Transaction.Venue.EXCHANGE
-            else AssetPrice.Kind.NAV
-        )
-        asset = balance.asset
-        key = (asset.pk, kind)
-        if key not in marks:
-            candidates, missed = disclosure_gaps(
-                asset, kind, day, prices.get(key), versions[asset.pk], calendars[kind]
-            )
-            if missed >= MAX_MISSED:
-                prices.pop(key, None)
-            price = prices.get(key)
-            fx = fx_quotes.get(asset.currency)
-            marks[key] = OpeningMark(
-                asset=asset.pk,
-                kind=kind,
-                currency=asset.currency,
-                shares="0",
-                price=str(price.price) if price else None,
-                price_days=sorted(str(d) for _, _, d in candidates),
-                needs_fx=asset.currency != "CNY" and (fx is None or fx.date < day),
-                rate=str(rates[asset.currency]) if asset.currency in rates else None,
-                rate_date=str(fx.date) if fx else None,
-            )
-            if missed or price is None or asset.currency not in rates:
-                provisional.add(key)
-    return marks, provisional, prices, rates, any(c.expired for c in calendars.values())
+def _by_asset(balances: list[Balance]) -> list[Balance]:
+    """同资产、同场所合并成本，已清仓渠道不影响当前渠道归属。"""
+    combined: dict[tuple[int, str], Balance] = {}
+    live_channels: dict[tuple[int, str], dict[int, UserChannel]] = defaultdict(dict)
+    for b in balances:
+        asset_key = (b.asset.pk, b.venue)
+        if asset_key not in combined:
+            combined[asset_key] = Balance(b.asset, b.channel, b.venue, b.first_day)
+        if b.shares > 0 and b.channel is not None:
+            live_channels[asset_key][b.channel.pk] = b.channel
+        combined[asset_key].merge(b)
+    for key, merged_row in combined.items():
+        live = live_channels.get(key)
+        if live:
+            # 唯一持仓渠道时保留名称；跨多渠道持仓无法归属单一渠道。
+            merged_row.channel = next(iter(live.values())) if len(live) == 1 else None
+    return list(combined.values())
 
 
-def calculate_positions(  # noqa: PLR0912, PLR0913
-    user: User,
-    today: date | None = None,
-    *,
-    include_zero: bool = False,
-    group: str = "channel",
-    ledger: Ledger | None = None,
-    as_of: datetime | None = None,
+def _value_balances(
+    ledger: Ledger, balances: list[Balance], market: MarketMarks
 ) -> tuple[list[PositionRow], PositionTotals]:
-    """Replay each channel independently and optionally combine costs per asset and venue."""
-    instant = as_of or timezone.now()
-    local_day = timezone.localdate(instant)
-    day = today or local_day
-    ledger = ledger or load_ledger(user, day)
-    balances = list(replay_balances(ledger).values())
-    if group == "asset":
-        combined: dict[tuple[int, str], Balance] = {}
-        # 仍持有份额的渠道；已清仓渠道不参与归属，避免把单渠道持仓误判为多渠道。
-        live_channels: dict[tuple[int, str], dict[int, UserChannel]] = defaultdict(dict)
-        for b in balances:
-            asset_key = (b.asset.pk, b.venue)
-            if asset_key not in combined:
-                combined[asset_key] = Balance(b.asset, b.channel, b.venue, b.first_day)
-            if b.shares > 0 and b.channel is not None:
-                live_channels[asset_key][b.channel.pk] = b.channel
-            combined[asset_key].merge(b)
-        for key, merged_row in combined.items():
-            live = live_channels.get(key)
-            if live:
-                # 唯一持仓渠道时保留名称；跨多渠道持仓无法归属单一渠道。
-                merged_row.channel = next(iter(live.values())) if len(live) == 1 else None
-        balances = list(combined.values())
-
-    marks, provisional, prices, rates, expired = _market_marks(
-        balances,
-        day,
-        as_of=valuation_instant(day, instant),
-    )
+    """计算各行与合计，并冻结暂估及初始持仓使用的同一批报价。"""
+    day = ledger.day
     opening_keys = {
         (e.order.asset_id, e.order.venue)
         for e in ledger.settlements
@@ -302,66 +218,72 @@ def calculate_positions(  # noqa: PLR0912, PLR0913
     rows = []
     held: list[ValuationMark] = []
     for balance in balances:
-        kind = (
-            AssetPrice.Kind.CLOSE
-            if balance.venue == Transaction.Venue.EXCHANGE
-            else AssetPrice.Kind.NAV
-        )
+        kind = price_kind(balance.venue)
         asset = balance.asset
         key = (asset.pk, kind)
         if balance.shares > 0 or (asset.pk, balance.venue) in opening_keys:
-            incomplete |= key in provisional
-        if balance.shares > 0:
-            held.append(ValuationMark(**marks[key], cost=str(balance.cost)))
-            held[-1]["shares"] = str(balance.shares)
+            incomplete |= key in market.provisional
+        mark = market.marks[key]
+        if balance.shares > 0 and (mark["price_days"] or mark["needs_fx"]):
+            frozen = ValuationMark(**mark, cost=str(balance.cost))
+            frozen["shares"] = str(balance.shares)
+            held.append(frozen)
         rows.append(
             _value_position(
-                balance, day, prices.get(key), rates.get(asset.currency), marks[key]["rate_date"]
+                balance,
+                day,
+                market.prices.get(key),
+                market.rates.get(asset.currency),
+                mark["rate_date"],
             )
         )
     totals = position_totals(rows)
     if incomplete:
-        totals.valuation_marks = [m for m in held if m["price_days"] or m["needs_fx"]]
+        totals.valuation_marks = held
     else:
-        for mark in marks.values():
+        for mark in market.marks.values():
             mark["price_days"] = []
             mark["needs_fx"] = False
     for exposure in totals.valuation_marks:
-        totals.valuation_gaps.prices.update(
-            (exposure["asset"], exposure["kind"], date.fromisoformat(d))
-            for d in exposure["price_days"]
-        )
-        if exposure["needs_fx"]:
-            totals.valuation_gaps.rates.add((exposure["currency"], "CNY", day))
-    totals.calendar_expired = expired
-    totals.opening_marks = _opening_marks(ledger, marks)
+        totals.valuation_gaps.add_mark(exposure, day)
+    totals.calendar_expired = market.calendar_expired
+    totals.opening_marks = opening_marks(ledger, market.marks)
     values = [opening_value(mark) for mark in totals.opening_marks]
     totals.opening_market_value = (
         None if None in values else sum((v for v in values if v is not None), ZERO)
     )
+    return rows, totals
+
+
+def calculate_positions(
+    user: User,
+    today: date | None = None,
+    *,
+    include_zero: bool = False,
+    group: Grouping = "channel",
+    as_of: datetime | None = None,
+) -> tuple[list[PositionRow], PositionTotals]:
+    """按指定用户与业务日查询持仓，默认返回各渠道的未清仓行。"""
+    instant = as_of or timezone.now()
+    ledger = load_ledger(user, today or timezone.localdate(instant, timezone=SHANGHAI))
+    return value_ledger(ledger, group=group, include_zero=include_zero, as_of=instant)
+
+
+def value_ledger(
+    ledger: Ledger,
+    *,
+    as_of: datetime,
+    group: Grouping = "channel",
+    include_zero: bool = False,
+) -> tuple[list[PositionRow], PositionTotals]:
+    """用已载入账本的日期与范围估值，日结和页面查询不重复读取交易。"""
+    balances = list(replay_balances(ledger).values())
+    if group == "asset":
+        balances = _by_asset(balances)
+    market = load_marks(balances, ledger.day, as_of=valuation_instant(ledger.day, as_of))
+    rows, totals = _value_balances(ledger, balances, market)
     total_value = sum((row.market_value or ZERO for row in rows if row.shares > 0), ZERO)
     for row in rows:
         row.weight = percentage(row.market_value, total_value)
     rows.sort(key=lambda r: r.market_value or ZERO, reverse=True)
     return [row for row in rows if include_zero or row.shares > 0], totals
-
-
-def _opening_marks(
-    ledger: Ledger,
-    market: dict[tuple[int, str], OpeningMark],
-) -> list[OpeningMark]:
-    """Value newly imported shares at the same closing marks as the snapshot."""
-    shares: dict[tuple[int, str], Decimal] = defaultdict(Decimal)
-    for event in ledger.settlements:
-        tx = event.order
-        if event.day == ledger.day and tx.type == Transaction.Type.OPENING_BALANCE and event.shares:
-            kind = (
-                AssetPrice.Kind.NAV if tx.venue == Transaction.Venue.OTC else AssetPrice.Kind.CLOSE
-            )
-            shares[tx.asset_id, kind] += event.shares
-    marks: list[OpeningMark] = []
-    for key, quantity in shares.items():
-        mark = market[key].copy()
-        mark["shares"] = str(quantity)
-        marks.append(mark)
-    return marks

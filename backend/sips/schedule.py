@@ -40,7 +40,6 @@ def sip_plan_rows(user: User) -> models.QuerySet[SIPPlan]:
         "failed_on",
         "effective_application_date",
         "confirmed_amount",
-        "amount",
     )
     return plans.select_related("asset", "channel__preset").prefetch_related(
         "asset__rules",
@@ -154,13 +153,9 @@ def occupied_periods(
                 start = None
         elif start is None:
             start = max(tx.trade_date, timezone.localdate(change.occurred_at))
-    if start is not None:
-        end = None
-        if tx.status == Transaction.Status.FAILED:
-            end = tx.failed_on
-        elif tx.status == Transaction.Status.VOIDED:
-            # Without a dated release, the current observation only proves it is free now.
-            end = max(tx.trade_date, timezone.localdate())
+    if start is not None and tx.status != Transaction.Status.VOIDED:
+        # A failed application has a platform date even when its plan had no numbered slot.
+        end = tx.failed_on if tx.status == Transaction.Status.FAILED else None
         yield start, max(start, end) if end is not None else None, current_slot
 
 
@@ -208,9 +203,8 @@ class PlanHistory:
                     changes[end] -= 1
             if tx.status == Transaction.Status.CONFIRMED:
                 result.confirmed_count += 1
-                invested = tx.confirmed_amount if tx.confirmed_amount is not None else tx.amount
-                assert invested is not None
-                result.total_invested += invested
+                assert tx.confirmed_amount is not None
+                result.total_invested += tx.confirmed_amount
             elif tx.status == Transaction.Status.PENDING:
                 result.pending_count += 1
                 expected = expected_confirm_date(

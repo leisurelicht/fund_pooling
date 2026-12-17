@@ -8,7 +8,7 @@ from typing import TypedDict
 from django.contrib.auth.models import User
 
 from market_data.models import AssetPrice, FxRate
-from portfolio.domain.position import PositionTotals, calculate_positions
+from portfolio.domain.position import PositionTotals, value_ledger
 from portfolio.domain.valuation import OpeningMark, QuoteGaps, opening_value, settlement_cutoff
 from snapshots.models import (
     DailySnapshot,
@@ -67,9 +67,7 @@ def freeze_inputs(
             marks = totals
             if d != ledger.day:
                 historical = load_ledger(user, d)
-                marks = calculate_positions(
-                    user, d, group="asset", ledger=historical, as_of=settlement_cutoff(d)
-                )[1]
+                marks = value_ledger(historical, group="asset", as_of=settlement_cutoff(d))[1]
             openings = marks.opening_marks
         result[str(d)] = DayInputs(
             flow=str(flows.get(d, ZERO)), transfer=d in transfers, openings=openings
@@ -102,15 +100,6 @@ def repair_opening(mark: OpeningMark, day: dt.date) -> None:
             mark["needs_fx"] = rate.date < day
 
 
-def collect_gaps(gaps: QuoteGaps, mark: OpeningMark, day: dt.date) -> None:
-    """Collect the missing prices and rates for this frozen valuation."""
-    gaps.prices.update(
-        (mark["asset"], mark["kind"], dt.date.fromisoformat(d)) for d in mark["price_days"]
-    )
-    if mark["needs_fx"]:
-        gaps.rates.add((mark["currency"], "CNY", day))
-
-
 def _calculate_return(
     snap: DailySnapshot,
     previous: DailySnapshot | None,
@@ -129,7 +118,7 @@ def _calculate_return(
         flow += Decimal(parts["flow"])
         for mark in parts["openings"]:
             repair_opening(mark, day)
-            collect_gaps(gaps, mark, day)
+            gaps.add_mark(mark, day)
             value = opening_value(mark)
             if value is None:
                 reason = reason or REASON_OPENING

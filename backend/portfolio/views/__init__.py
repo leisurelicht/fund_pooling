@@ -1,29 +1,6 @@
-"""Portfolio views exposed to the URL configuration."""
+"""持仓、总览和单项资产详情。"""
 
-from .assets import (
-    AssetDetailByCodeView,
-    AssetDetailView,
-)
-from .data import DataClearView, DataStatsView
-from .overview import (
-    DEFAULT_ORDERING,
-    ORDERING_FIELDS,
-    PositionListView,
-    PositionPagination,
-    SummaryView,
-)
-from .sync import QuoteSyncStatusView, SyncPricesView
+from .assets import AssetDetailByCodeView, AssetDetailView
+from .overview import PositionListView, SummaryView
 
-__all__ = [
-    "AssetDetailByCodeView",
-    "AssetDetailView",
-    "DEFAULT_ORDERING",
-    "DataClearView",
-    "DataStatsView",
-    "ORDERING_FIELDS",
-    "PositionListView",
-    "PositionPagination",
-    "QuoteSyncStatusView",
-    "SummaryView",
-    "SyncPricesView",
-]
+__all__ = ["AssetDetailByCodeView", "AssetDetailView", "PositionListView", "SummaryView"]

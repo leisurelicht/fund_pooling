@@ -15,8 +15,9 @@ from django.urls import reverse
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from transactions.models import RedemptionReceipt, Transaction
+from transactions.models import Transaction
 from transactions.tests.confirmation_book import ConfirmationBook
+from transactions.tests.factories import post_receipt
 
 
 class ExportTests(ConfirmationBook, TestCase):
@@ -57,6 +58,9 @@ class ExportTests(ConfirmationBook, TestCase):
             )
         other = User.objects.create_user("other", email="other@example.test")
         self.client.force_login(other)
+        stale = self.client.get(self.export, HTTP_X_USER_ID=str(self.user.pk))
+        self.assertEqual(stale.status_code, 403)
+        self.assertNotIn("Content-Disposition", stale)
         self.assertEqual(self.rows(other), [])
         self.order(
             "buy",
@@ -67,12 +71,13 @@ class ExportTests(ConfirmationBook, TestCase):
         self.client.force_login(self.user)
         for i in range(22):
             self.order("buy", amount=100, status="voided", notes=str(i))
-        group = uuid4()
-        for kind in ("transfer_out", "transfer_in"):
-            self.order(kind, amount=10, shares=1, status="confirmed", transfer_group=group)
+        pair = dict(transfer_group=uuid4(), amount=10, status="confirmed")
+        self.order("transfer_out", shares=-1, **pair)
+        self.order("transfer_in", shares=1, venue="exchange", **pair)
         rows = self.rows()
         self.assertEqual(len(rows), 25)
         self.assertEqual([r["type"] for r in rows[:2]], ["transfer_in", "transfer_out"])
+        self.assertEqual([r["shares"] for r in rows[:2]], ["1.0000", "-1.0000"])
         self.assertTrue(all(r["channel_name"] == self.bank.name for r in rows))
         self.assertEqual(rows[2]["status"], "voided")
         self.client.logout()
@@ -125,7 +130,7 @@ class ExportTests(ConfirmationBook, TestCase):
         self.assertEqual((safe["shares"], safe["notes"]), ("-1.0000", "' \t=1+1"))
 
     def test_subscriptions_and_failures(self) -> None:
-        """待确认、部分接受、旧版全额接受、整笔失败和未成交赎回口径。"""
+        """待确认、部分接受、全额接受、整笔失败和未成交赎回口径。"""
         self.order("buy", amount=500)
         self.order("buy", amount=500, confirmed_amount=300, shares=30, status="confirmed")
         self.order("buy", amount=500, shares=50, status="confirmed")
@@ -152,18 +157,15 @@ class ExportTests(ConfirmationBook, TestCase):
     def test_redemption_receipts(self) -> None:
         """有实际成交的延期赎回也汇总，后续回单缺费用时不冒充免收。"""
         sale = self.order("sell", shares=80, amount=999, fee=10, nav=10)
-        first = RedemptionReceipt.objects.create(
-            transaction=sale,
-            result_version=sale.updated_at,
-            client_request_id=uuid4(),
-            confirm_date=self.tue,
+        post_receipt(
+            self.client,
+            sale,
             shares=50,
             nav="8.0001",
-            amount="400.01",
             fee=0,
             net_proceeds="400.00",
-            fx_rate=1,
-            remainder="defer",
+            confirm_date=self.tue,
+            remainder_action="defer",
         )
         keys = "status shares amount nav fee net_proceeds".split()
 
@@ -172,27 +174,28 @@ class ExportTests(ConfirmationBook, TestCase):
             return [row[k] for k in keys]
 
         self.assertEqual(outcome(), ["pending", "80.0000", "400.01", "8.0001", "0.00", "400.00"])
-        second = RedemptionReceipt.objects.create(
-            transaction=sale,
-            result_version=sale.updated_at,
-            client_request_id=uuid4(),
-            confirm_date=self.thu,
-            shares=30,
-            nav=9,
-            amount=270,
-            fee=None,
-            net_proceeds="267.96",
-            fx_rate=1,
-            remainder="complete",
+        post_receipt(
+            self.client, sale, shares=30, nav=9, net_proceeds="267.96", confirm_date=self.thu
         )
-        sale.status = "confirmed"
-        sale.save(update_fields=["status"])
         self.assertEqual(outcome(), ["confirmed", "80.0000", "670.01", "", "", "667.96"])
-        second.fee = 2
-        second.save(update_fields=["fee"])
-        first.fee = 1
-        first.save(update_fields=["fee"])
-        self.assertEqual(outcome(), ["confirmed", "80.0000", "670.01", "", "3.00", "667.96"])
+
+    def test_receipts_with_same_nav_and_known_fees(self) -> None:
+        """相同成交净值只展示一次，已知手续费与净款分别累加。"""
+        sale = self.order("sell", shares=80)
+        post_receipt(
+            self.client,
+            sale,
+            shares=50,
+            nav=8,
+            fee=1,
+            confirm_date=self.tue,
+            remainder_action="defer",
+        )
+        post_receipt(self.client, sale, shares=30, nav=8, fee=2, confirm_date=self.thu)
+        row = self.rows()[0]
+        self.assertEqual(
+            (row["nav"], row["fee"], row["net_proceeds"]), ("8.0000", "3.00", "637.00")
+        )
 
     def usd_sale(self) -> Transaction:
         """申请按 6.5 预填，后续以平台逐笔确认的成交汇率为准。"""

@@ -9,7 +9,10 @@
 - `/api/snapshots/` 每日快照与收益重算
 - `/api/sips/` 定投计划与扣款排期
 - `/api/transactions/` 交易流水、成交与导出
-- `/api/portfolio/` 持仓相关接口
+- `/api/quote-sync/` 行情同步与任务状态
+- `/api/portfolio/` 持仓、估值与资产详情
+- `/api/data-management/` 账本统计与清空
+- `/api/analytics/` 收益分析
 - `/api/schema/`、`/api/docs/`、`/api/redoc/`  接口文档（仅 API_DOCS_ENABLED 时注册）
 - 其余路径       返回 Vue SPA 的入口（容器内前端产物已构建进 staticfiles）
 
@@ -42,7 +45,10 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("api/snapshots/", include("snapshots.urls")),
     path("api/sips/", include("sips.urls")),
     path("api/transactions/", include("transactions.urls")),
+    path("api/quote-sync/", include("quote_sync.urls")),
     path("api/portfolio/", include("portfolio.urls")),
+    path("api/data-management/", include("data_management.urls")),
+    path("api/analytics/", include("analytics.urls")),
 ]
 
 # 接口文档只在显式开启时注册（默认跟随 DEBUG，生产 DJANGO_DEBUG=false 即关闭）。

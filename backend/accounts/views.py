@@ -124,9 +124,8 @@ class LoginView(APIView):
     )
     def post(self, request: Request) -> Response:
         """校验用户名/邮箱和密码，成功则创建登录会话。"""
-        # `username` 字段兼容用户名或邮箱（也接受 identifier 别名）
         payload = _json_payload(request)
-        identifier = str(payload.get("username") or payload.get("identifier") or "").strip()
+        identifier = str(payload.get("username") or "").strip()
         password = str(payload.get("password", ""))
 
         if not identifier or not password:
@@ -234,9 +233,8 @@ class GoogleLoginView(APIView):
     )
     def post(self, request: Request) -> Response:
         """验证 Google ID token 并登录或创建账号。"""
-        # Google Identity Services 回调里字段名是 credential，这里兼容 id_token
         payload = _json_payload(request)
-        credential = str(payload.get("credential") or payload.get("id_token") or "").strip()
+        credential = str(payload.get("credential") or "").strip()
         if not credential:
             return Response(
                 {"detail": "缺少 Google credential"},

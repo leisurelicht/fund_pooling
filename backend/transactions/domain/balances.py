@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
@@ -16,8 +15,6 @@ from transactions.models import Transaction
 
 if TYPE_CHECKING:
     from channels.models import UserChannel
-
-TRANSFER_LEGS = 2
 
 
 @dataclass
@@ -50,11 +47,7 @@ class Balance:
                 self.known_fees += 1
                 self.fees += event.fee
 
-        if kind in (
-            Transaction.Type.OPENING_BALANCE,
-            Transaction.Type.BUY,
-            Transaction.Type.TRANSFER_IN,
-        ):
+        if kind in (Transaction.Type.OPENING_BALANCE, Transaction.Type.BUY):
             self.cost += amount_cny
             self.original_cost += event.amount
             self.invested += amount_cny
@@ -75,7 +68,7 @@ class Balance:
 
     def _remove_shares(self, event: Settlement, destination: Balance | None) -> None:
         """Move both cost pools at the effective date, before display rounding."""
-        removed = abs(event.shares)
+        removed = -event.share_change
         original_cost, cost = self.proportional_cost(removed)
         self.cost -= cost
         self.original_cost -= original_cost
@@ -84,10 +77,7 @@ class Balance:
             return
 
         self.realized -= (event.fee or ZERO) * event.fx
-        if destination is None:
-            # Historical unpaired legs retain their recorded investment allocation.
-            self.invested -= event.amount * event.fx
-            return
+        assert destination is not None
         self.invested -= cost
         destination.shares += removed
         destination.original_cost += original_cost
@@ -109,35 +99,28 @@ class Balance:
         self.missing_fees += other.missing_fees
 
 
-def _transfer_destinations(events: list[Settlement]) -> dict[int, Settlement]:
-    """Match complete transfers without inferring a partner for legacy single legs."""
-    groups: dict[UUID, list[Settlement]] = defaultdict(list)
-    for event in events:
-        if event.order.transfer_group is not None:
-            groups[event.order.transfer_group].append(event)
-    destinations = {}
-    for legs in groups.values():
-        if len(legs) != TRANSFER_LEGS:
-            continue
-        outgoing, incoming = sorted(legs, key=lambda leg: leg.shares)
-        if (
-            outgoing.order.type == Transaction.Type.TRANSFER_OUT
-            and incoming.order.type == Transaction.Type.TRANSFER_IN
-            and outgoing.order.asset_id == incoming.order.asset_id
-            and outgoing.day == incoming.day
-            and -outgoing.shares == incoming.shares > 0
-        ):
-            destinations[outgoing.order.pk] = incoming
-    return destinations
-
-
 def paired_settlements(ledger: Ledger) -> Iterator[tuple[Settlement, Settlement | None]]:
-    """Yield paired transfers together at the same position for cost and share replay."""
-    destinations = _transfer_destinations(ledger.settlements)
-    incoming_ids = {leg.order.pk for leg in destinations.values()}
+    """Replay each complete transfer once at the outgoing leg's position."""
+    incoming: dict[UUID, Settlement] = {}
     for event in ledger.settlements:
-        if event.order.pk not in incoming_ids:
-            yield event, destinations.get(event.order.pk)
+        if event.order.type == Transaction.Type.TRANSFER_IN:
+            group = event.order.transfer_group
+            if group is None or group in incoming:
+                raise ValueError("转入流水缺少转移编号或重复")
+            incoming[group] = event
+
+    for event in ledger.settlements:
+        if event.order.type == Transaction.Type.TRANSFER_IN:
+            continue
+        if event.order.type == Transaction.Type.TRANSFER_OUT:
+            group = event.order.transfer_group
+            if group is None or group not in incoming:
+                raise ValueError("转出流水缺少对应转入")
+            yield event, incoming.pop(group)
+        else:
+            yield event, None
+    if incoming:
+        raise ValueError("转入流水缺少对应转出")
 
 
 def replay_balances(

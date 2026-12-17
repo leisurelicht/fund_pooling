@@ -115,7 +115,6 @@ class Transaction(models.Model):
             models.Index(fields=["user", "trade_date"]),
             models.Index(fields=["user", "asset", "trade_date"]),
             models.Index(fields=["user", "status"]),
-            models.Index(fields=["transfer_group"]),
         ]
         constraints = [
             models.CheckConstraint(
@@ -138,16 +137,33 @@ class Transaction(models.Model):
                 name="fee_required_except_otc_sell",
             ),
             models.CheckConstraint(
-                condition=~Q(status="confirmed", type="sell", fee__isnull=True)
-                | Q(net_proceeds__isnull=False),
-                name="settled_sell_requires_fee_or_net",
+                condition=~Q(venue="otc", type__in=["buy", "sell"])
+                | Q(status="voided")
+                | Q(status="confirmed", confirm_date__isnull=False)
+                | Q(status__in=["pending", "failed"], confirm_date__isnull=True),
+                name="otc_confirmation_date_matches_status",
             ),
             models.CheckConstraint(
-                condition=Q(confirmed_amount__isnull=True)
+                condition=~Q(type="sell", status="confirmed") | Q(net_proceeds__isnull=False),
+                name="settled_sell_requires_net",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(confirmed_amount__isnull=True)
+                    & ~Q(type="buy", venue="otc", confirm_date__isnull=False)
+                )
                 | Q(
                     type="buy",
                     venue="otc",
-                    confirmed_amount__gte=0,
+                    status="failed",
+                    confirmed_amount=0,
+                )
+                | Q(
+                    type="buy",
+                    venue="otc",
+                    confirm_date__isnull=False,
+                    confirmed_amount__isnull=False,
+                    confirmed_amount__gt=0,
                     confirmed_amount__lte=models.F("amount"),
                 ),
                 name="valid_subscription_amount",
@@ -188,9 +204,24 @@ class Transaction(models.Model):
             models.CheckConstraint(condition=models.Q(amount__gte=0), name="amount_non_negative"),
             models.CheckConstraint(condition=models.Q(fee__gte=0), name="fee_non_negative"),
             models.CheckConstraint(
-                condition=models.Q(shares__gte=0)
-                | models.Q(type__in=["share_adjustment", "transfer_out"]),
-                name="shares_non_negative_except_adjustment_out",
+                condition=(
+                    Q(transfer_group__isnull=True)
+                    & ~Q(type__in=["transfer_in", "transfer_out"])
+                    & (Q(shares__gte=0) | Q(type="share_adjustment"))
+                )
+                | (
+                    Q(transfer_group__isnull=False, status__in=["confirmed", "voided"])
+                    & (
+                        Q(type="transfer_out", shares__lt=0)
+                        | Q(type="transfer_in", shares__gt=0, fee=0)
+                    )
+                ),
+                name="valid_signed_shares_and_transfer_group",
+            ),
+            models.UniqueConstraint(
+                fields=["transfer_group", "type"],
+                condition=Q(transfer_group__isnull=False),
+                name="unique_transfer_leg",
             ),
             models.UniqueConstraint(
                 fields=["user", "asset", "channel", "venue"],
@@ -216,6 +247,14 @@ class Transaction(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.username} {self.type} {self.asset.code} {self.trade_date}"
+
+    @property
+    def refund_amount(self) -> Decimal | None:
+        """Return the unaccepted part of a settled or failed subscription."""
+        if self.confirmed_amount is None:
+            return None
+        assert self.amount is not None
+        return self.amount - self.confirmed_amount
 
     @property
     def share_history_start(self) -> date:
@@ -300,7 +339,7 @@ class RedemptionReceipt(models.Model):
     nav = models.DecimalField(max_digits=12, decimal_places=4)
     amount = models.DecimalField(max_digits=18, decimal_places=2)
     fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    net_proceeds = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    net_proceeds = models.DecimalField(max_digits=18, decimal_places=2)
     fx_rate = models.DecimalField(max_digits=18, decimal_places=6)
     remainder = models.CharField(max_length=8, choices=Remainder.choices)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -321,8 +360,7 @@ class RedemptionReceipt(models.Model):
                     fx_rate__gt=0,
                     net_proceeds__gte=0,
                     fee__gte=0,
-                )
-                & (Q(fee__isnull=False) | Q(net_proceeds__isnull=False)),
+                ),
                 name="valid_receipt_amounts",
             ),
         ]

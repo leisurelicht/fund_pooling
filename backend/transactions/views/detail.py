@@ -50,12 +50,7 @@ class ReconciliationRow(serializers.ModelSerializer[SIPReconciliation]):
     """Platform statement decision accessible from either ledger row."""
 
     original_id = serializers.IntegerField(source="change.transaction_id")
-    replacement_id = serializers.SerializerMethodField()
-
-    def get_replacement_id(self, obj: SIPReconciliation) -> int | None:
-        """Keep pre-slot decisions readable alongside the actual counterpart of later chains."""
-        return obj.reviewed_replacement_id or obj.change.replacement_id
-
+    replacement_id = serializers.IntegerField(source="reviewed_replacement_id")
     decision = serializers.CharField(source="get_decision_display")
 
     class Meta:
@@ -97,11 +92,8 @@ class TransactionDetail(ConfirmationRow):
         """Find decisions associated with either of this owner's deductions."""
         decisions = (
             SIPReconciliation.objects.filter(
-                Q(change__transaction=obj)
-                | Q(reviewed_replacement=obj)
-                | Q(reviewed_replacement__isnull=True, change__replacement=obj),
-                Q(reviewed_replacement__user_id=obj.user_id)
-                | Q(reviewed_replacement__isnull=True, change__replacement__user_id=obj.user_id),
+                Q(change__transaction=obj) | Q(reviewed_replacement=obj),
+                reviewed_replacement__user_id=obj.user_id,
                 change__transaction__user_id=obj.user_id,
             )
             .select_related("change")
@@ -112,15 +104,12 @@ class TransactionDetail(ConfirmationRow):
     @extend_schema_field(TransactionListRowSerializer(allow_null=True))
     def get_transfer_partner(self, obj: Transaction) -> Any:
         """Resolve the leg independently of the active filters or current page."""
-        if obj.transfer_group:
-            partner = (
-                Transaction.objects.filter(user_id=obj.user_id, transfer_group=obj.transfer_group)
-                .exclude(pk=obj.pk)
-                .first()
-            )
-            if partner:
-                return TransactionListRowSerializer(partner, context=self.context).data
-        return None
+        if not obj.transfer_group:
+            return None
+        partner = Transaction.objects.exclude(pk=obj.pk).get(
+            user_id=obj.user_id, transfer_group=obj.transfer_group
+        )
+        return TransactionListRowSerializer(partner, context=self.context).data
 
 
 def require_unfilled(order: Transaction, *, deleting: bool) -> None:

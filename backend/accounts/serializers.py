@@ -44,7 +44,7 @@ class AuthConfigSerializer(serializers.Serializer[Any]):
 class LoginSerializer(serializers.Serializer[Any]):
     """密码登录请求体。"""
 
-    username = serializers.CharField(help_text="用户名或邮箱；也接受 identifier 别名")
+    username = serializers.CharField(help_text="用户名或邮箱")
     password = serializers.CharField(write_only=True)
 
 

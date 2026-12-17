@@ -16,11 +16,10 @@ from rest_framework.request import Request
 from rest_framework.views import APIView
 
 from accounts.locks import lock_user
-from core.api import current_user
+from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
 from market_data.calendar import SHANGHAI
-from transactions.domain.ledger import proceeds
 from transactions.models import Transaction
-from transactions.queries import TransactionListRowSerializer, transaction_rows
+from transactions.queries import transaction_rows
 
 _COLUMNS = (
     "trade_date",
@@ -64,7 +63,7 @@ def _fx_rate(tx: Transaction) -> Decimal | str:
                 "confirm_date": fill.confirm_date.isoformat(),
                 "amount": str(fill.amount),
                 "fee": str(fill.fee) if fill.fee is not None else None,
-                "net_proceeds": str(proceeds(fill)),
+                "net_proceeds": str(fill.net_proceeds),
                 "fx_rate": str(fill.fx_rate),
             }
             for fill in fills
@@ -73,7 +72,7 @@ def _fx_rate(tx: Transaction) -> Decimal | str:
     )
 
 
-def _row(tx: Transaction, ledger: TransactionListRowSerializer) -> tuple[object, ...]:
+def _row(tx: Transaction) -> tuple[object, ...]:
     redemption = tx.type == Transaction.Type.SELL and tx.venue == Transaction.Venue.OTC
     return (
         tx.trade_date,
@@ -82,19 +81,19 @@ def _row(tx: Transaction, ledger: TransactionListRowSerializer) -> tuple[object,
         tx.type,
         tx.venue,
         _text(tx.channel.display_name),
-        ledger.get_amount(tx),
+        tx.amount,
         _text(tx.asset.currency),
         _fx_rate(tx) if redemption else tx.fx_rate,
         tx.shares,
-        ledger.get_nav(tx),
-        ledger.get_fee(tx),
+        tx.nav,
+        tx.fee,
         tx.status,
         _text(tx.notes),
         timezone.localtime(tx.created_at, SHANGHAI).isoformat(),
-        ledger.get_confirmed_amount(tx),
-        ledger.get_refund_amount(tx),
+        tx.confirmed_amount,
+        tx.refund_amount,
         tx.failed_on,
-        ledger.get_net_proceeds(tx) if redemption else None,
+        tx.net_proceeds if redemption else None,
     )
 
 
@@ -108,10 +107,12 @@ class CSVRenderer(JSONRenderer):
 class ExportTransactionsView(APIView):
     """按流水默认顺序导出当前用户所有状态的交易，不套用分页和筛选。"""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
     renderer_classes = [JSONRenderer, CSVRenderer]
 
-    @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY})
+    @extend_schema(
+        parameters=[EXPECTED_USER_HEADER], responses={(200, "text/csv"): OpenApiTypes.BINARY}
+    )
     @transaction.atomic
     def get(self, request: Request) -> HttpResponse:
         """保持跨批次的申请及回单一致，金额始终为原币十进制。"""
@@ -128,7 +129,6 @@ class ExportTransactionsView(APIView):
         response.write(BOM_UTF8)
         writer = csv.writer(response)
         writer.writerow(_COLUMNS)
-        ledger = TransactionListRowSerializer()
         for tx in transaction_rows(user).iterator(chunk_size=500):
-            writer.writerow(_row(tx, ledger))
+            writer.writerow(_row(tx))
         return response

@@ -88,21 +88,20 @@ class AssetPriceRangeTests(TestCase):
                 self.assertEqual(self.client.get(self.url, params).status_code, 400)
 
     def test_exact_codes_and_authentication(self) -> None:
-        """Retain prior detail URLs, including literal slashes decoded by Django."""
+        """Read reserved characters exactly through the query endpoint only."""
         query = reverse("market_data:asset-prices-by-code")
         for index, code in enumerate(("A", "A/prices", "sync", "A/B", "..", "A\nB", "中+文"), 1):
             asset = Asset.objects.create(code=code, type="index")
             AssetPrice.objects.create(asset=asset, kind="nav", date=date(2026, 1, 1), price=index)
             rows = self.client.get(query, self.bounds | {"code": code}).json()
             self.assertEqual(rows[0]["price"], f"{index}.0000")
-            self.assertEqual(
-                self.client.get(
-                    reverse("market_data:asset-prices", args=[code]), self.bounds
-                ).json(),
-                rows,
-            )
+            if code in {"A", "sync"}:
+                path = reverse("market_data:asset-prices", args=[code])
+                self.assertEqual(self.client.get(path, self.bounds).json(), rows)
+        self.assertEqual(self.client.get("/api/portfolio/assets/A%2Fprices/").status_code, 404)
         self.assertEqual(
-            self.client.get("/api/portfolio/assets/A%2Fprices/").json()["code"], "A/prices"
+            self.client.get("/api/market-data/assets/A%2FB/prices/", self.bounds).status_code,
+            404,
         )
         self.assertEqual(self.client.get(query, self.bounds).status_code, 404)
         self.assertEqual(self.client.get(query, self.bounds | {"code": "A\x00"}).status_code, 404)

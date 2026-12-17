@@ -6,6 +6,8 @@ from django.db import migrations, models
 
 # Payments reference ledger transactions. Plans must already exist for the ledger's sip_plan FK.
 class Migration(migrations.Migration):
+    """Attach deduction slots and statement reviews to the original ledger facts."""
+
     initial = True
 
     dependencies = [
@@ -67,8 +69,7 @@ class Migration(migrations.Migration):
                 (
                     "reviewed_replacement",
                     models.ForeignKey(
-                        null=True,
-                        on_delete=django.db.models.deletion.SET_NULL,
+                        on_delete=django.db.models.deletion.RESTRICT,
                         related_name="statement_reviews",
                         to="transactions.transaction",
                     ),

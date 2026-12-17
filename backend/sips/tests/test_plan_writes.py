@@ -119,6 +119,7 @@ class PlanWriteTests(TestCase):
                 trade_date=date(2025, 12, day),
                 amount=500,
                 status=status,
+                confirm_date=date(2025, 12, day) if day == 1 else None,
                 confirmed_amount=300 if day == 1 else None,
                 shares=10 if day == 1 else None,
                 fee=2,

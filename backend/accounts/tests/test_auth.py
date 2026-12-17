@@ -85,6 +85,15 @@ class AuthApiTests(TestCase):
         response = self.login(username="", password="")
         self.assertEqual(response.status_code, 400)
 
+    def test_login_requires_provider_field_names(self) -> None:
+        """密码和 Google 登录分别要求 username 与 credential。"""
+        for route, payload in [
+            ("accounts:auth-login", {"identifier": self.username, "password": self.password}),
+            ("accounts:auth-google", {"id_token": "invalid"}),
+        ]:
+            response = self.client.post(reverse(route), payload, content_type="application/json")
+            self.assertEqual(response.status_code, 400)
+
     def test_login_requires_csrf(self) -> None:
         """登录接口必须校验 CSRF，失败时返回 JSON 提示。"""
         client = Client(enforce_csrf_checks=True)

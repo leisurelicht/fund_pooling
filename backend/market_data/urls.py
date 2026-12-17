@@ -2,6 +2,7 @@
 
 from django.urls import path, re_path
 
+from market_data.api import ASSET_CODE_PATH
 from market_data.views.assets import AssetListCreateView
 from market_data.views.fx_rates import FxRateView
 from market_data.views.prices import (
@@ -18,6 +19,6 @@ urlpatterns = [
     path("price-list/", AssetPriceListView.as_view(), name="asset-price-list"),
     path("prices/", AssetPriceRangeByCodeView.as_view(), name="asset-prices-by-code"),
     re_path(
-        r"^assets/(?P<code>[\s\S]+)/prices/$", AssetPriceRangeView.as_view(), name="asset-prices"
+        rf"^assets/{ASSET_CODE_PATH}/prices/$", AssetPriceRangeView.as_view(), name="asset-prices"
     ),
 ]

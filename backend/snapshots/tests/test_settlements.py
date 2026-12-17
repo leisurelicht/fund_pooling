@@ -8,19 +8,20 @@ from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, FxRate
-from portfolio.domain.position import calculate_positions
-from portfolio.domain.returns import annualized_return
+from portfolio.domain.position import calculate_positions, value_ledger
+from portfolio.domain.valuation import settlement_cutoff
 from sips.models import SIPPlan
 from snapshots.management.commands.settle_snapshot import Command
 from snapshots.models import DailySnapshot
 from transactions.domain.ledger import load_ledger
 from transactions.models import RedemptionCancellation, RedemptionReceipt, Transaction
+from transactions.tests.factories import create_entry
 
 
 class SettlementExamples(TestCase):
@@ -32,9 +33,7 @@ class SettlementExamples(TestCase):
 
     def setUp(self) -> None:
         """每个场景使用独立账本。"""
-        self.enterContext(
-            patch("portfolio.views.overview.timezone.localdate", return_value=self.third)
-        )
+        self.enterContext(patch("django.utils.timezone.localdate", return_value=self.third))
         self.user = User.objects.create_user("ledger", email="ledger@example.test")
         self.client.force_login(self.user)
         self.asset = Asset.objects.create(code="000111", name="测试基金")
@@ -49,7 +48,7 @@ class SettlementExamples(TestCase):
             venue="otc", status="confirmed", trade_date=self.first, channel=self.channel
         )
         defaults.update(fields)
-        return Transaction.objects.create(
+        return create_entry(
             user=self.user, asset=self.asset, type=kind, amount=amount, shares=shares, **defaults
         )
 
@@ -169,6 +168,7 @@ class SettlementExamples(TestCase):
         self.assertEqual(summary["holding_days"], 0)
         self.assertEqual(summary["cost_basis"], "0.00")
         buy.status = "confirmed"
+        buy.confirmed_amount = buy.amount
         buy.shares = Decimal(1)
         buy.confirm_date = self.first + timedelta(days=1)
         buy.save()
@@ -244,7 +244,7 @@ class SettlementExamples(TestCase):
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=10)
         pending = self.order("buy", 500, None, status="pending", trade_date=day)
         detail = reverse("portfolio:asset-detail", args=[self.asset.code])
-        with patch("portfolio.views.overview.timezone.localdate", return_value=day):
+        with patch("django.utils.timezone.localdate", return_value=day):
             self.assertEqual(self.summary()["annualized_return"], "0.0000")
         other = Asset.objects.create(code="OTHER")
         Transaction.objects.create(
@@ -257,9 +257,11 @@ class SettlementExamples(TestCase):
             shares=2,
             status="confirmed",
             trade_date=self.first,
+            confirm_date=self.first,
+            confirmed_amount=200,
         )
         AssetPrice.objects.create(asset=other, kind="nav", date=day, price=200)
-        with patch("portfolio.views.overview.timezone.localdate", return_value=day):
+        with patch("django.utils.timezone.localdate", return_value=day):
             self.assertEqual(self.summary()["in_transit"], "500.00")
             self.assertEqual(self.summary()["annualized_return"], "16.6667")
             self.assertEqual(self.client.get(detail).json()["annualized_return"], "0.0000")
@@ -290,11 +292,13 @@ class SettlementExamples(TestCase):
                 type="buy",
                 status="confirmed",
                 trade_date=self.first,
+                confirm_date=self.first,
+                confirmed_amount=Decimal("0.01"),
                 amount=Decimal("0.01"),
                 shares=1,
             )
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=Decimal("0.0050"))
-        with patch("portfolio.views.overview.timezone.localdate", return_value=day):
+        with patch("django.utils.timezone.localdate", return_value=day):
             summary = self.summary()
             detail = self.client.get(
                 reverse("portfolio:asset-detail", args=[self.asset.code])
@@ -314,7 +318,7 @@ class SettlementExamples(TestCase):
             self.order("share_adjustment", 0, delta, trade_date=day, fx_rate=6)
             AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=price)
             ledger = load_ledger(self.user, day)
-            rows, totals = calculate_positions(self.user, day, ledger=ledger)
+            rows, totals = value_ledger(ledger, as_of=settlement_cutoff(day))
             row = rows[0]
             self.assertEqual((row.shares, row.cost_per_share), (units, price))
             self.assertEqual((row.remaining_cost_original, row.remaining_cost), (1000, 7000))
@@ -491,7 +495,7 @@ class SettlementExamples(TestCase):
         annualized = self.summary()["annualized_return"]
         self.assertEqual(annualized, "137640.8292")
         self.assertRegex(annualized, fields["annualized_return"]["pattern"])
-        buy.amount = Decimal("0.01")
+        buy.confirmed_amount = buy.amount = Decimal("0.01")
         buy.save()
         cumulative = self.summary()["total_gain_pct"]
         self.assertEqual(cumulative, "1019900.00")
@@ -511,6 +515,7 @@ class SettlementExamples(TestCase):
             day - timedelta(days=365),
             Decimal("0.8"),
         )
+        buy.confirm_date, buy.confirmed_amount = buy.trade_date, buy.amount
         buy.save()
         price.save()
         negative = self.summary()
@@ -587,6 +592,7 @@ class SettlementExamples(TestCase):
             "sell", Decimal("800.01"), 80, net_proceeds=795, fee=5, confirm_date=self.second
         )
         for fee in (Decimal("5"), None):
+            sell.receipts.update(fee=fee)
             sell.fee = fee
             sell.save(update_fields=["fee"])
             before = self.settle(self.first)
@@ -639,7 +645,8 @@ class SettlementExamples(TestCase):
             fx_rate=1,
             remainder="defer",
         )
-        # A pending parent is sufficient for the completed part to enter the ledger.
+        Transaction.objects.filter(pk=order.pk).update(amount=500, nav=10, net_proceeds=498)
+        # The settled part enters the ledger while the rest remains pending.
         rows, _ = calculate_positions(self.user, self.second)
         self.assertEqual(
             (
@@ -666,7 +673,7 @@ class SettlementExamples(TestCase):
             remainder="complete",
         )
         Transaction.objects.filter(pk=order.pk).update(
-            status="confirmed", confirm_date=self.third, amount=830, net_proceeds=827
+            status="confirmed", confirm_date=self.third, amount=830, nav=None, net_proceeds=827
         )
         rows, totals = calculate_positions(self.user, self.third)
         self.assertEqual(
@@ -691,7 +698,21 @@ class SettlementExamples(TestCase):
     def test_cancel_deferred_remainder_without_a_second_fill(self) -> None:
         """单独取消只在平台取消日释放余量，净款和收益仍来自此前的成交。"""
         self.order("opening_balance", 1000, 100)
-        order = self.order("sell", 300, 80, status="confirmed", fee=2, net_proceeds=298)
+        order = Transaction.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.channel,
+            type="sell",
+            venue="otc",
+            trade_date=self.first,
+            confirm_date=self.second,
+            shares=80,
+            nav=10,
+            amount=300,
+            fee=2,
+            net_proceeds=298,
+            status="confirmed",
+        )
         RedemptionReceipt.objects.create(
             transaction=order,
             result_version=order.updated_at,
@@ -730,7 +751,21 @@ class SettlementExamples(TestCase):
     def test_cancel_remainder_and_reported_zero_proceeds(self) -> None:
         """余量取消后可用，回单明确为零的净款不可回退到计算值。"""
         self.order("opening_balance", 1000, 100)
-        order = self.order("sell", 300, 80, fee=2, confirm_date=self.second)
+        order = Transaction.objects.create(
+            user=self.user,
+            asset=self.asset,
+            channel=self.channel,
+            type="sell",
+            venue="otc",
+            trade_date=self.first,
+            confirm_date=self.second,
+            shares=80,
+            nav=10,
+            amount=300,
+            fee=2,
+            net_proceeds=0,
+            status="confirmed",
+        )
         RedemptionReceipt.objects.create(
             transaction=order,
             result_version=order.updated_at,
@@ -758,9 +793,10 @@ class SettlementExamples(TestCase):
         self.order("sell", 60, 50, fee=1, fx_rate=7, confirm_date=self.second)
         rows, _ = calculate_positions(self.user, self.second)
         self.assertEqual(rows[0].realized_gain, 63)
-        self.order("transfer_out", 25, -25, fee=2, fx_rate=7, trade_date=self.third)
+        pair = dict(transfer_group=uuid4(), trade_date=self.third, fx_rate=7)
+        self.order("transfer_out", 25, -25, fee=2, **pair)
         other = UserChannel.objects.create(user=self.user, name="银行", type="bank")
-        self.order("transfer_in", 25, 25, fx_rate=7, trade_date=self.third, channel=other)
+        self.order("transfer_in", 25, 25, channel=other, **pair)
         merged, totals = calculate_positions(self.user, self.third, group="asset")
         self.assertEqual(
             (merged[0].remaining_cost, totals.invested_cost, totals.realized_gain), (350, 700, 49)
@@ -821,6 +857,7 @@ class SettlementExamples(TestCase):
         missing = self.order("sell", 100, 10, net_proceeds=98)
         row = self.positions()["results"][0]
         self.assertEqual((row["fee_total"], row["missing_fee_count"]), ("5.00", 1))
+        missing.receipts.update(fee=0)
         Transaction.objects.filter(pk=missing.pk).update(fee=0)
         row = self.positions()["results"][0]
         self.assertEqual((row["fee_total"], row["missing_fee_count"]), ("5.00", 0))
@@ -848,6 +885,9 @@ class SettlementExamples(TestCase):
                         remainder="defer",
                     )
                 )
+            Transaction.objects.filter(pk=sell.pk).update(
+                amount=100 * fills, nav=10, net_proceeds=98 * fills
+            )
         cases: list[tuple[list[int | None], tuple[str | None, int]]] = [
             ([None, None, None], (None, 3)),
             ([2, 3, None], ("5.00", 1)),
@@ -856,6 +896,10 @@ class SettlementExamples(TestCase):
         for fees, expected in cases:
             for receipt, known_fee in zip(receipts, fees, strict=True):
                 RedemptionReceipt.objects.filter(pk=receipt.pk).update(fee=known_fee)
+            Transaction.objects.filter(pk=receipts[0].transaction_id).update(
+                fee=None if fees[0] is None else 5
+            )
+            Transaction.objects.filter(pk=receipts[2].transaction_id).update(fee=fees[2])
             row = self.positions()["results"][0]
             self.assertEqual((row["fee_total"], row["missing_fee_count"]), expected)
             self.assertEqual((row["shares"], row["available_shares"]), ("170.0000", "120.0000"))
@@ -966,15 +1010,3 @@ class SettlementExamples(TestCase):
         self.assertEqual((len(a["results"]), len(b["results"]), a["count"]), (2, 1, 2))
         self.assertEqual(a["totals"], b["totals"])
         self.assertEqual(a["channel_groups"][0]["subtotal"]["market_value"], "1120.00")
-
-
-class AnnualizedReturnExamples(SimpleTestCase):
-    """XIRR uses dated investor flows expressed in percentage points."""
-
-    def test_one_year_and_same_day(self) -> None:
-        """A 10% gain over 365 days annualizes to 10%; one-day-only flows have no rate."""
-        day = date(2025, 1, 1)
-        flows = {day: Decimal(-1000)}
-        self.assertEqual(annualized_return(flows, day + timedelta(days=365), Decimal(1100)), 10)
-        self.assertEqual(annualized_return(flows, day + timedelta(days=365), Decimal(800)), -20)
-        self.assertIsNone(annualized_return(flows, day, Decimal(1100)))

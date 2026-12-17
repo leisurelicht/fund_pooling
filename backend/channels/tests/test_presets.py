@@ -211,6 +211,8 @@ class PresetTests(TestCase):
             venue="otc",
             status="confirmed",
             trade_date=day,
+            confirm_date=day,
+            confirmed_amount=100,
             amount=100,
             shares=10,
         )
@@ -228,7 +230,9 @@ class PresetTests(TestCase):
                 all(r["channel_name"] == "工资卡" and r["channel_id"] == mine.pk for r in rows)
             )
         clear = self.api.post(
-            reverse("portfolio:data-clear"), {"confirm_text": "确认删除"}, format="json"
+            reverse("data_management:clear"),
+            {"confirm_text": "确认删除", "user_id": self.owner.pk},
+            format="json",
         )
         self.assertEqual(clear.json()["channels"], 1)
         self.assertFalse(self.owner.channels.exists())

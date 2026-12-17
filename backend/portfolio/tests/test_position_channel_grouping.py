@@ -9,6 +9,7 @@ from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice
 from portfolio.domain.position import calculate_positions
 from transactions.models import Transaction
+from transactions.tests.factories import create_entry
 
 
 class ChannelNameInAssetGrouping(TestCase):
@@ -34,6 +35,8 @@ class ChannelNameInAssetGrouping(TestCase):
             venue="otc",
             status="confirmed",
             trade_date=date(2026, 1, 5),
+            confirm_date=date(2026, 1, 5),
+            confirmed_amount=amount,
             amount=amount,
             shares=shares,
         )
@@ -57,7 +60,7 @@ class ChannelNameInAssetGrouping(TestCase):
         """在一个渠道清仓后，仍持有的单渠道必须保留渠道名而不是判为多渠道。"""
         self.buy(self.primary, 100, 1000)
         self.buy(self.secondary, 50, 500)
-        Transaction.objects.create(
+        create_entry(
             user=self.user,
             asset=self.asset,
             type="sell",

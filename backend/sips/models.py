@@ -228,8 +228,7 @@ class SIPReconciliation(models.Model):
     )
     reviewed_replacement = models.ForeignKey(
         "transactions.Transaction",
-        null=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.RESTRICT,
         related_name="statement_reviews",
     )
     original_slot = models.UUIDField(null=True, editable=False, db_index=True)

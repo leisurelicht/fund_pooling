@@ -3,7 +3,6 @@
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
-from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -12,7 +11,8 @@ from django.utils import timezone
 
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice, FxRate
-from transactions.models import RedemptionReceipt, Transaction
+from transactions.models import Transaction
+from transactions.tests.factories import create_entry, post_receipt
 
 
 class AssetDetailTests(TestCase):
@@ -45,7 +45,7 @@ class AssetDetailTests(TestCase):
         self.url = reverse("portfolio:asset-detail", args=[self.asset.code])
 
     def entry(self, **fields: Any) -> Transaction:
-        """Default to a legacy full subscription with original-currency costs."""
+        """Default to a full subscription with original-currency costs."""
         data = dict(
             user=self.user,
             asset=self.asset,
@@ -58,7 +58,7 @@ class AssetDetailTests(TestCase):
             venue="otc",
             trade_date=self.day - timedelta(days=365),
         )
-        return Transaction.objects.create(**(data | fields))
+        return create_entry(**(data | fields))
 
     def test_public_catalog_and_actual_price_window(self) -> None:
         """Each kind has its own 30 inclusive Shanghai dates regardless of client timezone."""
@@ -218,25 +218,25 @@ class AssetDetailTests(TestCase):
             self.assertEqual(totals["cumulative_gain_pct"], "28.33" if expected else None)
             self.assertEqual([p["date"] for p in detail["prices"]["nav"]], ["2026-11-20"])
 
-    def test_recent_limit_order_and_legacy_split_receipts(self) -> None:
+    def test_recent_limit_order_and_split_receipts(self) -> None:
         """The recent ten use the filtered ledger's tie order and actual fill values."""
         for _ in range(11):
             self.entry()
         self.entry(status="voided", trade_date=self.day)
-        tx = self.entry(type="sell", amount=9999, fee=0, shares=8, nav=99, trade_date=self.day)
-        for shares, nav, remainder in ((2, 8, "defer"), (6, 10, "complete")):
-            RedemptionReceipt.objects.create(
-                transaction=tx,
-                result_version=tx.updated_at,
-                client_request_id=uuid4(),
-                shares=shares,
-                nav=nav,
-                amount=shares * nav,
-                fee=0,
-                fx_rate=6,
-                confirm_date=self.day,
-                remainder=remainder,
-            )
+        tx = self.entry(
+            type="sell", status="pending", amount=9999, fee=0, shares=8, nav=99, trade_date=self.day
+        )
+        post_receipt(
+            self.client,
+            tx,
+            shares=2,
+            nav=8,
+            fee=0,
+            fx_rate=6,
+            confirm_date=self.day,
+            remainder_action="defer",
+        )
+        post_receipt(self.client, tx, shares=6, nav=10, fee=0, fx_rate=6, confirm_date=self.day)
         recent = self.client.get(self.url).json()["recent_transactions"]
         listed = self.client.get(
             reverse("transactions:list"),
@@ -252,21 +252,19 @@ class AssetDetailTests(TestCase):
     def test_recent_partial_results_from_archived_channel(self) -> None:
         """Keep the original application alongside the confirmed, deferred and cancelled units."""
         self.entry(confirmed_amount=80, shares=8, nav=10)
-        for status, remainder in (("pending", "defer"), ("confirmed", "cancel")):
+        for remainder in ("defer", "cancel"):
             order = self.entry(
-                type="sell", status=status, trade_date=self.day, shares=4, amount=40, fee=5
+                type="sell", status="pending", trade_date=self.day, shares=4, amount=40, fee=5
             )
-            RedemptionReceipt.objects.create(
-                transaction=order,
-                result_version=order.updated_at,
-                client_request_id=uuid4(),
+            post_receipt(
+                self.client,
+                order,
                 shares=2,
                 nav=9,
-                amount=18,
                 fee="0.25",
                 fx_rate=6,
                 confirm_date=self.day,
-                remainder=remainder,
+                remainder_action=remainder,
             )
         ended, deferred, buy = self.client.get(self.url).json()["recent_transactions"]
         self.assertEqual((buy["confirmed_amount"], buy["refund_amount"]), ("80.00", "20.00"))
@@ -279,9 +277,9 @@ class AssetDetailTests(TestCase):
         self.assertEqual((ended["status"], ended["cancelled_shares"]), ("confirmed", "2.0000"))
         self.assertEqual((deferred["status"], deferred["remaining_shares"]), ("pending", "2.0000"))
 
-    def test_catalog_codes_at_action_and_encoded_path(self) -> None:
-        """Accepted catalog codes remain readable at the sync action and across path segments."""
-        for code in ("sync", "A/B", "A\nB", "A/\nB"):
+    def test_path_code_including_sync(self) -> None:
+        """Look up ordinary catalog codes, including the literal code sync."""
+        for code in ("sync", "A_1.B-2~"):
             url = reverse("portfolio:asset-detail", args=[code])
             self.assertEqual(self.client.get(url).status_code, 404)
             created = self.client.post(
@@ -292,6 +290,8 @@ class AssetDetailTests(TestCase):
             self.assertEqual(created.status_code, 201)
             self.assertEqual(created.json()["code"], code)
             self.assertEqual(self.client.get(url).json()["code"], code)
+            self.assertEqual(resolve(url).view_name, "portfolio:asset-detail")
+            self.assertEqual(self.client.post(url).status_code, 405)
             self.assertEqual(resolve(f"/assets/{code}").url_name, "spa")
 
     def test_exact_query_for_dot_codes(self) -> None:

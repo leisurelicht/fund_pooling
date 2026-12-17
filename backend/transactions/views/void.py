@@ -136,7 +136,7 @@ class TransactionVoidView(APIView):
     )
     @transaction.atomic
     def post(self, request: Request, pk: int) -> Response:
-        """Check and commit both legs even when entered via the earlier voided side."""
+        """Void a complete transfer once, regardless of which leg was selected."""
         user = cast(User, request.user)
         ref, _ = book_and_plan(user, pk)
         form = VoidInput(data=request.data)
@@ -144,11 +144,13 @@ class TransactionVoidView(APIView):
         rows = Transaction.objects.filter(user=user).select_for_update().order_by("pk")
         if ref.transfer_group:
             orders = list(rows.filter(transfer_group=ref.transfer_group))
-            if sorted(tx.type for tx in orders) != ["transfer_in", "transfer_out"]:
+            if sorted(tx.type for tx in orders) != ["transfer_in", "transfer_out"] or any(
+                tx.status != ref.status for tx in orders
+            ):
                 raise LedgerConflict("找不到本账本的完整转移流水，请核对两侧记录")
         else:
             orders = [rows.get(pk=pk)]
-        changed = [order for order in orders if order.status != VOIDED]
+        changed = [] if ref.status == VOIDED else orders
         version = form.validated_data.get("version")
         if changed and version and ref.updated_at != version:
             raise LedgerConflict("流水状态已更新，请重新打开并核对")

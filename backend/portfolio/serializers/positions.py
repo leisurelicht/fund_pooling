@@ -10,23 +10,21 @@ from .common import TWO_DECIMAL_PERCENT_PATTERN
 
 
 class SummarySerializer(serializers.Serializer[Any]):
-    """总览接口响应结构，供 drf-spectacular 生成 OpenAPI schema。
+    """总览与资产详情共用金额和收益率的精度。"""
 
-    本身不参与序列化——SummaryView 手写 dict 返回，只用它声明 schema。
-    """
-
-    total_market_value = serializers.DecimalField(max_digits=20, decimal_places=2)
-    daily_gain = serializers.DecimalField(max_digits=14, decimal_places=2, allow_null=True)
-    daily_gain_pct = serializers.DecimalField(max_digits=20, decimal_places=4, allow_null=True)
+    # 实时组合金额可以超过单笔交易和快照字段的精度，仅按展示小数位格式化。
+    total_market_value = serializers.DecimalField(max_digits=None, decimal_places=2)
+    daily_gain = serializers.DecimalField(max_digits=None, decimal_places=2, allow_null=True)
+    daily_gain_pct = serializers.DecimalField(max_digits=None, decimal_places=4, allow_null=True)
     daily_gain_reason = serializers.CharField(max_length=64, allow_blank=True, allow_null=True)
-    total_gain = serializers.DecimalField(max_digits=20, decimal_places=2)
+    total_gain = serializers.DecimalField(max_digits=None, decimal_places=2)
     total_gain_pct = serializers.RegexField(TWO_DECIMAL_PERCENT_PATTERN, allow_null=True)
     cost_basis = serializers.DecimalField(
-        max_digits=20,
+        max_digits=None,
         decimal_places=2,
         help_text="全部剩余持仓的人民币成本，含缺价或缺估值汇率的持仓，不含在途资金。",
     )
-    in_transit = serializers.DecimalField(max_digits=14, decimal_places=2)
+    in_transit = serializers.DecimalField(max_digits=None, decimal_places=2)
     holding_days = serializers.IntegerField(min_value=0)
     annualized_return = serializers.RegexField(r"^-?[0-9]+\.[0-9]{4}$", allow_null=True)
     price_as_of = serializers.DateField(allow_null=True)
@@ -97,8 +95,7 @@ class ChannelSubtotalSerializer(serializers.Serializer[Any]):
 class PositionPaginatedResponseSerializer(serializers.Serializer[Any]):
     """持仓分页响应信封，供 drf-spectacular 生成正确的 OpenAPI schema。
 
-    PositionListView 手写分页结构（count/next/previous/results/totals），
-    不用 DRF 默认的 ``PageNumberPagination`` 序列化路径。
+    资产模式统计行数，渠道模式统计组数。两者均返回全量持仓合计。
     """
 
     count = serializers.IntegerField(min_value=0)

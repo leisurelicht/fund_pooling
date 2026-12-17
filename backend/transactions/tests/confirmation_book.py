@@ -13,6 +13,7 @@ from channels.models import UserChannel
 from market_data.models import Asset
 from transactions.domain.ledger import load_ledger
 from transactions.models import Transaction
+from transactions.tests.factories import create_entry
 
 
 class ConfirmationBook:
@@ -38,7 +39,7 @@ class ConfirmationBook:
 
     def order(self, kind: str, **fields: Any) -> Transaction:
         """Enter the original application without pre-registering a result."""
-        return Transaction.objects.create(
+        return create_entry(
             **(
                 dict(
                     user=self.user,

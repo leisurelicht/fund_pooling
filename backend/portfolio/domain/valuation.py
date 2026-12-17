@@ -26,6 +26,14 @@ class QuoteGaps:
     prices: set[PriceKey] = field(default_factory=set)
     rates: set[FxKey] = field(default_factory=set)
 
+    def add_mark(self, mark: "OpeningMark", day: date) -> None:
+        """持仓估值、日结及报价回补按相同键记录依赖。"""
+        self.prices.update(
+            (mark["asset"], mark["kind"], date.fromisoformat(d)) for d in mark["price_days"]
+        )
+        if mark["needs_fx"]:
+            self.rates.add((mark["currency"], "CNY", day))
+
     def include(self, other: "QuoteGaps") -> None:
         """Merge inputs across holdings or intervening opening dates."""
         self.prices.update(other.prices)

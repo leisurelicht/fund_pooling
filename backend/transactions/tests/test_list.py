@@ -1,7 +1,6 @@
 """List API regression tests for audit rows, settlement projections and bounded pagination."""
 
 from datetime import date
-from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -14,12 +13,8 @@ from channels.models import UserChannel
 from market_data.models import Asset
 from sips.models import SIPPlan
 from transactions.domain.ledger import load_ledger
-from transactions.models import (
-    RedemptionCancellation,
-    RedemptionReceipt,
-    Transaction,
-    TransactionStatusChange,
-)
+from transactions.models import Transaction, TransactionStatusChange
+from transactions.tests.factories import create_entry, post_receipt
 
 PAGE_SIZE = 20
 
@@ -48,7 +43,7 @@ class TransactionListTests(TestCase):
             venue="otc",
             trade_date=date(2026, 9, 7),
         )
-        return Transaction.objects.create(**(data | fields))
+        return create_entry(**(data | fields))
 
     def results(self, **params: Any) -> list[dict[str, Any]]:
         """Read through the session-authenticated route."""
@@ -182,26 +177,23 @@ class TransactionListTests(TestCase):
 
     def test_redemption_fills_replace_parent_amounts_and_fees(self) -> None:
         """Keep receipt nets and unknown fees through deferred cancellation."""
+        self.row(type="opening_balance", status="confirmed", shares=100)
         row = self.row(type="sell", shares=80, amount=None)
-        (result,) = self.results()
+        (result,) = self.results(type="sell")
         self.assertEqual(
             (result["fee"], result["net_proceeds"], result["remaining_shares"]),
             (None, None, "80.0000"),
         )
-        RedemptionReceipt.objects.create(
-            transaction=row,
-            result_version=row.updated_at,
-            client_request_id=uuid4(),
+        post_receipt(
+            self.client,
+            row,
             shares=50,
             nav=8,
-            amount=400,
             net_proceeds="399.99",
-            fee=None,
-            fx_rate=1,
-            remainder="defer",
+            remainder_action="defer",
             confirm_date=row.trade_date,
         )
-        (result,) = self.results()
+        (result,) = self.results(type="sell")
         self.assertEqual(
             (
                 result["shares"],
@@ -213,27 +205,17 @@ class TransactionListTests(TestCase):
             ),
             ("80.0000", "50.0000", "0.0000", "30.0000", "399.99", None),
         )
-        RedemptionReceipt.objects.create(
-            transaction=row,
-            result_version=row.updated_at,
-            client_request_id=uuid4(),
+        post_receipt(
+            self.client,
+            row,
             shares=10,
             nav=9,
-            amount=90,
             fee=0,
-            fx_rate=1,
-            remainder="defer",
+            remainder_action="defer",
             confirm_date=row.trade_date,
         )
-        RedemptionCancellation.objects.create(
-            transaction=row,
-            client_request_id=uuid4(),
-            cancelled_on=row.trade_date,
-            released_shares=20,
-        )
-        row.status, row.amount, row.net_proceeds = "confirmed", Decimal(490), Decimal("489.99")
-        row.save()
-        (result,) = self.results()
+        post_receipt(self.client, row, outcome="cancel_remainder", cancelled_on=row.trade_date)
+        (result,) = self.results(type="sell")
         self.assertEqual(
             (
                 result["confirmed_shares"],
@@ -244,11 +226,12 @@ class TransactionListTests(TestCase):
             ),
             ("60.0000", "20.0000", "0.0000", "489.99", None),
         )
-        row.receipts.update(fee=0)
-        self.assertEqual(self.results()[0]["fee"], "0.00")
+        free = self.row(type="sell", shares=10, amount=None)
+        post_receipt(self.client, free, nav=10, fee=0, confirm_date=free.trade_date)
+        self.assertEqual(self.results(type="sell")[0]["fee"], "0.00")
 
     def test_subscription_and_redemption_outcomes(self) -> None:
-        """Separate failed, partial and legacy single-row settlements."""
+        """Separate failed, partial and full settlements."""
         day = date(2026, 9, 9)
         self.row()
         self.row(status="confirmed", shares=30, nav=10, confirmed_amount=300)
@@ -263,8 +246,8 @@ class TransactionListTests(TestCase):
             [(r["confirmed_amount"], r["refund_amount"]) for r in rows],
             [("0.00", "500.00"), ("500.00", "0.00"), ("300.00", "200.00"), (None, None)],
         )
-        old, failed = self.results(type="sell")
-        self.assertEqual((old["confirmed_shares"], old["net_proceeds"]), ("10.0000", "78.00"))
+        full, failed = self.results(type="sell")
+        self.assertEqual((full["confirmed_shares"], full["net_proceeds"]), ("10.0000", "78.00"))
         self.assertEqual(
             (
                 failed["shares"],
@@ -278,7 +261,7 @@ class TransactionListTests(TestCase):
         )
 
     def test_void_preserves_prior_single_fill_but_does_not_book_it(self) -> None:
-        """A confirmed legacy row has the same audit amounts after void and no ledger effects."""
+        """Void preserves the full execution amounts and removes the ledger effects."""
         day = date(2026, 9, 8)
         sold = self.row(
             type="sell", amount=280, shares=20, nav=14, fee=2, status="confirmed", confirm_date=day
@@ -298,13 +281,15 @@ class TransactionListTests(TestCase):
         self.row(type="sell", amount=280, shares=20, nav=14, fee=2, status="voided")
         unfilled = self.results(type="sell")[0]
         self.assertEqual((unfilled["confirmed_shares"], unfilled["net_proceeds"]), ("0.0000", None))
-        undated = self.row(status="voided", source="sip", amount=600, shares=60, nav=10)
-        TransactionStatusChange.objects.create(
-            transaction=undated, previous_status="confirmed", new_status="voided"
+        sip = self.row(status="confirmed", source="sip", amount=600, shares=60, nav=10)
+        self.client.post(
+            reverse("transactions:void", args=[sip.pk]), {}, content_type="application/json"
         )
-        self.assertEqual(self.results(source="sip")[0]["confirmed_amount"], "600.00")
+        self.assertEqual(
+            self.results(source="sip", status="voided")[0]["confirmed_amount"], "600.00"
+        )
 
-    def test_undated_voided_sales_use_net_or_immediate_execution(self) -> None:
+    def test_voided_sales_preserve_booked_net(self) -> None:
         """A recorded net (including zero) or an exchange execution survives a later void."""
         payload = dict(
             asset_code=self.asset.code,
@@ -328,9 +313,6 @@ class TransactionListTests(TestCase):
         self.assertEqual(sale.status_code, 201, sale.content)
         sale_id = sale.json()["id"]
         self.assertIsNone(sale.json()["confirm_date"])
-        exchange_no_net = self.row(
-            venue="exchange", type="sell", status="confirmed", shares=20, amount=280, fee=2, nav=14
-        )
         net = self.row(
             type="sell", status="confirmed", shares=20, amount=280, fee=None, net_proceeds="277.98"
         )
@@ -338,15 +320,6 @@ class TransactionListTests(TestCase):
             type="sell", status="confirmed", shares=20, amount=5, fee=None, net_proceeds=0
         )
         pending = self.row(type="sell", status="pending", shares=20, amount=280, fee=2, nav=14)
-        failed = self.row(
-            type="sell",
-            status="failed",
-            shares=20,
-            amount=0,
-            fee=0,
-            net_proceeds=0,
-            failed_on=date(2026, 9, 8),
-        )
         Transaction.objects.filter(type="sell").update(status="voided")
         rows = {
             r["id"]: (r["shares"], r["confirmed_shares"], r["net_proceeds"])
@@ -356,10 +329,8 @@ class TransactionListTests(TestCase):
             rows,
             {
                 sale_id: ("20.0000", None, "278.00"),
-                exchange_no_net.pk: ("20.0000", None, "278.00"),
                 net.pk: ("20.0000", "20.0000", "277.98"),
                 zero_net.pk: ("20.0000", "20.0000", "0.00"),
                 pending.pk: ("20.0000", "0.0000", None),
-                failed.pk: ("20.0000", "0.0000", "0.00"),
             },
         )

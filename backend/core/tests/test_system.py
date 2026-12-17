@@ -223,8 +223,21 @@ class ApiDocsTests(TestCase):
         self.assertIn("/api/portfolio/summary/", schema["paths"])
         self.assertEqual(set(schema["paths"]["/api/preferences/"]), {"get", "patch"})
         self.assertEqual(schema["paths"]["/api/preferences/"]["get"]["tags"], ["preferences"])
-        self.assertEqual(set(schema["paths"]["/api/portfolio/sync-status/"]), {"get"})
+        self.assertEqual(set(schema["paths"]["/api/quote-sync/status/"]), {"get"})
+        self.assertEqual(set(schema["paths"]["/api/quote-sync/"]), {"post"})
+        self.assertNotIn("/api/portfolio/sync-status/", schema["paths"])
+        self.assertNotIn("/api/portfolio/assets/sync/", schema["paths"])
         self.assertNotIn("/api/portfolio/settings/", schema["paths"])
+        for path, method, tag in (
+            ("data-management/stats", "get", "data-management"),
+            ("data-management/clear", "post", "data-management"),
+            ("analytics/performance", "get", "analytics"),
+        ):
+            route = schema["paths"][f"/api/{path}/"]
+            self.assertEqual(set(route), {method})
+            self.assertEqual(route[method]["tags"], [tag])
+        self.assertNotIn("/api/portfolio/data/stats/", schema["paths"])
+        self.assertNotIn("/api/portfolio/data/clear/", schema["paths"])
         self.assertIn("/api/snapshots/", schema["paths"])
         self.assertIn("/api/sips/", schema["paths"])
         self.assertIn("/api/sips/{id}/", schema["paths"])
@@ -266,9 +279,8 @@ class ApiDocsTests(TestCase):
             schema["paths"]["/api/market-data/fx-rates/"]["get"]["tags"], ["market-data"]
         )
         self.assertEqual(schema["paths"]["/api/portfolio/summary/"]["get"]["tags"], ["portfolio"])
-        self.assertEqual(
-            schema["paths"]["/api/portfolio/assets/sync/"]["post"]["tags"], ["portfolio"]
-        )
+        self.assertEqual(schema["paths"]["/api/quote-sync/status/"]["get"]["tags"], ["quote-sync"])
+        self.assertEqual(schema["paths"]["/api/quote-sync/"]["post"]["tags"], ["quote-sync"])
         self.assertEqual(schema["paths"]["/api/core/health/"]["get"]["tags"], ["core"])
 
     def test_schema_tag_order_puts_core_first(self) -> None:
@@ -286,7 +298,10 @@ class ApiDocsTests(TestCase):
                 "snapshots",
                 "sips",
                 "transactions",
+                "quote-sync",
                 "portfolio",
+                "data-management",
+                "analytics",
             ],
         )
 

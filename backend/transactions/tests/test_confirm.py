@@ -147,7 +147,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         plan.refresh_from_db()
         self.assertEqual(plan.status, "ended")
 
-    def test_receipt_fee_priority_legacy_input_and_zero(self) -> None:
+    def test_receipt_fee_priority_estimates_and_zero(self) -> None:
         """Gross, disclosed fees and net are independent facts; unknown never becomes zero."""
         cases: list[tuple[dict[str, Any], str, str | None]] = [
             ({"net_proceeds": "795"}, "795.00", "5.00"),
@@ -320,9 +320,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
 
     def test_unkeyed_full_net_and_receipt_amount_sort(self) -> None:
         """Full fills accept their verifiable net and split fills sort by actual gross."""
-        single = self.order(
-            "sell", shares=50, nav=8, amount=400, fee=5, status="confirmed", confirm_date=self.tue
-        )
+        single = self.order("sell", shares=50, nav=8, amount=400, fee=5)
         result = self.post(single, shares=50, nav=8, fee=5, confirm_date=self.tue, net_proceeds=395)
         self.assertEqual(result.status_code, 200)
         self.assertEqual(self.post(single, confirm_date=self.tue).json(), result.json())
@@ -330,18 +328,13 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
             self.post(single, confirm_date=self.tue, net_proceeds=394).status_code, 409
         )
         split = self.order("sell", shares=50, nav=10, amount=500, fee=10)
-        split.receipts.create(
-            result_version=split.updated_at,
-            client_request_id=uuid4(),
-            confirm_date=self.tue,
-            shares=20,
-            nav=8,
-            amount=160,
-            fee=None,
-            net_proceeds=158,
-            fx_rate=1,
-            remainder="defer",
+        posted = self.post(
+            split,
+            **self.partial(
+                split, shares=20, nav=8, fee=None, net_proceeds=158, confirm_date=self.tue
+            ),
         )
+        self.assertEqual(posted.status_code, 200, posted.content)
         url = reverse("transactions:list")
         data = self.client.get(url, {"type": "sell", "ordering": "amount"}).json()["results"]
         self.assertEqual(
@@ -426,7 +419,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         sale.refresh_from_db()
         self.assertEqual((sale.status, sale.receipts.count()), ("pending", 0))
 
-    def test_estimates_legacy_dates_and_owner_checks(self) -> None:
+    def test_estimates_application_dates_and_owner_checks(self) -> None:
         """Preview and first confirmation share product rules and require ledger ownership."""
         previous_friday = self.mon - timedelta(days=3)
         order = self.order("buy", amount=500, trade_date=previous_friday)

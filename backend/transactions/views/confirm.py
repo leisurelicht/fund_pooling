@@ -28,7 +28,7 @@ from sips.quota import release_slot
 from snapshots.ranges import recalculate_ranges
 from snapshots.serializers import SnapshotRangeSerializer
 from transactions.domain.applications import expected_confirm_date, starts_pending
-from transactions.domain.ledger import CENT, ZERO, load_ledger, proceeds
+from transactions.domain.ledger import CENT, ZERO, load_ledger
 from transactions.domain.ledger_writes import LedgerConflict, validate_share_history
 from transactions.models import (
     RedemptionCancellation,
@@ -36,7 +36,7 @@ from transactions.models import (
     Transaction,
     TransactionStatusChange,
 )
-from transactions.queries import TransactionListRowSerializer, subscription_amount
+from transactions.queries import TransactionListRowSerializer
 from transactions.views.entry import PRICE, UNIT, validate_fx
 
 PENDING, CONFIRMED = Transaction.Status.PENDING, Transaction.Status.CONFIRMED
@@ -95,12 +95,6 @@ class OutcomeSerializer(serializers.Serializer[Any]):
 
 class ReceiptSerializer(serializers.ModelSerializer[RedemptionReceipt]):
     """A single dated redemption fill in its settlement currency."""
-
-    net_proceeds = serializers.SerializerMethodField()
-
-    def get_net_proceeds(self, receipt: RedemptionReceipt) -> str:
-        """Read known fees on historical receipts that predate explicit net amounts."""
-        return f"{proceeds(receipt):.2f}"
 
     class Meta:
         """Expose the platform facts and the key identifying the accepted fill."""
@@ -225,7 +219,7 @@ def confirm_buy(order: Transaction, data: dict[str, Any], plan: SIPPlan | None) 
     effective = data.get("effective_application_date", order.effective_application_date)
     if order.status == CONFIRMED:
         prior = (
-            subscription_amount(order),
+            order.confirmed_amount,
             order.fee,
             order.shares,
             order.nav,
@@ -292,16 +286,17 @@ def existing_redemption(order: Transaction, data: dict[str, Any]) -> Response | 
     summarize_fills(as_posted, fills)
     as_posted.status = PENDING if receipt.remainder == Remainder.DEFER else CONFIRMED
     as_posted.confirm_date = receipt.confirm_date if as_posted.status == CONFIRMED else None
-    as_posted.nav = receipt.nav if len(fills) == 1 else None
     as_posted.updated_at = receipt.result_version
     return Response(ConfirmationRow(as_posted, context={"since": receipt.confirm_date}).data)
 
 
 def summarize_fills(order: Transaction, fills: list[RedemptionReceipt]) -> None:
-    """Project receipt totals onto the parent, including older rows with only a gross and fee."""
+    """Project totals and a shared execution NAV onto the application when posting or retrying."""
+    prices = {r.nav for r in fills}
+    order.nav = next(iter(prices)) if len(prices) == 1 else None
     money = serializers.DecimalField(18, 2, min_value=ZERO)
     order.amount = money.run_validation(sum((r.amount for r in fills), ZERO))
-    order.net_proceeds = money.run_validation(sum((proceeds(r) for r in fills), ZERO))
+    order.net_proceeds = money.run_validation(sum((r.net_proceeds for r in fills), ZERO))
     fees = [r.fee for r in fills if r.fee is not None]
     order.fee = (
         serializers.DecimalField(12, 2).run_validation(sum(fees, ZERO))
@@ -390,7 +385,6 @@ def add_fill(
     )
     summarize_fills(order, [*fills, fill])
     order.effective_application_date = effective
-    order.nav = nav if not fills else None
     if not fills and not partial:
         order.fx_rate = conversion["fx_rate"]
     order.status = PENDING if action == Remainder.DEFER else CONFIRMED
@@ -409,13 +403,14 @@ def unkeyed_full_retry(
         data["outcome"] == "confirmed"
         and "client_request_id" not in data
         and not data.get("remainder_action")
-        and not (fills and fills[0].remainder != Remainder.COMPLETE)
+        and len(fills) == 1
+        and fills[0].remainder == Remainder.COMPLETE
     ):
         facts = {
             "shares": order.shares,
             "nav": order.nav,
             "fee": order.fee,
-            "net_proceeds": proceeds(order),
+            "net_proceeds": order.net_proceeds,
             "fx_rate": order.fx_rate,
             "effective_application_date": order.effective_application_date,
         }

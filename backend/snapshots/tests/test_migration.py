@@ -9,8 +9,8 @@ from django.test import TransactionTestCase
 
 from channels.models import UserChannel
 from market_data.models import Asset
-from portfolio.models import QuoteSyncState
 from preferences.models import UserPreferences
+from quote_sync.models import QuoteSyncState
 from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
 from snapshots.settlement import settle_day
 from transactions.models import Transaction

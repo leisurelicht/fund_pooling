@@ -46,7 +46,7 @@ class SIPPlanListTests(TestCase):
         return SIPPlan.objects.create(**(base | fields))
 
     def order(self, plan: SIPPlan, day: date, status: str, **fields: Any) -> Transaction:
-        """按实际扣款日准备场外定投，并允许构造旧流水。"""
+        """按实际扣款和确认结果准备场外定投。"""
         base = dict(
             user=plan.user,
             asset=plan.asset,
@@ -60,7 +60,11 @@ class SIPPlanListTests(TestCase):
             amount=500,
             shares=10 if status == "confirmed" else None,
         )
-        return Transaction.objects.create(**(base | fields))
+        values = base | fields
+        if status == "confirmed":
+            values.setdefault("confirm_date", day)
+            values.setdefault("confirmed_amount", values["amount"])
+        return Transaction.objects.create(**values)
 
     def rows(self, today: str, **query: Any) -> list[dict[str, Any]]:
         """在指定账本日期查询，当日的预计确认仍在正常等待期内。"""
@@ -169,7 +173,8 @@ class SIPPlanListTests(TestCase):
         order = self.order(target, target.start_date, "confirmed")
         self.change(target, "active", "2026-11-30", 400)
         order.status = "pending"
-        order.save(update_fields=["status"])
+        order.confirm_date, order.confirmed_amount, order.shares = None, None, None
+        order.save()
         self.assertIsNone(self.change(target, "active", "2026-11-30")["next_deduction_date"])
         dated = self.plan(status="paused", end_type="by_date", end_date=date(2026, 11, 30))
         self.change(dated, "active", "2026-12-01", 400)
@@ -315,8 +320,8 @@ class SIPPlanListTests(TestCase):
                 self.client.get(self.url, {"channel_id": archive.pk}).json()["due_plan_count"], 1
             )
 
-    def test_partial_legacy_over_target_and_failed_voided_deduplication(self) -> None:
-        """部分确认计含费确认原币，历史回退实付；失败及作废释放名额但不在原日重扣。"""
+    def test_partial_and_full_over_target_and_failed_voided_deduplication(self) -> None:
+        """全额和部分确认均计含费确认原币；失败及作废释放名额但不在原日重扣。"""
         self.asset.currency = "USD"
         self.asset.save()
         plan = self.plan(end_type="by_count", end_count=3)
@@ -335,8 +340,8 @@ class SIPPlanListTests(TestCase):
         for state in ["voided", "failed"]:
             Transaction.objects.filter(pk=last.pk).update(
                 status=state,
-                confirmed_amount=0,
-                failed_on=last.trade_date,
+                confirmed_amount=0 if state == "failed" else None,
+                failed_on=last.trade_date if state == "failed" else None,
             )
             row = self.rows("2026-11-30")[0]
             self.assertEqual((row["pending_count"], row["next_deduction_date"]), (0, "2026-12-07"))
@@ -577,12 +582,18 @@ class SIPPlanListTests(TestCase):
         edited.save()
         self.assertIsNone(self.rows("2026-11-30")[0]["last_skip_reason"])
 
-    def test_restored_legacy_order_occupies_one_slot(self) -> None:
-        """仅留恢复记录的旧扣款在恢复后只占一期。"""
+    def test_restored_order_occupies_one_slot(self) -> None:
+        """扣款作废后恢复，原期次只占一个名额。"""
         self.asset.market = "US"
         self.asset.save()
         plan = self.plan(deduction_day=4, on_non_trading="skip", end_type="by_count", end_count=2)
         old = self.order(plan, date(2026, 11, 19), "pending")
+        void = TransactionStatusChange.objects.create(
+            transaction=old, previous_status="pending", new_status="voided"
+        )
+        TransactionStatusChange.objects.filter(pk=void.pk).update(
+            occurred_at=datetime(2026, 11, 20, 8, tzinfo=UTC)
+        )
         restore = TransactionStatusChange.objects.create(
             transaction=old, previous_status="voided", new_status="pending"
         )

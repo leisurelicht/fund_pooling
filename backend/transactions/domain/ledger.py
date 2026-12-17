@@ -15,14 +15,6 @@ ZERO = Decimal("0")
 CENT = Decimal("0.01")
 
 
-def proceeds(fill: Transaction | RedemptionReceipt) -> Decimal:
-    """Prefer the platform's net amount, including explicit zero and rounding differences."""
-    if fill.net_proceeds is not None:
-        return fill.net_proceeds
-    assert fill.amount is not None and fill.fee is not None
-    return fill.amount - fill.fee
-
-
 @dataclass(frozen=True)
 class Settlement:
     """A position change on its effective date. A redemption amount is already net."""
@@ -37,18 +29,12 @@ class Settlement:
 
     @property
     def share_change(self) -> Decimal:
-        """Signed settled units, including historical out-legs recorded with either sign."""
-        if self.order.type in (Transaction.Type.SELL, Transaction.Type.TRANSFER_OUT):
-            return -abs(self.shares)
-        if self.order.type in (
-            Transaction.Type.OPENING_BALANCE,
-            Transaction.Type.BUY,
-            Transaction.Type.TRANSFER_IN,
-            Transaction.Type.REINVEST_DIVIDEND,
-            Transaction.Type.SHARE_ADJUSTMENT,
-        ):
-            return self.shares
-        return ZERO
+        """Transfers and adjustments already store signed units. Sales store units sold."""
+        if self.order.type == Transaction.Type.SELL:
+            return -self.shares
+        if self.order.type == Transaction.Type.CASH_DIVIDEND:
+            return ZERO
+        return self.shares
 
 
 @dataclass
@@ -81,76 +67,71 @@ class Ledger:
         paid = tx.amount * tx.fx_rate
         if tx.trade_date <= self.day:
             self.cash(tx.trade_date, paid)
-        effective = (
-            tx.confirm_date
-            if tx.venue == Transaction.Venue.OTC and tx.confirm_date
-            else tx.trade_date
-        )
         if tx.status == Transaction.Status.FAILED:
-            if tx.failed_on is not None and tx.failed_on <= self.day:
+            assert tx.failed_on is not None
+            if tx.failed_on <= self.day:
                 self.cash(tx.failed_on, -paid)
                 return
-        elif tx.status == Transaction.Status.CONFIRMED and effective <= self.day:
-            confirmed = tx.confirmed_amount if tx.confirmed_amount is not None else tx.amount
-            self.cash(effective, -(tx.amount - confirmed) * tx.fx_rate)
-            self.settlements.append(
-                Settlement(
-                    tx, effective, tx.created_at, tx.shares or ZERO, confirmed, tx.fx_rate, tx.fee
+        elif tx.status == Transaction.Status.CONFIRMED:
+            otc = tx.venue == Transaction.Venue.OTC
+            effective = tx.confirm_date if otc else tx.trade_date
+            confirmed = tx.confirmed_amount if otc else tx.amount
+            assert effective is not None and confirmed is not None and tx.shares is not None
+            if effective <= self.day:
+                self.cash(effective, -(tx.amount - confirmed) * tx.fx_rate)
+                self.settlements.append(
+                    Settlement(
+                        tx, effective, tx.created_at, tx.shares, confirmed, tx.fx_rate, tx.fee
+                    )
                 )
-            )
-            return
+                return
         if tx.trade_date <= self.day:
             self.in_transit += paid
 
     def sell(self, tx: Transaction, fill: Transaction | RedemptionReceipt, day: date) -> None:
         """Book the platform's net redemption once per effective receipt."""
-        net = proceeds(fill)
+        net = fill.net_proceeds
+        assert net is not None and fill.shares is not None
         self.cash(day, -net * fill.fx_rate)
         self.settlements.append(
-            Settlement(tx, day, fill.created_at, fill.shares or ZERO, net, fill.fx_rate, fill.fee)
+            Settlement(tx, day, fill.created_at, fill.shares, net, fill.fx_rate, fill.fee)
         )
 
     def redemption(self, tx: Transaction) -> None:
         """Replay confirmations and reserve only the shares still awaiting a platform result."""
-        remaining = tx.shares or ZERO
+        if tx.venue == Transaction.Venue.EXCHANGE:
+            if tx.status == Transaction.Status.CONFIRMED:
+                self.sell(tx, tx, tx.trade_date)
+            return
+
+        assert tx.shares is not None
+        remaining = tx.shares
 
         def reserve(day: date, booked: datetime, change: Decimal) -> None:
-            if tx.venue == Transaction.Venue.OTC and change:
-                self.reservations.append((day, booked, tx, change))
-                self.reserved_shares[(tx.asset_id, tx.channel_id, tx.venue)] += change
+            self.reservations.append((day, booked, tx, change))
+            self.reserved_shares[(tx.asset_id, tx.channel_id, tx.venue)] += change
 
         reserve(tx.share_history_start, tx.created_at, remaining)
-        receipts = list(tx.receipts.all())
         if tx.status == Transaction.Status.FAILED:
-            if tx.failed_on is not None and tx.failed_on <= self.day:
+            assert tx.failed_on is not None
+            if tx.failed_on <= self.day:
                 reserve(tx.failed_on, tx.created_at, -remaining)
-        elif receipts:
-            for receipt in receipts:
-                if receipt.confirm_date <= self.day:
-                    self.sell(tx, receipt, receipt.confirm_date)
-                    released = (
-                        receipt.shares
-                        if receipt.remainder == RedemptionReceipt.Remainder.DEFER
-                        else remaining
-                    )
-                    reserve(receipt.confirm_date, receipt.created_at, -released)
-                    remaining -= released
-            cancellation = getattr(tx, "remainder_cancellation", None)
-            if cancellation and cancellation.cancelled_on <= self.day:
-                reserve(
-                    cancellation.cancelled_on,
-                    cancellation.created_at,
-                    -cancellation.released_shares,
+            return
+        for receipt in tx.receipts.all():
+            if receipt.confirm_date <= self.day:
+                self.sell(tx, receipt, receipt.confirm_date)
+                released = (
+                    receipt.shares
+                    if receipt.remainder == RedemptionReceipt.Remainder.DEFER
+                    else remaining
                 )
-        elif tx.status == Transaction.Status.CONFIRMED:
-            effective = (
-                tx.confirm_date
-                if tx.venue == Transaction.Venue.OTC and tx.confirm_date
-                else tx.trade_date
+                reserve(receipt.confirm_date, receipt.created_at, -released)
+                remaining -= released
+        cancellation = getattr(tx, "remainder_cancellation", None)
+        if cancellation and cancellation.cancelled_on <= self.day:
+            reserve(
+                cancellation.cancelled_on, cancellation.created_at, -cancellation.released_shares
             )
-            if effective <= self.day:
-                self.sell(tx, tx, effective)
-                reserve(effective, tx.created_at, -remaining)
 
     def record(self, tx: Transaction) -> None:
         """Apply a transaction, using child receipts in place of the parent settlement."""

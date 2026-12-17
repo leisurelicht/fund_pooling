@@ -9,7 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from django.contrib.auth.models import User
-from django.db import connection, connections, transaction
+from django.db import IntegrityError, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -45,6 +45,84 @@ class TransactionEntryTests(TestCase):
         )
         data.update(fields)
         return self.client.post(self.url, data, content_type="application/json")
+
+    def test_database_requires_actual_settlement_values(self) -> None:
+        """Direct writes may not invent subscriptions or leave a settled sale without net cash."""
+        confirmed = dict(
+            user=self.user,
+            asset=self.asset,
+            channel=self.channel,
+            venue="otc",
+            type="buy",
+            status="confirmed",
+            shares=10,
+            trade_date=self.day,
+            amount=100,
+            confirm_date=self.day,
+            confirmed_amount=100,
+        )
+        invalid_results: list[dict[str, Any]] = [
+            dict(confirmed_amount=None),
+            dict(confirmed_amount=0),
+            dict(confirmed_amount=101),
+            dict(confirm_date=None),
+            dict(venue="exchange"),
+            dict(status="pending"),
+            dict(status="pending", confirm_date=None),
+            dict(type="sell", fee=0, confirmed_amount=None),
+            dict(type="sell", venue="exchange", fee=1, confirmed_amount=None, confirm_date=None),
+        ]
+        for invalid in invalid_results:
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(IntegrityError),
+                transaction.atomic(),
+            ):
+                Transaction.objects.create(**(confirmed | invalid))
+
+    def test_otc_redemption_must_have_matching_receipts(self) -> None:
+        """Neither side of a fill can be removed or changed in isolation."""
+        self.post("opening_balance", amount=100, shares=10)
+        sale_id = self.post("sell", shares=5).json()["id"]
+        sale = Transaction.objects.filter(pk=sale_id)
+
+        def check_receipts() -> None:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET CONSTRAINTS redemption_matches_receipts, "
+                    "receipt_matches_redemption IMMEDIATE"
+                )
+
+        with self.assertRaisesMessage(IntegrityError, "execution receipts"), transaction.atomic():
+            sale.update(
+                status="confirmed", confirm_date=self.day, amount=50, fee=1, net_proceeds=49
+            )
+            check_receipts()
+        response = self.client.post(
+            reverse("transactions:confirm", args=[sale_id]),
+            {"confirm_date": self.day, "nav": 10, "fee": 1},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        receipts = sale.get().receipts
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            receipts.update(net_proceeds=None)
+        with self.assertRaisesMessage(IntegrityError, "execution receipts"), transaction.atomic():
+            receipts.all().delete()
+            check_receipts()
+        with self.assertRaisesMessage(IntegrityError, "execution receipts"), transaction.atomic():
+            receipts.update(amount=51)
+            check_receipts()
+        for field in ("amount", "net_proceeds", "fee", "nav"):
+            with (
+                self.subTest(field=field),
+                self.assertRaisesMessage(IntegrityError, "execution receipts"),
+                transaction.atomic(),
+            ):
+                sale.update(**{field: 100})
+                check_receipts()
+        check_receipts()
+        self.assertEqual(receipts.get().net_proceeds, 49)
 
     def test_opening_buy_sell_exchange_and_idempotency(self) -> None:
         """Currency conversion and round trips preserve paid costs and net sale proceeds."""

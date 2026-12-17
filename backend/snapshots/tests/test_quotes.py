@@ -43,6 +43,8 @@ class SnapshotQuoteTests(TestCase):
             status="confirmed",
             venue="otc",
             trade_date=self.friday,
+            confirm_date=self.friday,
+            confirmed_amount=1000,
             amount=1000,
             shares=100,
         )
@@ -76,7 +78,7 @@ class SnapshotQuoteTests(TestCase):
                 (snap.missing_price, snap.total_market_value),
                 (int(missing), 0 if missing else 1000),
             )
-            with patch("portfolio.views.overview.timezone.localdate", return_value=day):
+            with patch("django.utils.timezone.localdate", return_value=day):
                 summary = self.client.get(reverse("portfolio:summary")).json()
                 detail = self.client.get(
                     reverse("portfolio:asset-detail", args=[self.asset.code])
@@ -256,7 +258,7 @@ class SnapshotQuoteTests(TestCase):
 
     def test_calendar_fallback(self) -> None:
         """The API explicitly reports weekday fallback when Chinese holiday data expires."""
-        with patch("portfolio.views.overview.timezone.localdate", return_value=date(2099, 1, 5)):
+        with patch("django.utils.timezone.localdate", return_value=date(2099, 1, 5)):
             self.assertIs(
                 self.client.get(reverse("portfolio:summary")).json()["calendar_expired"], True
             )
@@ -427,6 +429,8 @@ class SnapshotQuoteTests(TestCase):
             asset=foreign,
             channel=channel,
             trade_date=self.friday,
+            confirm_date=self.friday,
+            confirmed_amount=1000,
             type="buy",
             status="confirmed",
             venue="otc",
@@ -505,7 +509,7 @@ class SnapshotQuoteTests(TestCase):
 
     def check_extreme_percent(self, *, positive: bool, backfill: bool, boundary: bool) -> None:
         """Persist and read percent returns on a tiny base with a much larger cash movement."""
-        Transaction.objects.filter(user=self.user).update(amount=1, shares=1)
+        Transaction.objects.filter(user=self.user).update(amount=1, confirmed_amount=1, shares=1)
         base = Decimal("0.01") if boundary else Decimal(1)
         amount = Decimal("999999999999.99") if boundary else Decimal(10000)
         store_quotes(
@@ -524,7 +528,15 @@ class SnapshotQuoteTests(TestCase):
             user=self.user, channel=channel, venue="otc", status="confirmed", trade_date=self.monday
         )
         payment = Decimal("0.01") if boundary and positive else amount
-        Transaction.objects.create(**order, asset=fund, type="buy", amount=payment, shares=units)
+        Transaction.objects.create(
+            **order,
+            asset=fund,
+            type="buy",
+            amount=payment,
+            shares=units,
+            confirm_date=self.monday,
+            confirmed_amount=payment,
+        )
         if boundary and positive:
             Transaction.objects.create(
                 **order, asset=self.asset, type="cash_dividend", amount=amount + payment, shares=0
@@ -543,7 +555,7 @@ class SnapshotQuoteTests(TestCase):
         self.assertEqual((snap.daily_gain, snap.daily_gain_pct), (gain, expected))
         rows = self.client.get(reverse("snapshots:list"), {"from": str(self.monday)}).json()
         self.assertEqual(rows[0]["daily_gain_pct"], str(expected))
-        with patch("portfolio.views.overview.timezone.localdate", return_value=self.monday):
+        with patch("django.utils.timezone.localdate", return_value=self.monday):
             self.assertEqual(
                 self.client.get(reverse("portfolio:summary")).json()["daily_gain_pct"],
                 str(expected),
@@ -577,7 +589,7 @@ class SnapshotQuoteTests(TestCase):
             settle_day(self.user, d)
         self.assertEqual(self.snap(self.tuesday).daily_gain, 20)
         url = reverse("portfolio:summary")
-        with patch("portfolio.views.overview.timezone.localdate", return_value=self.wednesday):
+        with patch("django.utils.timezone.localdate", return_value=self.wednesday):
             summary = self.client.get(url).json()
             self.assertEqual(summary["price_missing"], 1)
             self.assertIsNone(summary["daily_gain"])
