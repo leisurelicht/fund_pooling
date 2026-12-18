@@ -19,7 +19,7 @@ from transactions.models import Transaction
 
 
 class ManualPriceSettlementTests(TestCase):
-    """Revise only still-dependent holdings, using frozen settlement quantities."""
+    """Verify provisional repairs using frozen quantities before queued replays run."""
 
     friday = date(2026, 11, 20)
     monday = date(2026, 11, 23)

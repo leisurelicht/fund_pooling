@@ -456,7 +456,7 @@ class ScheduledDeductionTests(ConfirmationBook, TransactionTestCase):
         requested = Event()
 
         def observe(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
-            if "FOR UPDATE" in sql and '"auth_user"' in sql:
+            if "FOR NO KEY UPDATE" in sql and '"auth_user"' in sql:
                 requested.set()
             return execute(sql, *args)
 

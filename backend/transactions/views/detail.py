@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.api import EXPECTED_USER_HEADER, current_user
+from core.db import consistent_read
 from transactions.models import Transaction
 from transactions.serializers.detail import TransactionDetail
 from transactions.serializers.entry import TradeFields
@@ -35,6 +36,7 @@ class TransactionDetailView(APIView):
     """Apply edits and deletions to the same owned row used for receipt and history detail."""
 
     @extend_schema(responses=TransactionDetail)
+    @consistent_read()
     def get(self, request: Request, pk: int) -> Response:
         """Show the original entry, current outcomes, counterpart and correction history."""
         order = get_object_or_404(Transaction, pk=pk, user=request.user)

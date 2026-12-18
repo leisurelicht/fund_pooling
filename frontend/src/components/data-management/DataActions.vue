@@ -130,7 +130,7 @@ async function submit() {
     <p v-if="exportError" role="alert">{{ exportError }}</p>
     <div class="actions">
       <button type="button" class="ghost-button" @click="$emit('recalculate')">重算快照</button>
-      <span>交易变更后会自动重算快照。系统还会定期检查并补齐漏掉的日结。可在这里重试失败的日期或另选区间重算。</span>
+      <span>交易变更、行情修正或删除后会自动重算受影响的快照和收益。系统会定期补齐漏掉的日结。可在这里重试失败的日期或另选区间重算。</span>
     </div>
     <div class="actions">
       <button type="button" class="ghost-button danger" :disabled="exporting || sourcePending" @click="openClear">清空所有数据</button>

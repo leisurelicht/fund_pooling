@@ -9,7 +9,8 @@ const records = {
   transaction_status_changes: '交易状态记录', sip_reconciliations: '定投核对记录',
   sip_slot_occupancies: '定投期次占用', sip_schedule_windows: '定投排期记录',
   sip_missing_rates: '定投缺汇率记录', snapshot_price_dependencies: '快照价格依赖',
-  snapshot_fx_dependencies: '快照汇率依赖', snapshot_rebuilds: '未完成的快照重算任务',
+  snapshot_fx_dependencies: '快照汇率依赖', snapshot_quote_uses: '历史行情引用',
+  snapshot_rebuilds: '未完成的快照重算任务',
 } as const
 </script>
 

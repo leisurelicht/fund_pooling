@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.api import EXPECTED_USER_HEADER, current_user
+from core.db import consistent_read
 from quote_sync.models import QuoteSyncState
 from quote_sync.serializers import QuoteSyncResultSerializer, QuoteSyncStateSerializer
 from quote_sync.services import sync_quotes
@@ -15,6 +16,7 @@ class QuoteSyncStatusView(APIView):
     """查询本人的同步结果，不触发同步或创建记录。"""
 
     @extend_schema(parameters=[EXPECTED_USER_HEADER], responses=QuoteSyncStateSerializer)
+    @consistent_read()
     def get(self, request: Request) -> Response:
         """从未同步时返回空时间和空列表。"""
         user = current_user(request)

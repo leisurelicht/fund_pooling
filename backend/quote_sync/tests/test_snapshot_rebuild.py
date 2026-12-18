@@ -335,10 +335,12 @@ class SnapshotQuoteTests(TransactionTestCase):
         self.assertEqual(detect_snapshot_gaps(), 1)
         write = settlement._write_snapshot
 
-        def fail(user: User, day: date, prev: DailySnapshot | None) -> tuple[DailySnapshot, bool]:
+        def fail(
+            user: User, day: date, prev: DailySnapshot | None, *, reprice_only: bool = False
+        ) -> tuple[DailySnapshot, bool]:
             if day == self.tue:
                 raise DataError
-            return write(user, day, prev)
+            return write(user, day, prev, reprice_only=reprice_only)
 
         self.prices.return_value = {self.mon: Decimal(11)}
         with patch.object(settlement, "_write_snapshot", fail):

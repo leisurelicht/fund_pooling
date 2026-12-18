@@ -7,7 +7,9 @@ from django.contrib.auth.models import Permission, User
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
+from django.utils import timezone
 
 from channels.models import UserChannel
 from market_data.models import Asset, AssetPrice
@@ -56,6 +58,31 @@ class QuoteSyncSchemaTests(TestCase):
 
 class QuoteSyncMigrationTests(TransactionTestCase):
     """卸载行情同步不会级联回退行情、定投、交易或快照。"""
+
+    def test_revision_starts_at_zero_and_preserves_previous_publication(self) -> None:
+        """给已有同步记录加版本号时保留原主键、失败明细和两个来源的时间。"""
+        owner = User.objects.create_user("previous", email="previous@example.test")
+        self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
+        previous = ("quote_sync", "0001_initial")
+        executor = MigrationExecutor(connection)
+        executor.migrate([previous])
+        state_model = executor.loader.project_state([previous]).apps.get_model(
+            "quote_sync", "QuoteSyncState"
+        )
+        failures = [{"code": "ABC", "kind": "nav", "date": "2026-11-30", "reason": "未披露"}]
+        old = state_model.objects.create(
+            user_id=owner.pk,
+            price_synced_at=timezone.now(),
+            fx_synced_at=timezone.now(),
+            last_sync_failures=failures,
+        )
+        call_command("migrate", "quote_sync", interactive=False, verbosity=0)
+        state = QuoteSyncState.objects.get(pk=old.pk)
+        self.assertEqual((state.user_id, state.revision), (owner.pk, 0))
+        self.assertEqual(state.last_sync_failures, failures)
+        self.assertEqual(state.price_synced_at, old.price_synced_at)
+        self.assertEqual(state.fx_synced_at, old.fx_synced_at)
+        self.assertEqual(state.updated_at, old.updated_at)
 
     def test_reinstall_only_resets_sync_status(self) -> None:
         """重装后保留偏好、持仓的真实来源和已结算的快照。"""

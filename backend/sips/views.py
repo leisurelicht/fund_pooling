@@ -19,6 +19,7 @@ from core.api import (
     StandardPagination,
     current_user,
 )
+from core.db import consistent_read
 from market_data.calendar import SHANGHAI, is_trading_day
 from sips.models import SIPCreateRequest, SIPPlan
 from sips.queries import PlanRow, plan_row, plan_rows
@@ -152,6 +153,7 @@ class SIPPlanListView(generics.ListAPIView[Any]):
     serializer_class = SIPPlanSerializer
     pagination_class = SIPPlanPagination
 
+    @consistent_read()
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Paginate only after the complete set has been sorted by its scheduled dates."""
         today = timezone.localdate(timezone=SHANGHAI)

@@ -243,6 +243,7 @@ def _value_balances(
     else:
         for mark in market.marks.values():
             mark["price_days"] = []
+            mark.pop("awaiting_release", None)
             mark["needs_fx"] = False
     for exposure in totals.valuation_marks:
         totals.valuation_gaps.add_mark(exposure, day)

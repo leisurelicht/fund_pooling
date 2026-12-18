@@ -38,12 +38,14 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
 from django.utils import timezone
 
+from accounts.locks import lock_users
 from channels.models import Channel, UserChannel
 from channels.services import promote_default
 from core.idempotency import fingerprint
 from market_data.models import Asset, AssetPrice
-from market_data.services.quotes import lock_market_data, store_quotes
+from market_data.services.quotes import QuoteBatch, lock_market_data, store_quotes
 from snapshots.models import DailySnapshot
+from snapshots.quote_uses import affected_closes
 from snapshots.settlement import settle_day
 from transactions.domain.ledger_writes import notify_ledger_change
 from transactions.models import RedemptionReceipt, Transaction
@@ -163,38 +165,24 @@ class Command(BaseCommand):
         self.reset: bool = options["reset"]
         self.changed_dates: list[dt.date] = []
 
-        # Quote writers acquire the market lock before any account rows.
+        # The demo transaction also inserts shared prices. Acquire its own book
+        # and every affected holder in one order, just like a bulk admin edit.
         lock_market_data(writing=True)
         user_model = get_user_model()
         try:
-            self.user = user_model.objects.select_for_update().get(username=username)
-        except user_model.DoesNotExist as exc:
+            owner = user_model.objects.only("pk").get(username=username)
+            assets, prices = self._demo_quotes()
+            affected = affected_closes(QuoteBatch(prices=tuple(prices)))
+            users = lock_users({owner.pk, *affected})
+            self.user = next(u for u in users if u.pk == owner.pk and u.username == username)
+        except (user_model.DoesNotExist, StopIteration) as exc:
             raise CommandError(f"账号 {username!r} 不存在") from exc
 
         channels: list[UserChannel] = []
-        prices: list[AssetPrice] = []
-
         for fund in DEMO_FUNDS:
             channel = self._ensure_channel(fund.channel_name)
             channels.append(channel)
-            asset, _ = Asset.objects.get_or_create(
-                code=fund.code, defaults={"name": fund.name, "type": Asset.Type.QDII}
-            )
-            if asset.currency != Asset.Currency.CNY:
-                raise CommandError(f"{fund.code} 不是人民币资产，演示数据未写入")
-            if not AssetPrice.objects.filter(
-                asset=asset, date=fund.nav_date, kind=AssetPrice.Kind.NAV
-            ).exists():
-                prices.append(
-                    AssetPrice(
-                        asset=asset,
-                        date=fund.nav_date,
-                        kind=AssetPrice.Kind.NAV,
-                        price=fund.nav,
-                        source=AssetPrice.Source.MANUAL,
-                    )
-                )
-            self._seed_fund(asset, channel, fund)
+            self._seed_fund(assets[fund.code], channel, fund)
             pending = sum(fund.pending_amounts, Decimal("0.00"))
             self.stdout.write(
                 f"  {fund.code} {fund.name}  {fund.shares} 份 @ {fund.nav}（{fund.nav_date}）  "
@@ -209,9 +197,7 @@ class Command(BaseCommand):
             settle_day(self.user, today, force=True)
             self.stdout.write(f"  已结算 {today} 的快照")
         else:
-            self.stdout.write(
-                self.style.WARNING(f"已存在 {today} 的快照，交易变动后将自动重算")
-            )
+            self.stdout.write(self.style.WARNING(f"已存在 {today} 的快照，交易变动后将自动重算"))
 
         names = "、".join(dict.fromkeys(c.display_name for c in channels))
         self.stdout.write(
@@ -221,6 +207,32 @@ class Command(BaseCommand):
         )
 
     # -- 各实体写入 --------------------------------------------------------
+
+    @staticmethod
+    def _demo_quotes() -> tuple[dict[str, Asset], list[AssetPrice]]:
+        """只为缺失的演示净值准备写入，已有的共享行情保持原值。"""
+        assets = {}
+        prices = []
+        for fund in DEMO_FUNDS:
+            asset, _ = Asset.objects.get_or_create(
+                code=fund.code, defaults={"name": fund.name, "type": Asset.Type.QDII}
+            )
+            if asset.currency != Asset.Currency.CNY:
+                raise CommandError(f"{fund.code} 不是人民币资产，演示数据未写入")
+            assets[fund.code] = asset
+            if not AssetPrice.objects.filter(
+                asset=asset, date=fund.nav_date, kind=AssetPrice.Kind.NAV
+            ).exists():
+                prices.append(
+                    AssetPrice(
+                        asset=asset,
+                        date=fund.nav_date,
+                        kind=AssetPrice.Kind.NAV,
+                        price=fund.nav,
+                        source=AssetPrice.Source.MANUAL,
+                    )
+                )
+        return assets, prices
 
     def _ensure_channel(self, name: str) -> UserChannel:
         """优先复用同一预置平台的个人配置，保留之前已写入的演示渠道。"""

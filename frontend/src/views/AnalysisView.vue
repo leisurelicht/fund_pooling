@@ -69,7 +69,7 @@ function choose(value: PerformanceRange) {
           </tbody>
         </table>
       </section>
-      <p class="footnote">每天上海时间 23:50 日结。交易变更后会自动重算快照，漏掉的日结也会定期补齐。补算时如缺少净值或汇率，系统会立即从已开启的数据源获取，补齐后自动更新收益。</p>
+      <p class="footnote">每天上海时间 23:50 日结。交易变更、行情修正或删除后，系统会自动重算受影响的快照和收益，并定期补齐漏掉的日结。缺少价格或汇率时，会尝试从已开启的数据源补齐。</p>
     </template>
   </div>
 </template>

@@ -110,7 +110,7 @@ class SnapshotQuoteTests(TestCase):
             settle_day(self.user, d)
         other = User.objects.create_user("other", email="other@example.test")
         settle_day(other, self.monday)
-        # A subsequently edited complete quote is not itself a reason to rewrite a frozen day.
+        # Complete valuations wait for the worker. Only provisional marks change synchronously.
         store_quotes(prices=[self.price(thursday, 99, source="manual")])
         before = DailySnapshot.objects.get(user=other).total_market_value
         quotes = [self.price(self.tuesday, 12), self.price(self.monday, 11, source="manual")]

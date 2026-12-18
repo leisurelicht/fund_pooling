@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 import { ApiError } from '@/api/client'
 import { createAssetPrice, deleteAssetPrice, fetchAssetPriceList, fetchAssetPrices } from '@/api/marketData'
-import { snapshotRevision } from '@/composables/useSnapshotRebuild'
+import { snapshotRevision, trackQuoteWrite } from '@/composables/useSnapshotRebuild'
 import type { AssetPrice, ChartPriceKind, PricePoint } from '@/types/marketData'
 import type { AssetDetail } from '@/types/portfolio'
 import { shanghaiDate } from '@/utils/date'
@@ -99,8 +99,9 @@ export function useAssetPriceList(asset: () => AssetDetail) {
   async function write(input: Omit<AssetPrice, 'source'>, remove: boolean) {
     const code = asset().code
     try {
-      if (remove) await deleteAssetPrice(code, input)
-      else await createAssetPrice(code, input)
+      const request = remove ? deleteAssetPrice(code, input) : createAssetPrice(code, input)
+      if (input.kind === 'iopv') await request
+      else await trackQuoteWrite<AssetPrice | void>(request)
     } catch (e) {
       if (e instanceof ApiError && e.status < 500) {
         if (e.status === 404 || e.status === 409) changedPrice.value = { code }

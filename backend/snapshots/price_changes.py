@@ -10,7 +10,7 @@ from django.db.models import Q
 from market_data.calendar import Calendar
 from market_data.models import AssetPrice, AssetRule, FxRate
 from market_data.services.disclosure import MAX_MISSED, disclosure_gaps
-from portfolio.domain.valuation import OpeningMark, settlement_cutoff
+from portfolio.domain.valuation import OpeningMark, needs_fx, settlement_cutoff
 from snapshots.models import DailySnapshot, SnapshotFxDependency, SnapshotPriceDependency
 
 
@@ -24,7 +24,7 @@ class PriceChange:
     """
 
     quote: AssetPrice
-    _marks: dict[date, tuple[str | None, list[str]]] = field(default_factory=dict, init=False)
+    _marks: dict[date, tuple[str | None, list[str], bool]] = field(default_factory=dict, init=False)
 
     @cached_property
     def _next_date(self) -> date | None:
@@ -57,7 +57,7 @@ class PriceChange:
             and (self._next_date is None or day < self._next_date)
         )
 
-    def _selection(self, day: date) -> tuple[str | None, list[str]]:
+    def _selection(self, day: date) -> tuple[str | None, list[str], bool]:
         if day not in self._marks:
             kind = self.quote.kind
             calendar = Calendar.at(settlement_cutoff(day), nav_deadline=kind == AssetPrice.Kind.NAV)
@@ -68,18 +68,24 @@ class PriceChange:
             self._marks[day] = (
                 str(price.price) if price else None,
                 sorted(str(d) for _, _, d in gaps),
+                len(gaps) > missed,
             )
         return self._marks[day]
 
     def revise(self, day: date, mark: OpeningMark) -> None:
         """Apply the new selection to the original units, costs and currency."""
         if self.covers(day, mark):
-            mark["price"], mark["price_days"] = self._selection(day)
+            mark["price"], mark["price_days"], awaiting = self._selection(day)
+            if awaiting:
+                mark["awaiting_release"] = True
+            else:
+                mark.pop("awaiting_release", None)
 
     def _changes(self, day: date, mark: OpeningMark) -> bool:
         return self.covers(day, mark) and self._selection(day) != (
             mark["price"],
             mark["price_days"],
+            mark.get("awaiting_release", False),
         )
 
     def collect(self, affected: dict[tuple[int, date], bool]) -> None:
@@ -145,7 +151,7 @@ class FxChange:
             rate = self._replacement
             mark["rate"] = str(rate.rate) if rate else None
             mark["rate_date"] = str(rate.date) if rate else None
-            mark["needs_fx"] = rate is None or rate.date < day
+            mark["needs_fx"] = needs_fx(mark["currency"], day, rate.date if rate else None)
 
     def _changes(self, day: date, mark: OpeningMark) -> bool:
         candidate = mark.copy()

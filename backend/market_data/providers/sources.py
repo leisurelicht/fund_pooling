@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import certifi
 
-from market_data.calendar import ONE_DAY, SATURDAY, SHANGHAI, easter_sunday
+from market_data.calendar import ONE_DAY, SHANGHAI, ecb_reference_day
 from market_data.models import Asset, AssetPrice
 
 NAV_PROVIDER = "eastmoney_unit_nav"
@@ -125,19 +125,6 @@ def fund_prices(asset: Asset, kind: str, days: set[date]) -> dict[date, Decimal]
         raise
     except (ValueError, TypeError, IndexError, KeyError, OverflowError, AttributeError) as exc:
         raise QuoteSourceError("基金源返回的行情格式无效") from exc
-
-
-def ecb_reference_day(day: date) -> date:
-    """Latest TARGET publication day on or before the specified calendar date."""
-    while True:
-        easter = easter_sunday(day.year)
-        if (
-            day.weekday() < SATURDAY
-            and (day.month, day.day) not in {(1, 1), (5, 1), (12, 25), (12, 26)}
-            and day not in {easter - 2 * ONE_DAY, easter + ONE_DAY}
-        ):
-            return day
-        day -= ONE_DAY
 
 
 def latest_ecb_day(as_of: datetime) -> date:

@@ -195,7 +195,12 @@ def _sync_price_kind(
 
 
 def _price_targets(
-    user: User, as_of: datetime, held: HoldingIntervals, period: SnapshotRange | None = None
+    user: User,
+    as_of: datetime,
+    held: HoldingIntervals,
+    period: SnapshotRange | None = None,
+    *,
+    series: set[tuple[str, str]] | None = None,
 ) -> Iterator[PriceTarget]:
     gaps: dict[int, dict[str, set[date]]] = defaultdict(lambda: defaultdict(set))
     for asset_id, kind, day in pending_price_dates(user, as_of.astimezone(SHANGHAI).date(), period):
@@ -205,6 +210,9 @@ def _price_targets(
         .exclude(status=Asset.Status.LIQUIDATED)
         .prefetch_related("rules")
     )
+    if series is not None:
+        # The locked recheck need not replay the calendars of successful funds.
+        assets = assets.filter(code__in={code for code, _ in series})
     for asset in assets:
         kinds = set(gaps[asset.pk])
         if asset.pk in held:
@@ -212,6 +220,8 @@ def _price_targets(
             if asset.is_listed:
                 kinds.add(AssetPrice.Kind.CLOSE)
         for kind in sorted(kinds):
+            if series is not None and (asset.code, kind) not in series:
+                continue
             target = _price_target(asset, kind, as_of, held.get(asset.pk, []), gaps[asset.pk][kind])
             if target.days:
                 yield target
@@ -223,8 +233,7 @@ def sync_prices(
     """按共享资产和价格种类分别请求，单个来源失败时继续同步其他行情。"""
     batch = Batch()
     for target in _price_targets(user, as_of, held, period):
-        if period:
-            batch.request(target.asset.code, target.kind, target.days)
+        batch.request(target.asset.code, target.kind, target.days)
         changed, missing = _sync_price_kind(target, as_of, held.get(target.asset.pk, []))
         batch.finish(target.asset.code, changed, missing)
     return batch
@@ -277,9 +286,10 @@ def outstanding_price_failures(
     period: SnapshotRange | None = None,
 ) -> list[Failure]:
     """After snapshot repair, retain only prices still needed for an actual valuation."""
+    series = {(f["code"], f["kind"]) for f in failures}
     needed = {
         (target.asset.code, target.kind, day.isoformat())
-        for target in _price_targets(user, as_of, held, period)
+        for target in _price_targets(user, as_of, held, period, series=series)
         for day in _outstanding_price_days(user, target, as_of, period)
     }
     return [f for f in failures if (f["code"], f["kind"], f["date"]) in needed]

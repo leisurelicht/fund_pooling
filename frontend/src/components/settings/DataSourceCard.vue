@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { ApiError } from '@/api/client'
 import { fetchSyncStatus, syncQuotes } from '@/api/quoteSync'
-import { snapshotRevision } from '@/composables/useSnapshotRebuild'
+import { snapshotRevision, trackQuoteWrite } from '@/composables/useSnapshotRebuild'
 import { preferences } from '@/stores/preferences'
 import type { QuoteSyncResult, QuoteSyncState } from '@/types/quoteSync'
 import FxRateManager from './FxRateManager.vue'
@@ -78,7 +78,7 @@ async function perform(action: Source | 'sync' | 'load') {
     actionError.value = ''
     result.value = null
     if (action === 'sync') {
-      result.value = await syncQuotes(account.userId)
+      result.value = await trackQuoteWrite(syncQuotes(account.userId))
       await Promise.all([load(), rates.value?.refresh()])
     } else {
       await account.save(action === 'price'

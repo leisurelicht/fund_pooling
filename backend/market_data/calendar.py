@@ -1,4 +1,4 @@
-"""交易日历：按市场判断某一天是否为交易日。
+"""交易日历和欧洲央行参考汇率的公布日历。
 
 CN 结合 chinesecalendar 和沪深交易所公告，US 按 NYSE 交易日历计算。
 严格查询保留 CalendarExpiredError 契约。状态查询同时返回是否开市和是否按工作日降级。
@@ -223,6 +223,20 @@ def _last_weekday(year: int, month: int, weekday: int) -> dt.date:
     )
     days_behind = (last_day.weekday() - weekday) % 7
     return last_day - dt.timedelta(days=days_behind)
+
+
+@lru_cache(maxsize=366)
+def ecb_reference_day(day: date) -> date:
+    """按 TARGET 日历取截至该日最近的参考汇率公布日，供同步和估值共用。"""
+    while True:
+        easter = easter_sunday(day.year)
+        if (
+            day.weekday() < SATURDAY
+            and (day.month, day.day) not in {(1, 1), (5, 1), (12, 25), (12, 26)}
+            and day not in {easter - 2 * ONE_DAY, easter + ONE_DAY}
+        ):
+            return day
+        day -= ONE_DAY
 
 
 @dataclass

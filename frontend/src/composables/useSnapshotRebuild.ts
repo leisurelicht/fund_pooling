@@ -7,6 +7,7 @@ import type { SnapshotRebuildStatus } from '@/types/snapshots'
 /** A completed replay can update both live positions and settled returns. */
 export const snapshotRevision = ref(0)
 const manualRevision = ref(0)
+const quoteRevision = ref(0)
 
 function inProgress(state: SnapshotRebuildStatus | null) {
   return state?.status === 'pending' || state?.status === 'syncing' || state?.status === 'delayed'
@@ -14,6 +15,16 @@ function inProgress(state: SnapshotRebuildStatus | null) {
 
 export function snapshotsRecalculated() {
   manualRevision.value++
+}
+
+/** A lost response can still mean the shared quote and the replay request committed. */
+export async function trackQuoteWrite<T>(request: Promise<T>): Promise<T> {
+  const owner = session.user
+  try {
+    return await request
+  } finally {
+    if (owner && owner === session.user) quoteRevision.value++
+  }
 }
 
 /** One monitor in the authenticated layout, independent of the lifetime of a receipt. */
@@ -42,11 +53,12 @@ export function useSnapshotRebuild() {
       const historyChanged = state.value?.status === 'idle' && result.status === 'idle'
         && (state.value.settled_count !== result.settled_count
           || state.value.history_updated_at !== result.history_updated_at)
+      const recovered = state.value?.status === 'failed' && result.status === 'idle'
       state.value = result
       unavailable.value = false
       if (inProgress(result)) {
         refreshOnFinish = true
-      } else if (refreshOnFinish || historyChanged) {
+      } else if (refreshOnFinish || historyChanged || recovered) {
         snapshotRevision.value++
         refreshOnFinish = false
       }
@@ -76,6 +88,12 @@ export function useSnapshotRebuild() {
     state.value = null
     void check()
   })
+  watch(quoteRevision, () => {
+    // An idle-to-idle revision also catches a worker that finished before the response.
+    // Avoid a second refresh for an unrelated quote or an unchanged price.
+    if (!state.value) refreshOnFinish = true
+    void check()
+  }, { flush: 'sync' })
   onScopeDispose(stop)
   return { state, unavailable, check }
 }

@@ -63,7 +63,7 @@ async function save() {
   try {
     if (row) {
       await deletePrice(row)
-      notice.value = '已删除，同步时将重新拉取'
+      notice.value = `已删除 ${row.date} 的${kinds[row.kind]}`
     } else if (value) {
       const saved = fixedDecimal(value, 4)
       await createPrice({ date: date.value, kind: kind.value, price: saved })
@@ -122,7 +122,7 @@ async function save() {
         <p class="asset">{{ asset.name }} · {{ asset.code }}</p>
         <template v-if="deleting">
           <p>确定删除 {{ deleting.date }} 的{{ kinds[deleting.kind] }} {{ unitPrice(deleting.price, asset.currency) }}？</p>
-          <p>所有账本共享这条价格。删除后，同步时将重新拉取。</p>
+          <p>所有账本共享这条价格。<template v-if="deleting.kind !== 'iopv'">删除后会自动重算受影响的历史快照和收益。开启价格同步后会尝试补齐缺口。</template></p>
         </template>
         <template v-else>
           <label class="field">日期
@@ -141,6 +141,7 @@ async function save() {
                    placeholder="最多 4 位小数" required />
           </label>
           <p>所有账本共享价格。保存后将替换同日同类型的记录。<template v-if="existing">当前价格为 {{ existing.price }}。</template></p>
+          <p v-if="kind !== 'iopv'">价格变动后会自动重算受影响的历史快照和收益，交易记录保持不变。</p>
         </template>
         <p v-if="formError" role="alert" class="alert">{{ formError }}</p>
         <footer>

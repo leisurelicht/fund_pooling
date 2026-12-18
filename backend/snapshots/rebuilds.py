@@ -1,4 +1,4 @@
-"""Durable per-account calendar replay for ledger changes and missing closes."""
+"""Durable per-account replay for ledger changes, missing closes and quote revisions."""
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -10,12 +10,15 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import DatabaseError, connections, transaction
 
-from accounts.locks import locked_book
+from accounts.locks import lock_users, locked_book
 from market_data.calendar import ONE_DAY
+from market_data.services.quotes import QuoteBatch
 from quote_sync.services import needs_snapshot_sync, sync_snapshot_quotes
 from snapshots import ranges
 from snapshots.locks import quote_worker_lock
 from snapshots.models import SnapshotRebuild
+from snapshots.quote_uses import affected_closes
+from snapshots.repairs import repair_changed_quotes
 from snapshots.settlement import RecalculateResult, range_transaction, recalculate_days
 
 logger = logging.getLogger(__name__)
@@ -40,6 +43,43 @@ def _dispatch(user_id: int) -> None:
         transaction.on_commit(partial(_executor.submit, _background, user_id), robust=True)
 
 
+def _queue_revisions(affected: dict[int, set[date]]) -> None:
+    # The quote writer already holds the exclusive market lock. Book locks must
+    # follow in a consistent order, including for a rate shared by many users.
+    owners = lock_users(affected)
+    jobs = SnapshotRebuild.objects.in_bulk(affected)
+    pending = []
+    for user in owners:
+        job = jobs.get(user.pk) or SnapshotRebuild(user=user)
+        # Dates covered by an earlier ledger edit are already part of its calendar replay.
+        dates = sorted(
+            set(job.reprice_dates).union(
+                day for day in affected[user.pk] if not job.from_date or day < job.from_date
+            )
+        )
+        if dates == job.reprice_dates and not job.error:
+            continue
+        if job.first_day is None or job.error:
+            _dispatch(user.pk)
+        job.reprice_dates = dates
+        job.error = ""
+        pending.append(job)
+    SnapshotRebuild.objects.bulk_create(
+        pending,
+        update_conflicts=True,
+        unique_fields=["user"],
+        update_fields=["reprice_dates", "error", "updated_at"],
+    )
+
+
+def apply_quote_batch(*, batch: QuoteBatch, **_kwargs: object) -> None:
+    """Queue complete valuations before gap repair turns provisional marks into complete ones."""
+    if affected := affected_closes(batch):
+        _queue_revisions(affected)
+    # Preserve the existing atomic, in-place repair of still incomplete marks.
+    repair_changed_quotes(batch=batch)
+
+
 def queue_rebuild(
     *, user_id: int, since: date, detected_gap: bool = False, **_kwargs: object
 ) -> bool:
@@ -52,7 +92,7 @@ def queue_rebuild(
     retry = bool(job.error)
     if retry and detected_gap:
         return False
-    start_replay = job.from_date is None
+    start_replay = job.first_day is None
     if not created:
         if job.from_date is not None and since >= job.from_date and not retry:
             return False
@@ -65,7 +105,7 @@ def queue_rebuild(
 
 
 def _save_work(job: SnapshotRebuild) -> None:
-    if job.from_date is None and job.quote_request is None:
+    if job.first_day is None and job.quote_request is None:
         job.delete()
     else:
         job.save()
@@ -90,19 +130,19 @@ def queue_day_quotes(user: User, day: date) -> None:
         _dispatch(user.pk)
 
 
-def _advance(job: SnapshotRebuild, end: date, through: date, result: RecalculateResult) -> bool:
-    """Commit progress with the completed prefix, never past a failed calendar day."""
-    if result["skipped"]:
-        failure = result["skipped"][0]
-        if job.from_date is not None and failure["date"] >= job.from_date:
-            job.from_date = failure["date"]
-            job.error = failure["reason"]
-        job.save()
-        return False
-    job.from_date = None if end >= through else end + ONE_DAY
-    job.error = ""
+def _advance(job: SnapshotRebuild, through: date, result: RecalculateResult) -> bool:
+    """Consume only successful dates, even when a manual request overlaps both kinds of work."""
+    completed = set(result["recalculated"])
+    if job.first_day in completed:
+        job.error = ""
+    if job.from_date in completed:
+        end = result["recalculated"][-1]
+        job.from_date = None if end >= through else end + ONE_DAY
+    job.reprice_dates = [day for day in job.reprice_dates if day not in completed]
+    if result["skipped"] and result["skipped"][0]["date"] == job.first_day:
+        job.error = result["skipped"][0]["reason"]
     _save_work(job)
-    return job.from_date is not None
+    return job.first_day is not None and not job.error
 
 
 def _days(start: date, end: date) -> list[date]:
@@ -113,12 +153,14 @@ def recalculate_range(user: User, start: date, end: date) -> RecalculateResult:
     """Only advance queued work when a manual repair covers the pending prefix."""
     with range_transaction(user):
         job = SnapshotRebuild.objects.filter(user=user).first() or SnapshotRebuild(user=user)
-        covers = job.from_date is not None and start <= job.from_date <= end
+        covers = (job.from_date is not None and start <= job.from_date <= end) or any(
+            start <= day <= end for day in job.reprice_dates
+        )
         result = recalculate_days(user, _days(start, end), ensure_previous=job.from_date == start)
         dispatch = _include_quotes(user, job, result["recalculated"])
         if covers:
             retry = bool(job.error)
-            remains = _advance(job, end, ranges.rebuild_through(user.pk), result)
+            remains = _advance(job, ranges.rebuild_through(user.pk), result)
             dispatch |= (retry and remains) or (not remains and job.quote_request is not None)
         elif dispatch:
             job.save()
@@ -127,25 +169,41 @@ def recalculate_range(user: User, start: date, end: date) -> RecalculateResult:
         return result
 
 
+def _batch_days(job: SnapshotRebuild, through: date) -> list[date]:
+    """Replay a contiguous block. A revision never fills an unrelated gap in history."""
+    if job.from_date and job.from_date > through:
+        job.from_date = None
+    if job.from_date and job.first_day == job.from_date:
+        return _days(job.from_date, min(job.from_date + timedelta(days=BATCH_SIZE - 1), through))
+    days: list[date] = []
+    for day in job.reprice_dates[:BATCH_SIZE]:
+        if (job.from_date and day >= job.from_date) or (days and day != days[-1] + ONE_DAY):
+            break
+        days.append(day)
+    return days
+
+
 def _run_batch(user: User, job: SnapshotRebuild) -> bool:
-    if job.from_date is None:
+    if job.first_day is None:
         return False
     through = ranges.rebuild_through(user.pk)
-    if job.from_date > through:
-        job.from_date = None
+    days = _batch_days(job, through)
+    if not days:
         _save_work(job)
         return False
-    end = min(job.from_date + timedelta(days=BATCH_SIZE - 1), through)
     try:
         with transaction.atomic():
-            result = recalculate_days(user, _days(job.from_date, end), ensure_previous=True)
+            calendar_replay = job.from_date == days[0]
+            result = recalculate_days(
+                user, days, ensure_previous=calendar_replay, reprice_only=not calendar_replay
+            )
     except Exception:  # noqa: BLE001 -- isolate one book and retain the last committed prefix
-        logger.exception("Snapshot replay failed for book %s from %s", user.pk, job.from_date)
+        logger.exception("Snapshot replay failed for book %s from %s", user.pk, days[0])
         job.error = "本次计算未完成，请稍后手动重算。"
         job.save()
         return False
     _include_quotes(user, job, result["recalculated"])
-    return _advance(job, end, through, result)
+    return _advance(job, through, result)
 
 
 def _sync_pending(user: User) -> bool:
@@ -156,7 +214,7 @@ def _sync_pending(user: User) -> bool:
         job = SnapshotRebuild.objects.filter(user=user).first()
         if not job or job.quote_from is None or job.quote_to is None:
             return False
-        if job.from_date and not job.error:
+        if job.first_day and not job.error:
             return True
         try:
             sync_snapshot_quotes(user, (job.quote_from, job.quote_to))
@@ -172,7 +230,7 @@ def _sync_pending(user: User) -> bool:
                 return True
             current.quote_request = current.quote_from = current.quote_to = None
             _save_work(current)
-            return current.from_date is not None and not current.error
+            return current.first_day is not None and not current.error
 
 
 def run_rebuild(user_id: int) -> None:

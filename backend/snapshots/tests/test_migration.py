@@ -3,6 +3,7 @@
 from datetime import date
 from io import StringIO
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
@@ -10,15 +11,18 @@ from django.db import IntegrityError, connection, transaction
 from django.test import TransactionTestCase
 
 from channels.models import UserChannel
-from market_data.models import Asset
+from market_data.models import Asset, AssetPrice
+from market_data.services.quotes import store_quotes
 from preferences.models import UserPreferences
 from quote_sync.models import QuoteSyncState
 from snapshots.models import (
     DailySnapshot,
     SnapshotFxDependency,
     SnapshotPriceDependency,
+    SnapshotQuoteUse,
     SnapshotRebuild,
 )
+from snapshots.rebuilds import run_rebuild
 from snapshots.settlement import settle_day
 from transactions.models import Transaction
 
@@ -67,7 +71,13 @@ class SnapshotMigrationTests(TransactionTestCase):
         self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
         call_command("migrate", "snapshots", "zero", interactive=False, verbosity=0)
         tables = connection.introspection.table_names()
-        removed = DailySnapshot, SnapshotPriceDependency, SnapshotFxDependency, SnapshotRebuild
+        removed = (
+            DailySnapshot,
+            SnapshotPriceDependency,
+            SnapshotFxDependency,
+            SnapshotQuoteUse,
+            SnapshotRebuild,
+        )
         for model in removed:
             self.assertNotIn(model._meta.db_table, tables)
         state.refresh_from_db()
@@ -85,3 +95,64 @@ class SnapshotMigrationTests(TransactionTestCase):
         self.assertFalse(SnapshotRebuild.objects.exists())
         self.assertEqual(owner.snapshots.get(baseline_only=True).date, date(2026, 1, 4))
         self.assertEqual(owner.snapshots.get(date=day).in_transit, 100)
+
+    def test_existing_final_prices_are_indexed_and_work_survives_a_rollback(self) -> None:
+        """Upgrade old snapshots, preserve a partial job and downgrade a queued revision."""
+        first, later = date(2026, 1, 5), date(2026, 1, 7)
+        user = User.objects.create_user("before", email="before@example.test")
+        peer = User.objects.create_user("pending", email="pending@example.test")
+        channel = UserChannel.objects.create(user=user, name="个人渠道")
+        asset = Asset.objects.create(code="MIGRATE", name="旧持仓", type="index")
+        Transaction.objects.create(
+            user=user,
+            asset=asset,
+            channel=channel,
+            type="buy",
+            venue="otc",
+            trade_date=first,
+            confirm_date=first,
+            status="confirmed",
+            shares=100,
+            amount=1000,
+            confirmed_amount=1000,
+            nav=10,
+        )
+        for day in (first, later):
+            AssetPrice.objects.create(asset=asset, date=day, kind="nav", price=11)
+            settle_day(user, day)
+            settle_day(peer, day)
+        token = uuid4()
+        job = SnapshotRebuild.objects.create(
+            user=peer,
+            from_date=later,
+            error="需检查",
+            quote_request=token,
+            quote_from=first,
+            quote_to=later,
+        )
+        initial_ids = list(user.snapshots.values_list("pk", flat=True))
+        stamp = job.updated_at
+        self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
+
+        def upgrade() -> None:
+            call_command("migrate", "snapshots", "0004", interactive=False, verbosity=0)
+            call_command("migrate", "snapshots", interactive=False, verbosity=0)
+
+        upgrade()
+        self.assertFalse(SnapshotQuoteUse.objects.exists())
+        self.assertEqual(SnapshotRebuild.objects.get(user=user).reprice_dates, [first, later])
+        job.refresh_from_db()
+        self.assertEqual((job.reprice_dates, job.from_date, job.error), ([first], later, "需检查"))
+        self.assertEqual(
+            (job.quote_from, job.quote_to, job.quote_request, job.updated_at),
+            (first, later, token, stamp),
+        )
+        run_rebuild(user.pk)
+        self.assertEqual(list(user.snapshots.values_list("pk", flat=True)), initial_ids)
+        self.assertEqual(SnapshotQuoteUse.objects.filter(snapshot__user=user).count(), 2)
+        store_quotes(
+            prices=[AssetPrice(asset=asset, date=first, kind="nav", price=12, source="manual")]
+        )
+        self.assertEqual(SnapshotRebuild.objects.get(user=user).reprice_dates, [first])
+        upgrade()
+        self.assertEqual(SnapshotRebuild.objects.get(user=user).from_date, first)

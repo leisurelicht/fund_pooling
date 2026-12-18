@@ -23,6 +23,9 @@ class QuoteBatch:
     prices: tuple[AssetPrice, ...] = ()
     rates: tuple[FxRate, ...] = ()
     deleted: bool = False
+    # Historical gap downloads only supply missing reference days. Other writes
+    # can revise an exact FX rate even when the price is still outstanding.
+    revise_rates: bool = True
 
 
 def _notify(batch: QuoteBatch) -> int:
@@ -68,25 +71,31 @@ def _store_price(price: AssetPrice) -> bool:
     )
 
 
-def _store_rate(rate: FxRate) -> bool:
-    """Allow a provider to revise an automatic rate, never a manual rate."""
+def _store_rate(rate: FxRate, *, revise: bool) -> bool:
+    """A missing-rate download may have been overtaken by another writer."""
     record, created = FxRate.objects.get_or_create(
         base=rate.base,
         quote=rate.quote,
         date=rate.date,
         defaults={"rate": rate.rate, "source": rate.source, "provider": rate.provider},
     )
-    return created or _update_quote(record, rate, "rate")
+    return created or (revise and _update_quote(record, rate, "rate"))
 
 
 @transaction.atomic
-def store_quotes(*, prices: Iterable[AssetPrice] = (), rates: Iterable[FxRate] = ()) -> int:
-    """Store a validated quote batch and update its dependents atomically."""
+def store_quotes(
+    *,
+    prices: Iterable[AssetPrice] = (),
+    rates: Iterable[FxRate] = (),
+    revise_rates: bool = True,
+) -> int:
+    """Store quotes and repair dependents atomically. Gap fills opt out of rate revisions."""
     lock_market_data(writing=True)
     return _notify(
         QuoteBatch(
             prices=tuple(price for price in prices if _store_price(price)),
-            rates=tuple(rate for rate in rates if _store_rate(rate)),
+            rates=tuple(rate for rate in rates if _store_rate(rate, revise=revise_rates)),
+            revise_rates=revise_rates,
         )
     )
 

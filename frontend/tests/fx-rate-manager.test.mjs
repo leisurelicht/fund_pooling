@@ -42,6 +42,7 @@ test('汇率列表展示完整数值和来源，只有手工行提供删除', as
   assert.doesNotMatch(first, /删除/)
   assert.match(second, /2026-11-19.*7.250000.*手工.*修改.*删除/s)
   assert.match(html, /所有账本共享汇率/)
+  assert.match(html, /自动重算受影响的历史快照和收益.*成交汇率保持不变/)
   await form.open(auto, true)
   assert.equal(form.deleting.value, false)
 })
@@ -72,6 +73,10 @@ test('手工覆盖按十进制提交，校验上限、正数、位数与未来�
   assert.equal(changes(), 1)
   assert.deepEqual(form.list.value.results, [manual])
   assert.match(form.notice.value, /2026-11-20.*USD\/CNY.*7.250000/)
+  await form.refresh()
+  assert.match(form.notice.value, /已保存/)
+  await form.refresh(1)
+  assert.equal(form.notice.value, '')
 })
 
 test('其他外币自动转大写，保留最大 18 位十进制精度，拒绝人民币及错误代码', async t => {

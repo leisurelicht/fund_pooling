@@ -9,13 +9,20 @@ from django.contrib.auth.models import User
 
 from market_data.models import AssetPrice, FxRate
 from portfolio.domain.position import PositionTotals, value_ledger
-from portfolio.domain.valuation import OpeningMark, QuoteGaps, opening_value, settlement_cutoff
+from portfolio.domain.valuation import (
+    OpeningMark,
+    QuoteGaps,
+    needs_fx,
+    opening_value,
+    settlement_cutoff,
+)
 from snapshots.models import (
     DailySnapshot,
     DependencyScope,
     SnapshotFxDependency,
     SnapshotPriceDependency,
 )
+from snapshots.quote_uses import index_marks
 from transactions.domain.ledger import CENT, ZERO, Ledger, load_ledger
 from transactions.models import Transaction
 
@@ -88,6 +95,8 @@ def repair_opening(mark: OpeningMark, day: dt.date) -> None:
         if candidate:
             mark["price"] = str(candidate.price)
             mark["price_days"] = [d for d in mark["price_days"] if d > str(candidate.date)]
+            if not mark["price_days"]:
+                mark.pop("awaiting_release", None)
     if mark["needs_fx"]:
         rate = (
             FxRate.objects.filter(base=mark["currency"], quote="CNY", date__lte=day)
@@ -97,7 +106,7 @@ def repair_opening(mark: OpeningMark, day: dt.date) -> None:
         if rate and (not mark["rate_date"] or str(rate.date) > str(mark["rate_date"])):
             mark["rate_date"] = str(rate.date)
             mark["rate"] = str(rate.rate)
-            mark["needs_fx"] = rate.date < day
+            mark["needs_fx"] = needs_fx(mark["currency"], day, rate.date)
 
 
 def _calculate_return(
@@ -158,6 +167,20 @@ def refresh_return(
     # Repair can update an opening mark in place even if the rounded gain is unchanged.
     snap.save(update_fields=fields)
     save_gaps(snap, DependencyScope.BASELINE, gaps)
+    # Inserting an intermediate close shortens the interval covered by this
+    # return. Earlier imported holdings now belong to the new predecessor.
+    if any(part["openings"] for part in inputs.values()):
+        if previous:
+            snap.quote_uses.filter(date__lte=previous.date).delete()
+        index_marks(
+            snap,
+            (
+                (dt.date.fromisoformat(target), mark)
+                for target, part in inputs.items()
+                if not previous or dt.date.fromisoformat(target) > previous.date
+                for mark in part["openings"]
+            ),
+        )
 
 
 def current_return(

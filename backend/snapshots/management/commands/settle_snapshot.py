@@ -60,7 +60,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--force",
             action="store_true",
-            help="覆盖当日已有快照（默认跳过，保持「完整日期不改写」的约定）",
+            help="覆盖当日已有快照（重复日结默认跳过已定稿日期）",
         )
 
     def handle(self, **options: Any) -> None:

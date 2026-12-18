@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/api/client'
 import { createFxRate, deleteFxRate, fetchFxRates } from '@/api/marketData'
+import { trackQuoteWrite } from '@/composables/useSnapshotRebuild'
 import type { Paginated } from '@/types/pagination'
 import type { FxRate } from '@/types/marketData'
 import { shanghaiDate } from '@/utils/date'
@@ -61,9 +62,10 @@ async function load(target: number) {
   }
 }
 
-function refresh(target = page.value) {
-  actionError.value = notice.value = ''
-  return load(target)
+function refresh(target?: number) {
+  // A background quote pass can finish immediately after a save. Keep its receipt visible.
+  if (target !== undefined) actionError.value = notice.value = ''
+  return load(target ?? page.value)
 }
 
 async function open(row: FxRate | null = null, remove = false) {
@@ -102,12 +104,12 @@ async function submit() {
   let target = page.value
   try {
     if (deleting.value && row) {
-      await deleteFxRate(row)
+      await trackQuoteWrite(deleteFxRate(row))
       notice.value = `已删除 ${row.date} 的 ${row.base}/${row.quote} 手工汇率。`
       if (list.value?.results.length === 1 && target > 1) target--
     } else if (value) {
       const saved = fixedDecimal(value, 6)
-      await createFxRate({ date: date.value, base: code, quote: 'CNY', rate: saved })
+      await trackQuoteWrite(createFxRate({ date: date.value, base: code, quote: 'CNY', rate: saved }))
       bases.value.add(code)
       notice.value = `已保存 ${date.value} 的 ${code}/CNY 手工汇率 ${saved}。`
       if (!row) target = 1
@@ -181,7 +183,7 @@ onBeforeUnmount(() => { active = false })
         <h3 id="rate-editor">{{ deleting ? '删除手工汇率' : '手工填汇率' }}</h3>
         <template v-if="deleting && selected">
           <p>确定删除 {{ selected.date }} 的 {{ selected.base }}/{{ selected.quote }} 汇率 {{ selected.rate }}？</p>
-          <p>所有账本共享这条汇率。需要该日汇率时，同步会尝试重新拉取。</p>
+          <p>所有账本共享这条汇率。删除后会自动重算受影响的历史快照和收益。已开启汇率同步的账本会尝试补齐缺口。</p>
         </template>
         <template v-else>
           <label class="field">币种对
@@ -200,7 +202,7 @@ onBeforeUnmount(() => { active = false })
           <label class="field">汇率
             <input v-model="rate" class="field__input" inputmode="decimal" placeholder="最多 6 位小数" required :disabled="writing" />
           </label>
-          <p>所有账本共享汇率。保存将替换同日同币种对的记录，自动同步不会覆盖手工值。</p>
+          <p>所有账本共享汇率。保存会替换同日同币种对的记录，并自动重算受影响的历史快照和收益。自动同步不会覆盖手工值，已有交易的成交汇率保持不变。</p>
           <p v-if="selected">当前汇率为 {{ selected.rate }}。</p>
           <p v-if="formError" role="alert">{{ formError }}</p>
         </template>

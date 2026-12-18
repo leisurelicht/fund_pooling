@@ -35,6 +35,7 @@ from snapshots.models import (
     DailySnapshot,
     SnapshotFxDependency,
     SnapshotPriceDependency,
+    SnapshotQuoteUse,
     SnapshotRebuild,
 )
 from snapshots.settlement import settle_day
@@ -201,6 +202,9 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         SnapshotFxDependency.objects.create(
             snapshot=snap, base="USD", quote="CNY", date=self.fri, scope="valuation"
         )
+        SnapshotQuoteUse.objects.create(
+            snapshot=snap, asset=self.asset, kind="close", currency="CNY", date=self.fri
+        )
 
     def test_actual_deleted_counts_include_cascades_and_late_writes(self) -> None:
         """预览与清空范围相同，清空后空账本可重复操作，不影响账号。"""
@@ -229,6 +233,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
                 "sip_missing_rates": 1,
                 "snapshot_price_dependencies": 1,
                 "snapshot_fx_dependencies": 1,
+                "snapshot_quote_uses": 1,
             },
         )
         UserChannel.objects.create(user=self.user, name="新增", is_archived=True)
@@ -397,7 +402,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         blocked = Event()
 
         def watch(execute: Callable[..., Any], sql: str, *args: Any) -> Any:
-            if "FOR UPDATE" in sql and "auth_user" in sql:
+            if "FOR NO KEY UPDATE" in sql and "auth_user" in sql:
                 blocked.set()
             return execute(sql, *args)
 

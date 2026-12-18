@@ -19,6 +19,7 @@ from snapshots.models import (
     SnapshotPriceDependency,
 )
 from snapshots.price_changes import FxChange, PriceChange
+from snapshots.quote_uses import index_marks
 from snapshots.returns import refresh_return, repair_opening, save_gaps
 from transactions.domain.ledger import CENT, ZERO
 
@@ -120,6 +121,7 @@ def _repair_valuation(snapshot: DailySnapshot, changes: Iterable[QuoteChange]) -
         if mark["price_days"] or mark["needs_fx"]:
             pending.append(mark)
             gaps.add_mark(mark, snapshot.date)
+    index_marks(snapshot, ((snapshot.date, mark) for mark in snapshot.valuation_inputs))
     snapshot.valuation_inputs = pending
     snapshot.save(
         update_fields=[
@@ -221,7 +223,7 @@ def repair_changed_quotes(*, batch: QuoteBatch, **_kwargs: object) -> None:
         for user_id, day, scope in deps.values_list("snapshot__user_id", "snapshot__date", "scope"):
             add(user_id, day, scope)
     for rate in batch.rates:
-        if rate.source == FxRate.Source.MANUAL:
+        if batch.revise_rates or rate.source == FxRate.Source.MANUAL:
             revisions.append(FxChange(rate))
         else:
             for user_id, day, scope in _fx_dependents(rate):

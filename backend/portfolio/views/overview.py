@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.api import EXPECTED_USER_HEADER, current_user
+from core.db import consistent_read
 from portfolio.pagination import PositionPagination
 from portfolio.serializers import PositionPaginatedResponseSerializer, SummarySerializer
 from portfolio.services.positions import list_positions
@@ -30,6 +31,7 @@ class SummaryView(APIView):
             "daily_gain_reason 说明当日涨跌为空的原因（缺价 / 缺汇率 / 转移日 / 无前序快照）。"
         ),
     )
+    @consistent_read()
     def get(self, request: Request) -> Response:
         """聚合总览数据。"""
         data = portfolio_summary(current_user(request), timezone.now())
@@ -73,6 +75,7 @@ class PositionListView(APIView):
             "响应额外包含 totals（全量合计，不受分页影响）。"
         ),
     )
+    @consistent_read()
     def get(self, request: Request) -> Response:
         """先按资产或完整渠道分组，再对相应的行或组分页。"""
         params = request.query_params

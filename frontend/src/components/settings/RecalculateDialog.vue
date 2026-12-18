@@ -57,7 +57,7 @@ async function submit() {
     </template>
     <template v-else-if="confirming">
       <p>{{ range.from_date }} 至 {{ range.to_date }}，共 {{ days }} 天</p>
-      <p>将按最新流水逐日重算持仓和收益，补齐缺失日期并覆盖区间内已有的快照。</p>
+      <p>按最新流水和行情逐日重算持仓和收益，补齐缺失日期并覆盖区间内已有的快照。后续使用该区间作基准的日收益也会更新。</p>
       <p>如缺少净值或汇率，后台会立即从已开启的数据源补取。行情到达后自动更新收益，关闭窗口不影响补算。</p>
       <p v-if="range.to_date === today">上海时间 23:50 前生成的当日试算结果会在日终结算时按最新流水更新。</p>
       <p v-if="error" role="alert" class="alert">{{ error }}</p>

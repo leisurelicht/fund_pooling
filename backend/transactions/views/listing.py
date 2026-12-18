@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from accounts.locks import locked_book
 from core.api import EXPECTED_USER_HEADER, StandardPagination, current_user
+from core.db import consistent_read
 from transactions.models import Transaction
 from transactions.queries import transaction_rows
 from transactions.serializers.entry import EntryIdentity, EntrySerializer
@@ -43,6 +44,7 @@ class TransactionListView(generics.ListAPIView[Transaction]):
     @extend_schema(
         parameters=[TransactionFilters], responses=TransactionListRowSerializer(many=True)
     )
+    @consistent_read()
     def get(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """Return standard DRF pagination for all statuses, including failed and voided."""
         return self.list(request, *args, **kwargs)

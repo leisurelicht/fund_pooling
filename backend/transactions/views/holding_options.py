@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.api import EXPECTED_USER_HEADER, current_user
+from core.db import consistent_read
 from portfolio.domain.position import calculate_positions
 from transactions.serializers.common import HoldingDateSerializer
 from transactions.serializers.entry import HoldingOptionSerializer
@@ -19,6 +20,7 @@ class HoldingOptionsView(APIView):
     """List positive positions on the selected date, including historically held positions."""
 
     @extend_schema(parameters=[HoldingDateSerializer], responses=HoldingOptionSerializer(many=True))
+    @consistent_read()
     def get(self, request: Request) -> Response:
         """Return choices only from the authenticated ledger."""
         query = HoldingDateSerializer(data=request.query_params)

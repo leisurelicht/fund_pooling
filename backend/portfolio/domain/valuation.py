@@ -3,9 +3,9 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
-from market_data.calendar import NAV_DEADLINE, SHANGHAI
+from market_data.calendar import NAV_DEADLINE, SHANGHAI, ecb_reference_day
 from market_data.services.disclosure import FxKey, PriceKey
 
 
@@ -17,6 +17,14 @@ def settlement_cutoff(day: date) -> datetime:
 def valuation_instant(day: date, as_of: datetime) -> datetime:
     """Use the live clock for its own calendar day and the fixed cutoff for other dates."""
     return as_of if day == as_of.astimezone(SHANGHAI).date() else settlement_cutoff(day)
+
+
+def needs_fx(currency: str, day: date, quoted_on: date | None) -> bool:
+    """An older rate can value the position while its latest reference is still missing."""
+    if currency == "CNY":
+        return False
+    required = ecb_reference_day(day) if currency == "USD" else day
+    return quoted_on is None or quoted_on < required
 
 
 @dataclass
@@ -50,6 +58,8 @@ class OpeningMark(TypedDict):
     currency: str
     rate: str | None
     price_days: list[str]
+    # Some candidate prices are still within the product's disclosure window.
+    awaiting_release: NotRequired[bool]
     needs_fx: bool
     rate_date: str | None
 

@@ -13,8 +13,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.api import EXPECTED_USER_HEADER, current_user
+from core.db import consistent_read
 from snapshots.models import DailySnapshot, SnapshotRebuild
-from snapshots.ranges import recalculate_ranges
+from snapshots.ranges import pending_ranges
 from snapshots.rebuilds import recalculate_range
 from snapshots.serializers import (
     RebuildStatusSerializer,
@@ -31,6 +32,7 @@ class SnapshotRebuildStatusView(APIView):
     """Report the remaining history for this account without starting a job on a read."""
 
     @extend_schema(responses=RebuildStatusSerializer)
+    @consistent_read()
     def get(self, request: Request) -> Response:
         """Offer manual recovery if a worker failed or stopped making progress."""
         user = current_user(request)
@@ -43,7 +45,7 @@ class SnapshotRebuildStatusView(APIView):
                 history_updated_at=models.Max("updated_at"),
             )
             return Response({"status": "idle", "ranges": [], "error": "", **history})
-        if job.from_date is None:
+        if job.first_day is None:
             return Response(
                 RebuildStatusSerializer(
                     {
@@ -58,7 +60,7 @@ class SnapshotRebuildStatusView(APIView):
             status = "failed"
         elif timezone.now() - job.updated_at > REBUILD_DELAY:
             status = "delayed"
-        ranges = recalculate_ranges(job.user_id, job.from_date)
+        ranges = pending_ranges(job)
         return Response(
             RebuildStatusSerializer({"status": status, "ranges": ranges, "error": job.error}).data
         )

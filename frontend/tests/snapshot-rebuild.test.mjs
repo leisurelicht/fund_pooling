@@ -8,8 +8,9 @@ import { createTestServer } from './helpers/vite.mjs'
 
 const server = await createTestServer()
 const { default: Notice } = await server.ssrLoadModule('/src/components/app/SnapshotRebuildNotice.vue')
-const { useSnapshotRebuild, snapshotRevision, snapshotsRecalculated } =
+const { useSnapshotRebuild, snapshotRevision, snapshotsRecalculated, trackQuoteWrite } =
   await server.ssrLoadModule('/src/composables/useSnapshotRebuild.ts')
+const { useAssetPriceList } = await server.ssrLoadModule('/src/composables/useAssetPrices.ts')
 const { usePerformance } = await server.ssrLoadModule('/src/composables/usePerformance.ts')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const { ledgerReceipt, publishLedgerReceipt } = await server.ssrLoadModule('/src/stores/ledger.ts')
@@ -98,6 +99,75 @@ test('手动重算后等后台行情到达再刷新一次', async t => {
   t.mock.timers.tick(2000)
   await setImmediate()
   assert.equal(snapshotRevision.value, initial + 1)
+})
+
+test('修改和删除价格主动查看进度，跨过轮询周期的快速重算也会更新已打开的收益页面', async t => {
+  let status = idle
+  let reads = 0
+  let reports = 0
+  const view = monitor(t, async (url, { method, headers }) => {
+    if (url === '/api/snapshots/rebuild-status/') {
+      assert.equal(headers.get('X-User-Id'), '7')
+      reads++
+      return Response.json(status)
+    }
+    if (url.startsWith('/api/analytics/')) {
+      reports++
+      return Response.json({ points: [], months: [] })
+    }
+    if (method === 'DELETE') return new Response(null, { status: 204 })
+    return Response.json([])
+  })
+  document.cookie = 'csrftoken=test'
+  view.scope.run(() => usePerformance(ref('all')))
+  const prices = view.scope.run(() => useAssetPriceList(() => ({ code: 'ABC', prices: {} })))
+  const row = { date: '2026-11-17', price: '1.25', kind: 'nav' }
+  await view.check()
+  status = pending
+  await prices.createPrice(row)
+  await setImmediate()
+  assert.equal(reads, 2)
+  assert.equal(reports, 1)
+  assert.equal(view.state.value.status, 'pending')
+  status = { ...idle, settled_count: 8, history_updated_at: '2026-11-18T13:45:00Z' }
+  t.mock.timers.tick(2000)
+  await setImmediate()
+  assert.equal(reports, 2)
+  status = { ...status, history_updated_at: '2026-11-18T13:46:00Z' }
+  await prices.deletePrice(row)
+  await setImmediate()
+  assert.equal(reports, 3)
+  await prices.createPrice(row)
+  await setImmediate()
+  assert.equal(reads, 5)
+  assert.equal(reports, 3)
+  await prices.createPrice({ ...row, kind: 'iopv' })
+  await setImmediate()
+  assert.equal(reads, 5)
+})
+
+test('修价响应丢失也检查后台状态，切换账号后不查询上一笔操作', async t => {
+  let status = failed
+  let reads = 0
+  const view = monitor(t, async () => {
+    reads++
+    return Response.json(status)
+  })
+  await view.check()
+  const initial = snapshotRevision.value
+  status = idle
+  await assert.rejects(trackQuoteWrite(Promise.reject(new Error('中断'))), /中断/)
+  await setImmediate()
+  assert.equal(snapshotRevision.value, initial + 1)
+  assert.equal(reads, 2)
+  const delayed = Promise.withResolvers()
+  const pendingWrite = trackQuoteWrite(delayed.promise)
+  session.user = { id: 8 }
+  delayed.resolve(123)
+  assert.equal(await pendingWrite, 123)
+  await setImmediate()
+  assert.equal(reads, 2)
+  assert.equal(view.state.value, null)
 })
 
 test('后台在两次空闲查询间补齐了历史，已打开的收益分析自动刷新一次', async t => {
@@ -201,6 +271,12 @@ test('重算期间显示进度，失败和延迟时才展示带起止日期的�
   const single = await render({ ...pending, ranges: [{ ...range, to_date: range.from_date }] })
   assert.match(single, /2026-11-17，还有 1 天待处理/)
   assert.doesNotMatch(single, /2026-11-17 至/)
+  const sparse = await render({ ...failed, ranges: [
+    { from_date: '2026-11-17', to_date: '2026-11-17' },
+    { from_date: '2026-11-20', to_date: '2026-11-20' },
+  ] })
+  assert.match(sparse, /2026-11-17 至 2026-11-20，还有 2 天待处理/)
+  assert.match(sparse, /from_date=2026-11-17&amp;to_date=2026-11-17.*手动重算首段/s)
   const long = await render({ ...failed, ranges: [
     { from_date: '2024-01-01', to_date: '2024-12-30' },
     { from_date: '2024-12-31', to_date: '2025-01-01' },

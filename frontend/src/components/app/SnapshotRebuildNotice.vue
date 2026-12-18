@@ -6,6 +6,9 @@ import { dateSpan, inclusiveDays } from '@/utils/date'
 const { state, unavailable, check } = useSnapshotRebuild()
 const first = computed(() => state.value?.ranges[0])
 const last = computed(() => state.value?.ranges.at(-1))
+const remaining = computed(() => state.value?.ranges.reduce(
+  (sum, range) => sum + inclusiveDays(range.from_date, range.to_date), 0,
+))
 const failed = computed(() => state.value?.status === 'failed')
 
 onMounted(() => {
@@ -32,7 +35,7 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', check))
       <strong v-if="failed">历史快照自动补算失败。</strong>
       <strong v-else-if="state.status === 'delayed'">历史快照补算耗时较长。</strong>
       <strong v-else>正在后台补齐并重算历史快照。</strong>
-      {{ dateSpan(first.from_date, last.to_date) }}，还有 {{ inclusiveDays(first.from_date, last.to_date) }} 天待处理。
+      {{ dateSpan(first.from_date, last.to_date) }}，还有 {{ remaining }} 天待处理。
       {{ state.error || '完成后收益会自动更新。' }}
     </span>
     <RouterLink v-if="state.status !== 'pending'" :to="{ name: 'settings', query: { ...first } }">

@@ -15,23 +15,23 @@ from portfolio.domain.position import value_ledger
 from portfolio.domain.valuation import settlement_cutoff
 from snapshots.locks import lock_snapshot_book
 from snapshots.models import DailySnapshot, DependencyScope
+from snapshots.quote_uses import index_positions
 from snapshots.repairs import dependent_returns, refresh_affected
 from snapshots.returns import freeze_inputs, refresh_return, save_gaps
 from transactions.domain.ledger import CENT, load_ledger
 
 
 def _write_snapshot(
-    user: User, day: dt.date, previous: DailySnapshot | None
+    user: User, day: dt.date, previous: DailySnapshot | None, *, reprice_only: bool = False
 ) -> tuple[DailySnapshot, bool]:
     cutoff = settlement_cutoff(day)
     # Use closing disclosure rules even for an intraday preview, but reread
     # the ledger at the scheduled close before accepting it as a return base.
     pending_close = timezone.now() < cutoff
     ledger = load_ledger(user, day)
-    _, totals = value_ledger(ledger, group="asset", as_of=cutoff)
+    rows, totals = value_ledger(ledger, group="asset", as_of=cutoff)
     valuation = {
         "pending_close": pending_close,
-        "baseline_only": False,
         "total_market_value": totals.market_value,
         "remaining_cost": totals.remaining_cost,
         "holding_gain": totals.holding_gain,
@@ -42,6 +42,10 @@ def _write_snapshot(
         "missing_fx": totals.missing_fx,
         "valuation_inputs": totals.valuation_marks,
     }
+    # A quote can change a hidden opening reference. Only a ledger or a manual
+    # replay makes that date a regular close in the user's historical series.
+    if not reprice_only:
+        valuation["baseline_only"] = False
     snapshot, created = DailySnapshot.objects.select_for_update().get_or_create(
         user=user, date=day, defaults=valuation
     )
@@ -50,6 +54,7 @@ def _write_snapshot(
         for name, value in valuation.items():
             setattr(snapshot, name, value)
         snapshot.save(update_fields=[*valuation, "updated_at"])
+    index_positions(snapshot, rows, totals.valuation_marks, created=created)
     save_gaps(snapshot, DependencyScope.VALUATION, totals.valuation_gaps)
     inputs = freeze_inputs(user, ledger, totals, previous)
     refresh_return(snapshot, previous, inputs)
@@ -66,10 +71,15 @@ def settle_day(user: User, day: dt.date, *, force: bool = False) -> bool:
         if not existing.pending_close or timezone.now() < settlement_cutoff(day):
             return False
     previous = snapshots.filter(date__lt=day, pending_close=False).order_by("-date").first()
-    snap, created = _write_snapshot(user, day, previous)
-    if not snap.pending_close and (created or (existing and existing.pending_close)):
-        refresh_affected(dict.fromkeys(dependent_returns(user.pk, day), False))
+    snap, _ = _write_snapshot(user, day, previous)
+    _refresh_successors(snap)
     return True
+
+
+def _refresh_successors(snap: DailySnapshot) -> None:
+    """Only the return base changes outside the requested interval, never the next holdings."""
+    if not snap.pending_close:
+        refresh_affected(dict.fromkeys(dependent_returns(snap.user_id, snap.date), False))
 
 
 class SkippedDay(TypedDict):
@@ -125,7 +135,7 @@ def _ensure_previous(
 
 
 def recalculate_days(
-    user: User, days: list[dt.date], *, ensure_previous: bool = False
+    user: User, days: list[dt.date], *, ensure_previous: bool = False, reprice_only: bool = False
 ) -> RecalculateResult:
     """Replay consecutive dates under the range lock, including gaps in storage."""
     previous = (
@@ -139,7 +149,9 @@ def recalculate_days(
             with transaction.atomic():
                 if ensure_previous and offset == 0:
                     previous = _ensure_previous(user, day, previous)
-                previous, _ = _write_snapshot(user, day, previous)
+                previous, _ = _write_snapshot(user, day, previous, reprice_only=reprice_only)
+                if offset == len(days) - 1:
+                    _refresh_successors(previous)
         except (DataError, ArithmeticError):
             # Roll back the failed day, including its dependencies. Later days
             # cannot use a freshly recalculated predecessor until this is fixed.

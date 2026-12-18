@@ -8,7 +8,7 @@ from decimal import Decimal
 from market_data.calendar import Calendar
 from market_data.models import AssetPrice, AssetRule, FxRate
 from market_data.services.disclosure import MAX_MISSED, disclosure_gaps
-from portfolio.domain.valuation import OpeningMark
+from portfolio.domain.valuation import OpeningMark, needs_fx
 from transactions.domain.balances import Balance
 from transactions.domain.ledger import Ledger
 from transactions.models import Transaction
@@ -81,11 +81,13 @@ def load_marks(balances: list[Balance], day: date, *, as_of: datetime) -> Market
                 shares="0",
                 price=str(price.price) if price else None,
                 price_days=sorted(str(d) for _, _, d in candidates),
-                needs_fx=asset.currency != "CNY" and (fx is None or fx.date < day),
+                needs_fx=needs_fx(asset.currency, day, fx.date if fx else None),
                 rate=str(rates[asset.currency]) if asset.currency in rates else None,
                 rate_date=str(fx.date) if fx else None,
             )
-            if missed or price is None or asset.currency not in rates:
+            if len(candidates) > missed:
+                marks[key]["awaiting_release"] = True
+            if missed or price is None or marks[key]["needs_fx"]:
                 provisional.add(key)
     return MarketMarks(
         marks, provisional, prices, rates, any(c.expired for c in calendars.values())

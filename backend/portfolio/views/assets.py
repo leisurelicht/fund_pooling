@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.api import EXPECTED_USER_HEADER, current_user
+from core.db import consistent_read
 from market_data.api import get_asset
 from portfolio.serializers.asset_detail import AssetDetailSerializer
 from portfolio.services.assets import asset_detail
@@ -17,6 +18,7 @@ class AssetDetailView(APIView):
     """Return the public asset and the authenticated user's holdings and cash flows."""
 
     @extend_schema(responses=AssetDetailSerializer)
+    @consistent_read()
     def get(self, request: Request, code: str | None = None) -> Response:
         """Compute the return using only this asset's positions and payments in transit."""
         data = asset_detail(current_user(request), get_asset(request, code), timezone.now())

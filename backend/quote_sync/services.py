@@ -14,7 +14,8 @@ from preferences.models import UserPreferences
 from quote_sync.fx import fx_days, sync_fx
 from quote_sync.models import QuoteSyncState
 from quote_sync.prices import outstanding_price_failures, sync_prices
-from quote_sync.results import Batch, QuoteSyncResult
+from quote_sync.results import Batch, Failure, QuoteSyncResult
+from snapshots.locks import lock_snapshot_book
 from snapshots.quote_gaps import SnapshotRange, pending_sources
 from snapshots.repairs import repair_stored_quotes
 
@@ -58,9 +59,14 @@ def sync_quotes(
     user: User, *, as_of: datetime | None = None, manual: bool = True
 ) -> QuoteSyncResult:
     """Sync enabled sources, including FX for foreign positions and scheduled debits."""
-    state, _ = QuoteSyncState.objects.get_or_create(user=user)
-    preferences = UserPreferences.for_user(user)
-    scope = SyncScope(preferences.price_sync_enabled, preferences.fx_sync_enabled, manual=manual)
+    # Match snapshot sync and clearing: own the book before inserting the unique
+    # state row, including through the deferred user FK check at commit.
+    with locked_book(user.pk):
+        state, _ = QuoteSyncState.objects.get_or_create(user=user)
+        preferences = UserPreferences.for_user(user)
+        scope = SyncScope(
+            preferences.price_sync_enabled, preferences.fx_sync_enabled, manual=manual
+        )
     return _sync(user, state, as_of or timezone.now(), scope)
 
 
@@ -78,19 +84,11 @@ def _sync(user: User, state: QuoteSyncState, as_of: datetime, scope: SyncScope) 
         if scope.fx
         else Batch()
     )
-    # A newly stored mark may retire older alternative dates or restore another
-    # source's baseline. Keep only omissions that still affect a held range or snapshot.
+    # Repairs take the exclusive market lock. Finish them before entering the
+    # shared market/book section that verifies and publishes the result.
     if price.failures or fx.failures:
         repair_stored_quotes(user, day)
-        if price.failures:
-            price.failures = outstanding_price_failures(user, as_of, held, price.failures, period)
-        if fx.failures:
-            needed_fx = {
-                d.isoformat()
-                for d in fx_days(user, held, as_of, manual=scope.manual, period=period)
-            }
-            fx.failures = [f for f in fx.failures if f["date"] in needed_fx]
-    _record_sync(state, price, fx, scoped=period is not None)
+    _record_sync(state, price, fx, as_of, scope)
     return {
         "price": {**price.counts(), "failures": price.failures},
         "fx": fx.counts(),
@@ -98,32 +96,77 @@ def _sync(user: User, state: QuoteSyncState, as_of: datetime, scope: SyncScope) 
     }
 
 
+def _recheck_failures(
+    user: User, price: Batch, fx: Batch, as_of: datetime, scope: SyncScope
+) -> None:
+    """Re-read local obligations after any concurrent repair, settlement or ledger edit."""
+    if not (price.failures or fx.failures):
+        return
+    held = holding_intervals(user, as_of.date()) if scope.period is None else {}
+    if price.failures:
+        price.failures = outstanding_price_failures(user, as_of, held, price.failures, scope.period)
+    if fx.failures:
+        needed = fx_days(user, held, as_of, manual=scope.manual, period=scope.period)
+        needed_dates = {day.isoformat() for day in needed}
+        fx.failures = [f for f in fx.failures if f["date"] in needed_dates]
+
+
+def _other_failures(
+    state: QuoteSyncState, current: QuoteSyncState, price: Batch, fx: Batch, scope: SyncScope
+) -> list[Failure]:
+    """Keep independent results out of this request's own counts and response."""
+    if not current.last_sync_failures:
+        return []
+    # Only a full sync with no intervening publication can replace the list.
+    if scope.period is None and current.revision == state.revision:
+        return []
+    reported = {(f["code"], f["kind"], f["date"]) for f in price.failures + fx.failures}
+    untouched: list[Failure] = []
+    prices, rates = Batch(), Batch()
+    for entry in current.last_sync_failures:
+        key = (entry["code"], entry["kind"], entry["date"])
+        if key in reported:
+            continue
+        if scope.period and key not in price.requested and key not in fx.requested:
+            untouched.append(entry)
+            continue
+        # A fallback requested by a replay can be required by a different close.
+        # Check the whole book before retiring it or a concurrent sync's result.
+        source = rates if entry["kind"] == "fx" else prices
+        source.failures.append(entry)
+    _recheck_failures(
+        state.user,
+        prices,
+        rates,
+        timezone.localtime(current.updated_at, SHANGHAI),
+        SyncScope(price=True, fx=True, manual=True),
+    )
+    return untouched + prices.failures + rates.failures
+
+
 @transaction.atomic
-def _record_sync(state: QuoteSyncState, price: Batch, fx: Batch, *, scoped: bool) -> None:
-    # Only replace failures for the source dates targeted by this replay. Read
-    # the latest list because a manual sync may have finished during the fetch.
-    failures = price.failures + fx.failures
-    if scoped:
-        requested = price.requested | fx.requested
-        if not requested:
-            return
-        current = QuoteSyncState.objects.select_for_update().filter(pk=state.pk).first()
-        if current is None:
-            return
-        failures += [
-            f
-            for f in current.last_sync_failures
-            if (f["code"], f["kind"], f["date"]) not in requested
-        ]
+def _record_sync(
+    state: QuoteSyncState, price: Batch, fx: Batch, as_of: datetime, scope: SyncScope
+) -> None:
+    """Publish against one locked version of the market, the book and the original state."""
+    if scope.period and not (price.requested or fx.requested):
+        return
+    lock_snapshot_book(state.user)
+    current = QuoteSyncState.objects.select_for_update().filter(pk=state.pk).first()
+    if current is None:  # The book was cleared during the fetch, possibly recreated since.
+        return
+    _recheck_failures(state.user, price, fx, as_of, scope)
+    failures = price.failures + fx.failures + _other_failures(state, current, price, fx, scope)
     finished = timezone.now()
+    # Increment the locked row even when the failure list did not change.
+    # The version captured before the download may already be out of date.
     fields: dict[str, object] = {
         "last_sync_failures": failures,
         "updated_at": finished,
+        "revision": current.revision + 1,
     }
     if price.updated:
         fields["price_synced_at"] = finished
     if fx.updated:
         fields["fx_synced_at"] = finished
-    # A book can be cleared during a network request. Never recreate a deleted
-    # state or apply an old result to the replacement row for the same owner.
     QuoteSyncState.objects.filter(pk=state.pk).update(**fields)

@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from market_data.calendar import ecb_reference_day
 from market_data.models import Asset
 from market_data.providers import sources
 
@@ -69,7 +70,7 @@ class SourceTests(SimpleTestCase):
 
     def test_ecb_target_holidays_and_publication_time(self) -> None:
         """Good Friday, Easter Monday and the pre-release trading day use the preceding mark."""
-        self.assertEqual(sources.ecb_reference_day(date(2026, 4, 6)), date(2026, 4, 2))
+        self.assertEqual(ecb_reference_day(date(2026, 4, 6)), date(2026, 4, 2))
         self.assertEqual(
             sources.latest_ecb_day(datetime(2026, 12, 11, 22, 59, tzinfo=sources.SHANGHAI)),
             date(2026, 12, 10),

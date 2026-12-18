@@ -211,18 +211,24 @@ class RecalculateTests(TransactionTestCase):
                 call_command("settle_snapshot", "--date", str(self.wed), "--sync")
         self.assertFalse(DailySnapshot.objects.exists())
 
-    def test_replay_existing_days_and_insert_without_touching_other_dates_or_books(self) -> None:
-        """An inserted Thursday and an overwritten Wednesday use the corrected daily basis."""
+    def test_insert_rebases_only_the_successor_return_and_leaves_other_books_untouched(
+        self,
+    ) -> None:
+        """An inserted Thursday replaces Wednesday as the basis for Friday's existing close."""
         for day, price in [(self.wed, 11), (self.thu, 12), (self.fri, 13)]:
             AssetPrice.objects.create(asset=self.asset, kind="nav", date=day, price=price)
         other = User.objects.create_user("other-range", email="other-range@example.test")
-        for day in (self.tue, self.wed, self.fri):
+        for day in (self.tue, self.wed):
             settle_day(self.user, day)
             settle_day(other, day)
-        frozen = DailySnapshot.objects.exclude(user=self.user, date__range=(self.wed, self.thu))
-        outside = list(frozen.values())
         self.confirm()
+        settle_day(self.user, self.fri)
+        settle_day(other, self.fri)
+        frozen = DailySnapshot.objects.exclude(user=self.user, date__gte=self.wed).order_by("pk")
+        outside = list(frozen.values())
         snapshots = DailySnapshot.objects.filter(user=self.user).order_by("date")
+        successor = snapshots.get(date=self.fri)
+        self.assertEqual(successor.daily_gain, 150)
         self.assertEqual(snapshots.get(date=self.wed).in_transit, 500)
         expected = {"recalculated": [str(self.wed), str(self.thu)], "skipped": [], "total": 2}
         self.assertEqual(self.recalculate(self.wed, self.thu), expected)
@@ -232,7 +238,13 @@ class RecalculateTests(TransactionTestCase):
             [(550, 0, 50), (600, 0, 50)],
         )
         saved = list(actual.values())
+        successor.refresh_from_db()
+        self.assertEqual((successor.total_market_value, successor.daily_gain), (650, 50))
+        self.assertEqual(successor.daily_gain_pct, Decimal("8.3333"))
+        timestamp = successor.updated_at
         self.assertEqual(self.recalculate(self.wed, self.thu), expected)
+        successor.refresh_from_db()
+        self.assertEqual(successor.updated_at, timestamp)
         self.assertEqual(list(actual.values()), saved)
         self.assertEqual(list(frozen.values()), outside)
 
@@ -273,9 +285,9 @@ class RecalculateTests(TransactionTestCase):
                 connections.close_all()
 
         def write_then_edit(
-            user: User, day: date, previous: DailySnapshot | None
+            user: User, day: date, previous: DailySnapshot | None, *, reprice_only: bool = False
         ) -> tuple[DailySnapshot, bool]:
-            result = write(user, day, previous)
+            result = write(user, day, previous, reprice_only=reprice_only)
             if day == self.wed:
                 with ThreadPoolExecutor(max_workers=1) as worker:
                     worker.submit(edit).result(timeout=5)

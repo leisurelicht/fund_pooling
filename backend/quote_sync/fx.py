@@ -5,7 +5,7 @@ from datetime import date, datetime
 from django.contrib.auth.models import User
 from django.db import DatabaseError
 
-from market_data.calendar import ONE_DAY, SHANGHAI
+from market_data.calendar import ONE_DAY, SHANGHAI, ecb_reference_day
 from market_data.models import Asset, FxRate
 from market_data.providers import sources
 from market_data.services.quotes import store_quotes
@@ -29,16 +29,16 @@ def fx_days(
     required = pending_fx_dates(user, today, "USD", "CNY", period)
     if period is None:
         required.update(usd_rate_dates(user, today))
-    days = {min(sources.ecb_reference_day(day), latest) for day in required}
+    days = {min(ecb_reference_day(day), latest) for day in required}
     if manual and period is None:
         days.add(latest)
     for pk in Asset.objects.filter(pk__in=held, currency="USD").values_list("pk", flat=True):
         for start, end in held[pk]:
-            first = sources.ecb_reference_day(start)
-            day = min(sources.ecb_reference_day(end), latest)
+            first = ecb_reference_day(start)
+            day = min(ecb_reference_day(end), latest)
             while day >= first:
                 days.add(day)
-                day = sources.ecb_reference_day(day - ONE_DAY)
+                day = ecb_reference_day(day - ONE_DAY)
     if days:
         days.difference_update(
             FxRate.objects.filter(
@@ -57,10 +57,13 @@ def sync_fx(days: set[date]) -> Batch:
     try:
         marks = sources.usd_cny_rates(days)
         written = store_quotes(
+            # These dates were missing before the download. A concurrent fill
+            # may already have settled snapshots at its rate.
+            revise_rates=False,
             rates=[
                 FxRate(base="USD", quote="CNY", date=day, rate=rate, provider=sources.FX_PROVIDER)
                 for day, rate in marks.items()
-            ]
+            ],
         )
         missing = [
             failure("USD/CNY", "fx", day, "欧洲央行缺少同日双边报价")

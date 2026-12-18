@@ -13,6 +13,8 @@ class QuoteSyncState(models.Model):
     price_synced_at = models.DateTimeField(null=True, blank=True)
     fx_synced_at = models.DateTimeField(null=True, blank=True)
     last_sync_failures = models.JSONField(default=list, blank=True)
+    # A publication can have the same timestamp and failures as its predecessor.
+    revision = models.PositiveBigIntegerField(default=0, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

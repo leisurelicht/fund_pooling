@@ -1,6 +1,9 @@
 """每日快照和按用途记录的行情依赖。"""
 
+import datetime as dt
+
 from django.conf import settings
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 
 from market_data.models import Asset, AssetPrice
@@ -16,6 +19,9 @@ class SnapshotRebuild(models.Model):
         related_name="snapshot_rebuild",
     )
     from_date = models.DateField(null=True)
+    # Independent, ordered settlement dates. A correction must not create or
+    # rewrite the intervening history like a ledger edit would.
+    reprice_dates = ArrayField(models.DateField(), default=list, blank=True)
     quote_from = models.DateField(null=True)
     quote_to = models.DateField(null=True)
     quote_request = models.UUIDField(null=True, editable=False)
@@ -23,13 +29,13 @@ class SnapshotRebuild(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        """The calendar cursor may be cleared only while a quote request remains."""
+        """Keep a calendar cursor, a set of revised closes or a valid download request."""
 
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    models.Q(
-                        from_date__isnull=False,
+                    (models.Q(from_date__isnull=False) | ~models.Q(reprice_dates=[]))
+                    & models.Q(
                         quote_from__isnull=True,
                         quote_to__isnull=True,
                         quote_request__isnull=True,
@@ -46,7 +52,15 @@ class SnapshotRebuild(models.Model):
         ]
 
     def __str__(self) -> str:
-        return f"{self.user_id} / {self.from_date or self.quote_from}"
+        return f"{self.user_id} / {self.first_day or self.quote_from}"
+
+    @property
+    def first_day(self) -> dt.date | None:
+        """Earliest unprocessed close, including revisions preceding a ledger edit."""
+        if not self.reprice_dates:
+            return self.from_date
+        first = self.reprice_dates[0]
+        return min(first, self.from_date) if self.from_date else first
 
 
 class DailySnapshot(models.Model):
@@ -101,6 +115,32 @@ class DailySnapshot(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user.username} {self.date}"
+
+
+class SnapshotQuoteUse(models.Model):
+    """需随行情重算的持仓或初始份额，包含披露期未结束且另有缺口的估值。"""
+
+    snapshot = models.ForeignKey(DailySnapshot, on_delete=models.CASCADE, related_name="quote_uses")
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=8, choices=AssetPrice.Kind.choices)
+    currency = models.CharField(max_length=3)
+    date = models.DateField(verbose_name="估值日")
+
+    class Meta:
+        """Use the same price for all channels of an asset traded at the same venue."""
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["snapshot", "date", "asset", "kind"], name="unique_snapshot_quote_use"
+            )
+        ]
+        indexes = [
+            models.Index(fields=["asset", "kind", "date"], name="snapshot_price_use_idx"),
+            models.Index(fields=["currency", "date"], name="snapshot_fx_use_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.snapshot_id} / {self.asset_id} {self.kind} {self.date}"
 
 
 class DependencyScope(models.TextChoices):

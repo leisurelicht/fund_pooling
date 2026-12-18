@@ -157,9 +157,9 @@ class SnapshotRebuildTests(TransactionTestCase):
         write = settlement._write_snapshot
 
         def gated(
-            user: User, day: date, previous: DailySnapshot | None
+            user: User, day: date, previous: DailySnapshot | None, *, reprice_only: bool = False
         ) -> tuple[DailySnapshot, bool]:
-            result = write(user, day, previous)
+            result = write(user, day, previous, reprice_only=reprice_only)
             if day == self.wed:
                 raise DataError("internal SQL error")
             return result
@@ -189,11 +189,11 @@ class SnapshotRebuildTests(TransactionTestCase):
         write = settlement._write_snapshot
 
         def fail_gap(
-            user: User, day: date, previous: DailySnapshot | None
+            user: User, day: date, previous: DailySnapshot | None, *, reprice_only: bool = False
         ) -> tuple[DailySnapshot, bool]:
             if day == self.thu:
                 raise DataError
-            return write(user, day, previous)
+            return write(user, day, previous, reprice_only=reprice_only)
 
         with patch.object(settlement, "_write_snapshot", fail_gap):
             run_rebuild(self.owner.pk)

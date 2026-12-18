@@ -20,6 +20,7 @@ from snapshots.models import (
     DailySnapshot,
     SnapshotFxDependency,
     SnapshotPriceDependency,
+    SnapshotQuoteUse,
     SnapshotRebuild,
 )
 from transactions.models import (
@@ -48,6 +49,7 @@ SCOPE: dict[str, tuple[models.Manager[models.Model], str]] = {
     "sip_missing_rates": (SIPMissingRate.objects, "plan__user"),
     "snapshot_price_dependencies": (SnapshotPriceDependency.objects, "snapshot__user"),
     "snapshot_fx_dependencies": (SnapshotFxDependency.objects, "snapshot__user"),
+    "snapshot_quote_uses": (SnapshotQuoteUse.objects, "snapshot__user"),
 }
 
 

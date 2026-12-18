@@ -19,7 +19,7 @@ from transactions.models import Transaction
 
 
 class FxRateSettlementTests(TestCase):
-    """修订和删除仅回补仍有依赖的估值及其后续收益。"""
+    """验证修订和删除时的即时回补，已完整的估值另由后台任务重算。"""
 
     friday = date(2026, 11, 20)
     monday = date(2026, 11, 23)
@@ -101,6 +101,19 @@ class FxRateSettlementTests(TestCase):
         self.assertIsNone(self.snap(self.tuesday).daily_gain)
         self.order.refresh_from_db()
         self.assertEqual(self.order.fx_rate, 6)
+
+    def test_weekend_closes_on_friday_reference_rate(self) -> None:
+        """周六的美元估值等待周五的汇率，周五补齐后无须再等周末报价。"""
+        saturday = self.friday + timedelta(days=1)
+        settle_day(self.order.user, saturday)
+        self.assertTrue(self.snap(saturday).fx_dependencies.exists())
+        self.put(self.friday, 7)
+        snap = self.snap(saturday)
+        self.assertEqual((snap.total_market_value, snap.missing_fx), (7000, 0))
+        self.assertFalse(snap.fx_dependencies.exists())
+        self.assertEqual(snap.valuation_inputs, [])
+        settle_day(self.order.user, saturday, force=True)
+        self.assertEqual(self.snap(saturday).valuation_inputs, [])
 
     def test_price_gap_retains_exact_rate_dependency(self) -> None:
         """即使估值日有同日汇率，缺少价格时也允许修订汇率。"""

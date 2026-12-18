@@ -34,6 +34,7 @@ function setup(t, fetch) {
 
 test('合并三类价格并按日期倒序，自动报价无删除入口，场外只能填写净值', async () => {
   const html = await renderToString(h(PriceList, { asset }))
+  assert.match(html, /自动重算受影响的历史快照和收益，交易记录保持不变/)
   assert.match(html, /填写价格/)
   assert.match(html, /2024-02-29.*IOPV.*2\.3050.*手工.*2024-02-28.*收盘价.*2\.2000.*自动.*净值.*2\.1000.*自动/s)
   assert.deepEqual(html.match(/aria-label="删除[^"]*"/g), ['aria-label="删除 2024-02-29 IOPV"'])

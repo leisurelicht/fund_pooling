@@ -14,7 +14,7 @@ const stats = {
   user_id: 7, transactions: 128, sip_plans: 3, sip_create_requests: 5, channels: 4, snapshots: 46, sync_states: 1,
   redemption_receipts: 2, redemption_cancellations: 1, transaction_status_changes: 3, sip_reconciliations: 0,
   sip_slot_occupancies: 1, sip_schedule_windows: 2, sip_missing_rates: 0,
-  snapshot_price_dependencies: 2, snapshot_fx_dependencies: 1, snapshot_rebuilds: 1,
+  snapshot_price_dependencies: 2, snapshot_fx_dependencies: 1, snapshot_quote_uses: 3, snapshot_rebuilds: 1,
 }
 
 async function render(t, respond, run, props = {}) {

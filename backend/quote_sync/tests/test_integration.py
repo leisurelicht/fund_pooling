@@ -153,6 +153,54 @@ class PlanValuationTests(TransactionTestCase):
         order = self.plan.transactions.get()
         self.assertEqual((order.trade_date, order.fx_rate, order.amount), (self.monday, 7, 100))
 
+    def test_shared_revisions_do_not_rebook_a_confirmed_debit(self) -> None:
+        """另一账号修正扣款日和确认日行情，原定投扣款及成本应保持不变。"""
+        self.enterContext(patch("django.utils.timezone.now", return_value=self.close))
+        FxRate.objects.create(base="USD", quote="CNY", date=self.monday, rate=7)
+        FxRate.objects.create(base="USD", quote="CNY", date=self.tuesday, rate=8)
+        AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.tuesday, price=11)
+        call_command("generate_sip_orders", "--date", str(self.monday), stdout=StringIO())
+        order = self.plan.transactions.get()
+        confirmed = self.client.post(
+            reverse("transactions:confirm", args=[order.pk]),
+            {"shares": "10", "nav": "10", "confirm_date": str(self.tuesday)},
+            content_type="application/json",
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        call_command("rebuild_snapshots")
+        self.assertEqual(self.user.snapshots.get(date=self.tuesday).daily_gain, 180)
+
+        open_page(self.client, User.objects.create_user("editor", email="editor@example.test"))
+        for day, rate in ((self.monday, 8), (self.tuesday, 9)):
+            response = self.client.post(
+                reverse("market_data:fx-rate-list"),
+                {"date": str(day), "base": "USD", "quote": "CNY", "rate": rate},
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+        price = self.client.post(
+            reverse("market_data:asset-prices", args=[self.asset.code]),
+            {"date": str(self.tuesday), "kind": "nav", "price": "12"},
+            content_type="application/json",
+        )
+        self.assertEqual(price.status_code, 200, price.content)
+        self.assertEqual(
+            self.client.get(reverse("snapshots:rebuild-status")).json()["status"], "idle"
+        )
+        self.assertEqual(SnapshotRebuild.objects.get().reprice_dates, [self.tuesday])
+        call_command("rebuild_snapshots")
+        call_command("generate_sip_orders", "--date", str(self.monday), stdout=StringIO())
+        debit = self.plan.transactions.get()
+        self.assertEqual((debit.pk, debit.amount, debit.fx_rate, debit.nav), (order.pk, 100, 7, 10))
+        self.assertEqual(self.user.snapshots.get(date=self.monday).in_transit, 700)
+        snap = self.user.snapshots.get(date=self.tuesday)
+        _, totals = calculate_positions(self.user, self.tuesday, as_of=self.close)
+        self.assertEqual(
+            (snap.total_market_value, snap.remaining_cost, snap.daily_gain), (1080, 700, 380)
+        )
+        self.assertEqual((totals.market_value, totals.holding_gain), (1080, 380))
+        self.assertFalse(SnapshotRebuild.objects.exists())
+
     def test_repair_failure_rolls_back_only_affected_source(self) -> None:
         """快照修复出错时，同批价格不能落库。汇率仍能同步，稍后只需重试价格。"""
         fund = Asset.objects.create(code="CNY", name="人民币基金", type="index")
