@@ -5,7 +5,7 @@ import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { default: ChannelManager } = await server.ssrLoadModule('/src/components/settings/ChannelManager.vue')
 const first = { id: 1, preset_id: null, preset_name: null, alias: '', name: '支付宝', type: 'third_party', is_default: true, is_archived: false, is_used: false }
 const second = { ...first, id: 2, name: '天天基金', is_default: false }
@@ -37,6 +37,47 @@ test('设置页保留渠道类型、默认标签、归档行和分页操作', as
   assert.equal(html.match(/class="badge"/g).length, 1)
   assert.match(html, /上一页.*下一页/s)
   assert.match(html, /第三方平台.*银行.*券商.*直销/s)
+})
+
+test('切换账号后渠道列表、预置目录和选择器都提示刷新页面', async t => {
+  const detail = '登录账号已变化，请刷新页面'
+  const { form } = await setup(t, () => Response.json({ detail }, { status: 403 }))
+  await form.load(1)
+  assert.equal(form.loadError.value, detail)
+
+  const { default: Picker } = await server.ssrLoadModule('/src/components/settings/ChannelPresetPicker.vue')
+  const { default: Dropdown } = await server.ssrLoadModule('/src/components/shared/ChannelDropdown.vue')
+  for (const [component, props] of [[Picker, { selected: null, busy: false }], [Dropdown, {}]]) {
+    const html = await renderToString(h({
+      ...component,
+      async setup(props, context) {
+        const state = component.setup(props, context)
+        await state.load()
+        return state
+      },
+    }, props))
+    assert.ok(html.includes(detail))
+  }
+})
+
+test('渠道写入被拒绝后清除旧列表，不自动重发或读取新账本', async t => {
+  const detail = '登录账号已变化，请刷新页面'
+  const calls = []
+  const { form } = await setup(t, (_, { method }) => {
+    calls.push(method)
+    return Response.json({ detail }, { status: 403 })
+  }, page([first, second]))
+  form.name.value = '新渠道'
+  await form.save()
+  assert.equal(form.formError.value, detail)
+  assert.equal(form.result.value, null)
+  await form.changeStatus(second, 'default')
+  await form.askDelete(second)
+  await form.confirmDelete()
+  assert.equal(form.loadError.value, detail)
+  assert.equal(form.deleting.value, null)
+  assert.equal(form.busy.value, false)
+  assert.deepEqual(calls, ['POST', 'PATCH', 'DELETE'])
 })
 
 test('新建只发送有效的名称和类型，重复提交只写一次，再按服务端结果显示默认渠道', async t => {

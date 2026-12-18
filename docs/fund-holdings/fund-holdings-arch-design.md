@@ -24,7 +24,7 @@
 | Vue SPA | 展示、录入交互、数字格式化，不参与收益计算 |
 | DRF 接口 | 鉴权、参数校验、序列化、筛选分页 |
 | 领域计算（纯函数） | 份额重放、摊薄成本、收益与收益率 |
-| PostgreSQL | Asset、AssetPrice、Channel、UserChannel、Transaction、SIPPlan、DailySnapshot |
+| PostgreSQL | Asset、AssetPrice、Channel、UserChannel、Transaction、SIPCreateRequest、SIPPlan、DailySnapshot |
 
 `channels` 维护渠道目录和个人配置。`market_data` 维护跨账户复用的资产、产品规则、交易日历、价格、汇率和行情源。
 [用户偏好](../preferences/preferences-design.md)维护当前账号的外观与行情同步开关。
@@ -45,7 +45,8 @@
 | UserChannel | 个人渠道、别名、默认与归档状态 | 是 |
 | Transaction | 一笔买卖/分红/初始持仓的事实记录 | 是 |
 | TransactionStatusChange | 普通交易与定投实扣共用的状态历史，记录原交易及可选的补位交易 | 否，随原交易归属 |
-| SIPPlan | 定投意向（仅基金） | 是 |
+| SIPCreateRequest | 定投新建请求与结果 | 是 |
+| SIPPlan | 已创建的定投计划 | 是 |
 | DailySnapshot | 用户每日资产定格 | 是 |
 | UserPreferences | 账号级主题、涨跌配色、价格和汇率同步开关 | 是 |
 | QuoteSyncState | 当前账本最近同步的成功时间与失败明细 | 是 |
@@ -215,6 +216,8 @@ UI 必须成对录入：选「转出」时指定目标渠道与场所，系统�
 **为什么单独存 fx_rate**：成本必须用成交当时的汇率折算，否则今天的汇率波动会凭空改变历史成本。
 
 ### 3.7 SIPPlan
+
+定投先在服务端登记，确认时才进入排期。新建请求独立关联账号，完成后指向唯一计划。放弃或过期的请求不能再确认，清空账本会删除该账号的全部请求。这样在网络中断或浏览器存储失效时，也能核对同一次操作。详见[定投设计](../sips/sips-design.md)。
 
 | 字段 | 说明 |
 |---|---|
@@ -578,7 +581,9 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | GET | `/api/data-management/stats/` | 清空前只读预览当前用户将删除的个人数据计数，共享行情不在范围内 |
 | POST | `/api/data-management/clear/` | 按确认口令清空当前用户的账本数据。共享资产、基金价格和汇率全部保留，含自动同步及手工录入的记录 |
 | POST | `/api/snapshots/recalculate/` | 按区间重算快照，显式触发 |
-| GET/POST | `/api/sips/` | 定投计划（分页）/ 新建 |
+| GET/POST | `/api/sips/create-requests/` | 查看待确认请求或登记新建条款 |
+| GET/DELETE | `/api/sips/create-requests/{id}/` | 核对或放弃请求，已创建的计划不会被删除 |
+| GET/POST | `/api/sips/` | 查看定投计划或确认已登记请求 |
 | PATCH | `/api/sips/{id}/` | 暂停、恢复、修改 |
 | GET | `/api/snapshots/?from=&to=` | 资产走势区间 |
 
@@ -601,7 +606,7 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | 同端点登记延期余量全部取消 | `outcome=cancel_remainder`、`cancelled_on`、原申请版本、请求幂等键。单独保存结案结果，原成交回单保留 |
 | 同端点确认场外赎回净款 | 全额及分次成交均可传原币金额 `net_proceeds`。显式 `fee: null` 表示本次回单未提供赎回费，此时必填净款。费用已知时可省略净款，由本次毛额减费用得出。净款和已知费用均为非负数，零是有效值 |
 | `POST /api/transactions/` 的补充字段 | `realized_gain`（仅 opening_balance） |
-| `POST /api/sips/` | `asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`（daily 可空）、`on_non_trading`（默认 postpone）、`start_date`、`end_type`、`end_count` / `end_date` |
+| 定投创建 | 登记时提交完整条款和幂等键，确认时仅提交服务端签发的编号，详见[定投接口与重试规则](../sips/sips-implement.md) |
 | `POST /api/market-data/assets/` | `code`、`name`、`type`、`currency`、`market`、`is_listed`、`manager` / `risk_level` 可空 |
 | `POST /api/market-data/assets/{code}/prices/` | `date`、`kind`、`price`；同日 auto 行就地升级为 manual |
 | `POST /api/market-data/fx-rates/` | `date`、`base`、`quote`、`rate` |
@@ -868,3 +873,4 @@ sell 记 +净卖出款（场外赎回取平台确认日）、现金分红记 +�
 | v62 | 2026-12-17 | 将账本数据管理和收益分析拆出持仓查询，明确共享估值、历史读取和清空的边界，不增加数据表。 |
 | v63 | 2026-12-17 | 明确全额确认、赎回回单和转移配对的写入约束，使交易列表与跨日重放共用相同事实。 |
 | v64 | 2026-12-17 | 补充历史缺口检测、连续补算和即时补行情流程，让收益能在下一次日结前更新。 |
+| v65 | 2026-12-17 | 将定投新建请求与计划分开管理，让重试、放弃和清空都以服务端结果为准。 |

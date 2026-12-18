@@ -4,6 +4,7 @@ import type { LedgerCounts } from '@/types/dataManagement'
 defineProps<{ counts: LedgerCounts }>()
 
 const records = {
+  sip_create_requests: '定投创建请求',
   redemption_receipts: '赎回回单', redemption_cancellations: '赎回结案记录',
   transaction_status_changes: '交易状态记录', sip_reconciliations: '定投核对记录',
   sip_slot_occupancies: '定投期次占用', sip_schedule_windows: '定投排期记录',

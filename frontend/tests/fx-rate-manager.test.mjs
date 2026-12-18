@@ -4,7 +4,7 @@ import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { default: Manager } = await server.ssrLoadModule('/src/components/settings/FxRateManager.vue')
 const auto = { date: '2026-11-20', base: 'USD', quote: 'CNY', rate: '7.100000', source: 'auto' }
 const manual = { ...auto, rate: '7.250000', source: 'manual' }

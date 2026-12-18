@@ -4,12 +4,12 @@ from typing import Any
 
 from django.db import models
 from drf_spectacular.utils import extend_schema
-from rest_framework import generics, permissions
+from rest_framework import generics
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from accounts.locks import locked_book
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, StandardPagination, current_user
+from core.api import EXPECTED_USER_HEADER, StandardPagination, current_user
 from transactions.models import Transaction
 from transactions.queries import transaction_rows
 from transactions.serializers.entry import EntryIdentity, EntrySerializer
@@ -37,7 +37,6 @@ class TransactionPagination(StandardPagination):
 class TransactionListView(generics.ListAPIView[Transaction]):
     """Browse the current owner's ledger or post one new entry on the same collection."""
 
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
     serializer_class = TransactionListRowSerializer
     pagination_class = TransactionPagination
 

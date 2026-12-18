@@ -3,11 +3,11 @@
 from django.db import DataError, models
 from django.http import Http404
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import generics, permissions, status
+from rest_framework import generics, status
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from core.api import StandardPagination
+from core.api import EXPECTED_USER_HEADER, StandardPagination
 from market_data.models import FxRate
 from market_data.serializers.fx_rates import (
     FxPairSerializer,
@@ -26,11 +26,11 @@ from market_data.services.quotes import AutomaticRateError, delete_manual_rate, 
         ]
     )
 )
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class FxRateView(generics.ListAPIView[FxRate]):
     """所有账本共享人民币汇率。"""
 
     serializer_class = FxRateSerializer
-    permission_classes = [permissions.IsAuthenticated]
     pagination_class = StandardPagination
 
     def get_queryset(self) -> models.QuerySet[FxRate, FxRate]:

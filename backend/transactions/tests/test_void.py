@@ -15,6 +15,7 @@ from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import AssetPrice
 from sips.models import SIPPlan, SIPReconciliation
 from snapshots.models import DailySnapshot
@@ -306,7 +307,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(self.action(original, "restore", void_id=change.pk).status_code, 404)
         self.client.logout()
         self.assertEqual(self.action(original, "void").status_code, 403)
-        self.client.force_login(User.objects.create_user("elsewhere", email="else@example.invalid"))
+        open_page(self.client, User.objects.create_user("elsewhere", email="else@example.invalid"))
         for name in ("restore", "void"):
             self.assertEqual(self.action(original, name, void_id=change.pk).status_code, 404)
 
@@ -369,7 +370,7 @@ class VoidRestoreTests(ConfirmationBook, TransactionTestCase):
             url, data = request
             try:
                 client = Client()
-                client.force_login(self.user)
+                open_page(client, self.user)
                 barrier.wait(timeout=5)
                 return client.post(url, data, content_type="application/json").status_code
             finally:

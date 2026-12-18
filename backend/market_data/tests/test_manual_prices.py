@@ -10,6 +10,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice
 from market_data.services.quotes import store_quotes
 
@@ -22,7 +23,7 @@ class ManualPriceApiTests(TestCase):
     def setUp(self) -> None:
         """Use a code that also has its own sync route."""
         self.user = User.objects.create_user("editor", email="editor@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.asset = Asset.objects.create(code="sync", type="index", is_listed=True)
         self.url = reverse("market_data:asset-prices", args=[self.asset.code])
         self.history = reverse("market_data:asset-price-list")
@@ -71,7 +72,7 @@ class ManualPriceApiTests(TestCase):
                     body | {"source": "manual"},
                 )
             self.assertEqual(asset.prices.count(), 3)
-        self.client.force_login(User.objects.create_user("reader", email="reader@example.test"))
+        open_page(self.client, User.objects.create_user("reader", email="reader@example.test"))
         params = {"code": "..", "from": self.key["date"], "to": self.key["date"]}
         self.assertEqual(
             self.client.get(self.history, params).json(),

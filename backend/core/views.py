@@ -23,6 +23,8 @@ from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.views import APIView
 
+from core.api import EXPECTED_USER_HEADER
+from core.permissions import SameSessionUser
 from core.serializers import (
     ApiRootSerializer,
     ErrorSerializer,
@@ -121,9 +123,12 @@ class SystemInfoView(APIView):
     一旦公开就等于给攻击者提供精确的攻击面清单。
     """
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [SameSessionUser, IsAdminUser]
 
-    @extend_schema(responses={200: SystemInfoSerializer, 403: ErrorSerializer})
+    @extend_schema(
+        parameters=[EXPECTED_USER_HEADER],
+        responses={200: SystemInfoSerializer, 403: ErrorSerializer},
+    )
     def get(self, _request: Request) -> Response:
         """返回 Python / Django / 数据库等运行环境信息。"""
         return Response(

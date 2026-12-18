@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice, FxRate
 from market_data.providers import sources
@@ -37,7 +38,7 @@ class PlanValuationTests(TransactionTestCase):
     def setUp(self) -> None:
         """没有持仓和任何初始行情的美元定投。"""
         self.user = User.objects.create_user("investor", email="investor@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.asset = Asset.objects.create(code="USD", name="美元基金", currency="USD", type="index")
         self.plan = SIPPlan.objects.create(
             user=self.user,

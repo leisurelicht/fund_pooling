@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice
 from snapshots.models import DailySnapshot
@@ -26,7 +27,7 @@ class PortfolioReadTests(TestCase):
         """准备今天、明天和其他用户三种范围的数据。"""
         self.user = User.objects.create_user("reader", email="reader@example.test")
         other = User.objects.create_user("another", email="another@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.asset = Asset.objects.create(code="FOCUS", name="组合基金", type="index")
         other_asset = Asset.objects.create(code="OTHER", name="其他基金", type="index")
         tomorrow = self.day + timedelta(days=1)

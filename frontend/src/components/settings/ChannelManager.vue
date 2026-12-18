@@ -43,6 +43,15 @@ const submitText = computed(() => {
 })
 let active = true
 
+function showAccessError(error: unknown) {
+  if (!(error instanceof ApiError) || error.status !== 403) return false
+  // 旧标签页重读仍会被拒绝，隐藏旧列表并提示用户刷新页面。
+  result.value = null
+  savedId.value = null
+  loadError.value = error.message
+  return true
+}
+
 async function load(target: number) {
   if (!active || loading.value) return
   loading.value = true
@@ -64,6 +73,7 @@ async function load(target: number) {
       return
     }
   } catch (error) {
+    if (showAccessError(error)) return
     if (error instanceof ApiError && error.status === 404 && page.value > 1) {
       page.value = 1
       savedId.value = null
@@ -142,6 +152,7 @@ async function save() {
   } catch (error) {
     if (error instanceof ApiError && error.status < 500) {
       formError.value = error.message
+      if (showAccessError(error)) return
       if (error.status === 404 || error.status === 409) {
         if (preset) {
           selected.value = null
@@ -171,6 +182,7 @@ async function changeStatus(channel: UserChannel, action: 'default' | 'archive')
     const state = makeDefault ? '已设为默认' : changed.is_archived ? '已归档' : '已取消归档'
     await refresh(changed, `「${changed.name}」${state}`)
   } catch (error) {
+    if (showAccessError(error)) return
     actionError.value = error instanceof ApiError && error.status < 500
       ? error.message : '未收到操作结果，请先核对渠道列表。'
     savedId.value = null
@@ -200,6 +212,7 @@ async function confirmDelete() {
     if (channel.is_default) target = 1
     else if (result.value?.results.length === 1 && target > 1) target--
   } catch (error) {
+    if (showAccessError(error)) return
     // 打开确认窗口后仍可能出现新的引用，保留 409 原因并重读可用操作。
     actionError.value = error instanceof ApiError && error.status < 500
       ? error.message : '未收到删除结果，请先核对渠道列表。'

@@ -9,9 +9,9 @@ const server = await createTestServer()
 const { default: Actions } = await server.ssrLoadModule('/src/components/data-management/DataActions.vue')
 const { session } = await server.ssrLoadModule('/src/auth/session.ts')
 const ledger = await server.ssrLoadModule('/src/stores/ledger.ts')
-const recovery = await server.ssrLoadModule('/src/stores/sips.ts')
+const { lastChannel, rememberChannel } = await server.ssrLoadModule('/src/stores/sips.ts')
 const stats = {
-  user_id: 7, transactions: 128, sip_plans: 3, channels: 4, snapshots: 46, sync_states: 1,
+  user_id: 7, transactions: 128, sip_plans: 3, sip_create_requests: 5, channels: 4, snapshots: 46, sync_states: 1,
   redemption_receipts: 2, redemption_cancellations: 1, transaction_status_changes: 3, sip_reconciliations: 0,
   sip_slot_occupancies: 1, sip_schedule_windows: 2, sip_missing_rates: 0,
   snapshot_price_dependencies: 2, snapshot_fx_dependencies: 1, snapshot_rebuilds: 1,
@@ -102,6 +102,7 @@ test('统计明确展示删除范围与保留范围，不能靠多余空格或�
   assert.match(html, /外观和数据源开关也会保留/)
   assert.match(html, /交易状态记录 3 条/)
   assert.match(html, /定投核对记录 0 条/)
+  assert.match(html, /定投创建请求 5 条/)
   assert.match(html, /预置渠道、个人别名和私有渠道。系统预置目录会保留/)
   assert.match(html, /保留资产字典及全部价格、汇率（含手工录入）/)
   assert.match(html, /此操作不可恢复/)
@@ -164,13 +165,18 @@ test('丢失清空回执后只重读统计，重新输入前不得重发', async
 })
 
 test('精确确认只 POST 一次，清理当前账本遗留状态，用实际删除计数回到总览', async t => {
+  const values = new Map()
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  } })
+  t.after(() => { delete globalThis.localStorage })
   const { calls, routes } = await render(t, method => Response.json(
-    method === 'POST' ? { ...stats, transactions: 129 } : stats,
+    method === 'POST' ? { ...stats, transactions: 129, sip_create_requests: 6 } : stats,
   ), async actions => {
     ledger.publishLedgerReceipt(session.user, { id: 42 })
-    recovery.rememberCreate(7, { key: 'pending-7' })
-    recovery.rememberCreate(8, { key: 'pending-8' })
-    t.after(() => recovery.rememberCreate(8, null))
+    rememberChannel(7, 12)
+    rememberChannel(8, 34)
     await actions.loadPreview()
     actions.confirmText.value = '确认删除'
     await Promise.all([actions.submit(), actions.submit()])
@@ -187,15 +193,16 @@ test('精确确认只 POST 一次，清理当前账本遗留状态，用实际�
   assert.deepEqual(routes, [{ name: 'home' }])
   assert.equal(ledger.ledgerReceipt.value, null)
   assert.equal(ledger.clearReceipt.value.transactions, 129)
-  assert.equal(recovery.pendingCreate(7), null)
-  assert.equal(recovery.pendingCreate(8).key, 'pending-8')
+  assert.equal(ledger.clearReceipt.value.sip_create_requests, 6)
+  assert.equal(lastChannel(7), null)
+  assert.equal(lastChannel(8), 34)
   session.user = { id: 8 }
   assert.equal(ledger.clearReceipt.value, null)
 })
 
 test('缺少关联表计数时拒绝预览，清空回执不完整时只允许重新核对', async t => {
   const { calls, routes } = await render(t, (_, n) => Response.json(
-    n === 2 ? stats : { ...stats, snapshot_price_dependencies: undefined },
+    n === 2 ? stats : n === 1 ? { ...stats, sip_create_requests: undefined } : { ...stats, snapshot_price_dependencies: undefined },
   ), async actions => {
     await actions.loadPreview()
     assert.match(actions.error.value, /完整的账本统计/)

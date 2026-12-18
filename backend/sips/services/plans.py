@@ -1,47 +1,14 @@
-"""Create or edit plans under the owner lock without changing already booked orders."""
+"""Edit plans under the owner lock without changing already booked orders."""
 
 from datetime import date, datetime
 from typing import Any
-from uuid import UUID
 
 from django.contrib.auth.models import User
 
-from channels.models import UserChannel
 from core.errors import ConflictError, InvalidInputError, MissingRecordError
-from core.idempotency import fingerprint
-from market_data.models import Asset
 from sips.domain.terms import plan_terms
 from sips.models import SIPPlan
 from sips.services.quota import confirmed_target_reached
-
-
-def create_plan(user: User, values: dict[str, Any], key: UUID | None) -> tuple[SIPPlan, bool]:
-    """Replay an existing intent before checking current availability of its asset or channel."""
-    fields = plan_terms(values)
-    signature = fingerprint(fields) if key else ""
-    if key:
-        prior = SIPPlan.objects.filter(user=user, create_request_id=key).first()
-        if prior:
-            if prior.create_fingerprint != signature:
-                raise ConflictError("该次新建请求已经保存，请重新核对计划")
-            return prior, False
-    asset = Asset.objects.select_for_update().filter(code=fields.pop("asset_code")).first()
-    if asset is None or asset.status == Asset.Status.LIQUIDATED:
-        raise InvalidInputError({"asset_code": "请选择尚未清盘的资产"})
-    channel = UserChannel.objects.filter(
-        pk=fields.pop("channel_id"), user=user, is_archived=False
-    ).first()
-    if channel is None:
-        raise InvalidInputError({"channel_id": "请选择当前账本中未归档的渠道"})
-    plan = SIPPlan.objects.create(
-        user=user,
-        asset=asset,
-        channel=channel,
-        create_request_id=key,
-        create_fingerprint=signature,
-        **fields,
-    )
-    return plan, True
 
 
 def plan_for_update(user: User, pk: int) -> SIPPlan:

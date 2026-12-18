@@ -54,3 +54,6 @@ class ErrorSerializer(serializers.Serializer[Any]):
     """错误响应体。"""
 
     detail = serializers.CharField()
+    code = serializers.CharField(
+        required=False, help_text="session_user_changed 表示需要重新确认账号，不应自动重试。"
+    )

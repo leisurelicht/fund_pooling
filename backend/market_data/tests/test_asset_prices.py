@@ -7,6 +7,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice
 
 
@@ -17,7 +18,7 @@ class AssetPriceRangeTests(TestCase):
 
     def setUp(self) -> None:
         """Mix different sources, kinds, codes and a gap between observations."""
-        self.client.force_login(User.objects.create_user("chart", email="chart@example.test"))
+        open_page(self.client, User.objects.create_user("chart", email="chart@example.test"))
         self.asset = Asset.objects.create(code="ETF", type="index", is_listed=True)
         self.url = reverse("market_data:asset-prices", args=[self.asset.code])
         other = Asset.objects.create(code="OTHER", type="index")
@@ -65,7 +66,7 @@ class AssetPriceRangeTests(TestCase):
                 for d in reversed(days)
             ]
         )
-        self.client.force_login(User.objects.create_user("second", email="second@example.test"))
+        open_page(self.client, User.objects.create_user("second", email="second@example.test"))
         params = {"from": str(days[0]), "to": str(days[-1]), "page_size": "1", "page": "2"}
         rows = self.client.get(self.url, params).json()
         self.assertEqual([p["date"] for p in rows], [str(d) for d in days])

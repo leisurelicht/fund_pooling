@@ -6,13 +6,13 @@ from typing import Any
 from django.db import models
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import generics, permissions
+from rest_framework import generics
 from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from core.api import EXPECTED_USER_HEADER, current_user
 from snapshots.models import DailySnapshot, SnapshotRebuild
 from snapshots.ranges import recalculate_ranges
 from snapshots.rebuilds import recalculate_range
@@ -29,8 +29,6 @@ REBUILD_DELAY = timedelta(minutes=2)
 @extend_schema(parameters=[EXPECTED_USER_HEADER])
 class SnapshotRebuildStatusView(APIView):
     """Report the remaining history for this account without starting a job on a read."""
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(responses=RebuildStatusSerializer)
     def get(self, request: Request) -> Response:
@@ -70,8 +68,6 @@ class SnapshotRebuildStatusView(APIView):
 class SnapshotRecalculateView(APIView):
     """按当前账本和用户确认的日期区间重新结算。"""
 
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
-
     @extend_schema(request=SnapshotRangeSerializer, responses=RecalculateResultSerializer)
     def post(self, request: Request) -> Response:
         """覆盖已有快照，补齐缺失日期，并按日返回结果。"""
@@ -86,7 +82,6 @@ class SnapshotRecalculateView(APIView):
 class SnapshotListView(generics.ListAPIView[DailySnapshot]):
     """Return only stored daily results, including incomplete valuations, in chronological order."""
 
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
     serializer_class = SnapshotSerializer
     pagination_class = None
 

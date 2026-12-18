@@ -14,6 +14,7 @@ from django.test import TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from core.tests.clients import open_page
 from market_data.models import AssetPrice
 from sips.models import SIPPlan
 from snapshots.models import DailySnapshot
@@ -146,7 +147,7 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
         other = User.objects.create_user("separate", email="separate@example.test")
         for owner, expected in ((None, 403), (other, 404)):
             if owner:
-                self.client.force_login(owner)
+                open_page(self.client, owner)
             self.assertEqual(self.client.get(url).status_code, expected)
             self.assertEqual(self.patch(order, amount=50).status_code, expected)
             self.assertEqual(self.client.delete(url).status_code, expected)
@@ -336,7 +337,7 @@ class TransactionDetailTests(ConfirmationBook, TransactionTestCase):
 
         def write(action: str) -> int:
             client = APIClient()
-            client.force_authenticate(self.user)
+            open_page(client, self.user)
             try:
                 start.wait(timeout=5)
                 if action == "edit":

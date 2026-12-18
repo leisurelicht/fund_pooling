@@ -7,13 +7,13 @@ from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework import permissions
 from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
 from accounts.locks import locked_book
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from core.api import EXPECTED_USER_HEADER, current_user
+from core.permissions import USER_HEADER
 from market_data.calendar import SHANGHAI
 from transactions.services.export import export_rows
 
@@ -28,7 +28,6 @@ class CSVRenderer(JSONRenderer):
 class ExportTransactionsView(APIView):
     """按流水默认顺序导出当前用户所有状态的交易，不套用分页和筛选。"""
 
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
     renderer_classes = [JSONRenderer, CSVRenderer]
 
     @extend_schema(
@@ -42,8 +41,7 @@ class ExportTransactionsView(APIView):
                 content_type="text/csv; charset=utf-8",
                 headers={
                     "Content-Disposition": f'attachment; filename="transactions_{today}.csv"',
-                    "Cache-Control": "private, no-store",
-                    "X-User-Id": str(user.pk),
+                    USER_HEADER: str(user.pk),
                 },
             )
             response.write(BOM_UTF8)

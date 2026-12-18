@@ -13,6 +13,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.services.quotes import store_quotes
@@ -48,7 +49,7 @@ class SnapshotQuoteTests(TestCase):
             amount=1000,
             shares=100,
         )
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         store_quotes(prices=[self.price(self.friday, 10)])
 
     def price(self, day: date, value: int | Decimal, *, source: str = "auto") -> AssetPrice:

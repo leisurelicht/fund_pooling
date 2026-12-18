@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
@@ -30,6 +30,8 @@ from accounts.serializers import (
     UserEnvelopeSerializer,
 )
 from accounts.social_login import SocialLoginError, login_with_social_account
+from core.api import EXPECTED_USER_HEADER
+from core.permissions import USER_HEADER, SameSessionUser
 from core.serializers import ErrorSerializer
 
 logger = logging.getLogger(__name__)
@@ -96,12 +98,30 @@ class AuthConfigView(APIView):
         )
 
 
+class SessionProbePermission(SameSessionUser):
+    """首次识别会话可省略编号。已有编号时，必须仍登录着该账号。"""
+
+    def has_permission(self, request: Request, view: APIView) -> bool:
+        """旧页面探测会话时也不能拿到新账号信息。"""
+        return USER_HEADER not in request.headers or super().has_permission(request, view)
+
+
 class MeView(APIView):
     """当前登录用户；未登录返回 401，供前端路由守卫判断。"""
 
-    permission_classes = [AllowAny]
+    permission_classes = [SessionProbePermission]
 
-    @extend_schema(responses={200: UserEnvelopeSerializer, 401: ErrorSerializer})
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                USER_HEADER,
+                int,
+                OpenApiParameter.HEADER,
+                description="首次识别会话可省略。已有页面账号时须与登录会话一致。",
+            )
+        ],
+        responses={200: UserEnvelopeSerializer, 401: ErrorSerializer, 403: ErrorSerializer},
+    )
     def get(self, request: Request) -> Response:
         """已登录返回用户信息，未登录返回 401。"""
         if not request.user.is_authenticated:
@@ -150,16 +170,26 @@ class LoginView(APIView):
         return Response({"user": serialize_user(user)})
 
 
+class LogoutPermission(SameSessionUser):
+    """会话已结束时允许重复退出，有效会话的所有请求都要核对页面账号。"""
+
+    def has_permission(self, request: Request, view: APIView) -> bool:
+        """已退出时无需账号编号，也不会修改会话。"""
+        return not request.user.is_authenticated or super().has_permission(request, view)
+
+
 class LogoutView(APIView):
     """退出登录，清除会话。"""
 
-    # 会话已过期时前端仍可能调用退出，保持幂等返回 204
-    permission_classes = [AllowAny]
+    permission_classes = [LogoutPermission]
 
-    @extend_schema(request=None, responses={204: None})
+    @extend_schema(
+        parameters=[EXPECTED_USER_HEADER], request=None, responses={204: None, 403: ErrorSerializer}
+    )
     def post(self, request: Request) -> Response:
         """结束当前会话，返回 204。"""
-        django_logout(request)
+        if request.user.is_authenticated:
+            django_logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

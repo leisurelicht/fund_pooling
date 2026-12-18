@@ -10,6 +10,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.providers import sources
 from market_data.services.quotes import store_quotes
@@ -35,7 +36,7 @@ class QuoteSyncTests(TestCase):
     def setUp(self) -> None:
         """Two held funds with different disclosure schedules and one manual USD rate."""
         self.user = User.objects.create_user("sync", email="sync@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         channel = UserChannel.objects.create(user=self.user, name="测试", type="bank")
         self.nav = Asset.objects.create(code="021000", type="qdii")
         self.second = Asset.objects.create(code="000834", type="qdii")
@@ -192,7 +193,7 @@ class SyncTargetTests(TestCase):
     def test_full_channel_transfer_keeps_one_price_series(self) -> None:
         """全额转移不构成清仓重开，同一天只按资产请求一次报价。"""
         target = UserChannel.objects.create(user=self.user, name="second")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         reply = self.client.post(
             reverse("transactions:transfer"),
             {
@@ -495,7 +496,7 @@ class SyncTargetTests(TestCase):
 
     def test_third_miss_uses_one_clock_in_sync_positions_and_summary(self) -> None:
         """The oldest usable observation at 19:00 expires only at its third actual deadline."""
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         Transaction.objects.filter(user=self.user).update(
             trade_date=self.fri, confirm_date=self.fri
         )
@@ -562,7 +563,7 @@ class SyncTargetTests(TestCase):
             trade_date=self.fri, confirm_date=self.fri
         )
         self.asset.prices.update(date=self.tue)
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         for hour, minute, expired in ((19, 0, False), (23, 50, True)):
             clock = datetime(2026, 12, 11, hour, minute, tzinfo=sources.SHANGHAI)
             with (
@@ -665,7 +666,7 @@ class SyncTargetTests(TestCase):
             nav_calendar="CN_US",
             nav_lag_days=2,
         )
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         for start, cutoff, expected in [
             (date(2021, 6, 16), date(2021, 6, 24), [16, 17, 18, 21]),
             (date(2022, 6, 16), date(2022, 6, 24), [16, 17, 21]),
@@ -703,7 +704,7 @@ class SyncTargetTests(TestCase):
         Transaction.objects.filter(user=self.user).update(
             venue="exchange", trade_date=before, confirm_date=None, confirmed_amount=None
         )
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         as_of = datetime.combine(after, time(23, 55), tzinfo=sources.SHANGHAI)
         marks = {before: Decimal(3), after: Decimal(4)}
         with (
@@ -735,7 +736,7 @@ class SyncTargetTests(TestCase):
             nav_calendar="CN_US",
             nav_lag_days=2,
         )
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         close = datetime(2026, 11, 28, 2, tzinfo=sources.SHANGHAI)
         for instant, reached in [(close - timedelta(minutes=1), False), (close, True)]:
             with (

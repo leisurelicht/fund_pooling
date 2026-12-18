@@ -5,7 +5,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { default: List } = await server.ssrLoadModule('/src/components/overview/PositionList.vue')
 const { openEntryKey } = await server.ssrLoadModule('/src/composables/useRecordEntry.ts')
 const { usePositions } = await server.ssrLoadModule('/src/composables/usePositions.ts')

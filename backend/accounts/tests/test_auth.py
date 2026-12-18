@@ -113,7 +113,10 @@ class AuthApiTests(TestCase):
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["user"]["username"], self.username)
 
-        self.assertEqual(self.client.post(reverse("accounts:auth-logout")).status_code, 204)
+        headers = {"X-User-Id": str(me.json()["user"]["id"])}
+        self.assertEqual(
+            self.client.post(reverse("accounts:auth-logout"), headers=headers).status_code, 204
+        )
 
         self.assertEqual(self.client.get(reverse("accounts:auth-me")).status_code, 401)
 

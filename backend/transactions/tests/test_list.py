@@ -10,6 +10,7 @@ from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset
 from sips.models import SIPPlan
 from transactions.domain.ledger import load_ledger
@@ -30,7 +31,7 @@ class TransactionListTests(TestCase):
         )
         self.channel = UserChannel.objects.create(user=self.user, name="银行")
         self.url = reverse("transactions:list")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
 
     def row(self, **fields: Any) -> Transaction:
         """Default to an unfilled manual subscription."""
@@ -51,23 +52,26 @@ class TransactionListTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["results"]
 
-    def test_plan_creation_filter_is_not_a_ledger_field(self) -> None:
-        """A previously advertised plan-only filter must never reach Transaction.objects."""
-        response = self.client.get(self.url, {"create_request_id": str(uuid4())})
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("create_request_id", response.json())
+    def test_unknown_filters_cannot_return_an_unfiltered_list(self) -> None:
+        """Neither list may treat its first row as a matching creation receipt."""
+        for url in (self.url, reverse("sips:plan-list")):
+            response = self.client.get(url, {"create_request_id": str(uuid4())})
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("create_request_id", response.json())
 
     def test_transaction_and_plan_filter_schemas_are_distinct(self) -> None:
-        """Document the receipt lookup and card location only on the plan collection."""
+        """Only plan cards use locate. Creation requests have their own endpoint."""
         paths = SchemaGenerator().get_schema(public=True)["paths"]
         plans = reverse("sips:plan-list")
         common = {"asset_code", "channel_id"}
-        plan_only = {"create_request_id", "locate"}
+        plan_only = {"locate"}
         plan_params = {p["name"] for p in paths[plans]["get"]["parameters"]}
         ledger_params = {p["name"] for p in paths[self.url]["get"]["parameters"]}
         self.assertTrue((common | plan_only) <= plan_params)
         self.assertTrue(common <= ledger_params)
         self.assertTrue(plan_only.isdisjoint(ledger_params))
+        self.assertNotIn("create_request_id", plan_params | ledger_params)
+        self.assertIn(reverse("sips:create-requests"), paths)
 
     def test_pagination_order_and_isolation(self) -> None:
         """Page both ways through equal sort keys without duplicates or another user's rows."""

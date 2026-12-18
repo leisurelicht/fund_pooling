@@ -1,78 +1,86 @@
-import { onMounted, ref } from 'vue'
-import { fetchSipPlans } from '@/api/sips'
-import { pendingCreate, rememberCreate, type SIPCreateAttempt } from '@/stores/sips'
+import { onMounted, onScopeDispose, ref, watch } from 'vue'
+import { fetchSipCreateRequests } from '@/api/sips'
+import { session } from '@/auth/session'
+import { clearReceipt } from '@/stores/ledger'
 import type { SIPPlanPage } from '@/composables/useSIPPlanPage'
-import type { SIPPlan } from '@/types/sips'
+import type { SIPCreateRequest, SIPPlan } from '@/types/sips'
 
-/** Recover an uncertain creation only by its original request key in this account. */
+/** Only the server can restore a pending creation. Reading the inbox never changes pages. */
 export function useSIPPlanEditor(userId: number, page: SIPPlanPage) {
-  const { advanceNavigation, locate } = page
   const editing = ref<SIPPlan | null>(null)
   const formOpen = ref(false)
-  const pending = ref(pendingCreate(userId))
-  const recovered = ref<SIPPlan | null>(null)
-  const recovering = ref(false)
-  const lookupError = ref('')
   const formInstance = ref(0)
+  const pending = ref<SIPCreateRequest[]>([])
+  const recovery = ref<SIPCreateRequest | null>(null)
+  const lookupError = ref('')
+  const checking = ref(true)
+  let revision = 0
 
-  function remember(attempt: SIPCreateAttempt | null) {
-    pending.value = attempt
-    recovered.value = null
-    lookupError.value = ''
-    rememberCreate(userId, attempt)
-  }
-
-  async function checkCreate(revision: number) {
-    const key = pending.value?.key
-    if (!key) return
+  async function loadRequests() {
+    const current = ++revision
+    checking.value = true
     lookupError.value = ''
     try {
-      const data = await fetchSipPlans({ create_request_id: key })
-      if (revision !== page.revision() || pending.value?.key !== key) return
-      const row = data.results[0]
-      if (row) {
-        recovered.value = row
-        locate(row.id)
-      } else {
-        lookupError.value = '尚未查到上次新建的计划，可以用原请求重试。'
-      }
+      const items = await fetchSipCreateRequests()
+      if (current !== revision || session.user?.id !== userId) return
+      pending.value = items.filter(item => item.status === 'pending')
     } catch {
-      if (revision === page.revision() && pending.value?.key === key) lookupError.value = '暂时无法查询，可稍后核对或重试原请求。'
+      if (current !== revision) return
+      pending.value = []
+      lookupError.value = '暂时无法核对待确认的定投请求，请重试。'
+    } finally {
+      if (current === revision) checking.value = false
     }
   }
-  function openForm(plan: SIPPlan | null = null) {
-    const revision = advanceNavigation()
+
+  function openForm(plan: SIPPlan | null = null, request: SIPCreateRequest | null = null) {
+    if (!plan && (checking.value || lookupError.value)) return
+    page.advanceNavigation()
     editing.value = plan
-    recovering.value = !plan && !!pending.value
+    recovery.value = request
     formInstance.value++
     formOpen.value = true
-    if (recovering.value) void checkCreate(revision)
-  }
-  function uncertainCreate() {
-    recovering.value = true
-    void checkCreate(advanceNavigation())
-  }
-  function anotherCreate() {
-    remember(null)
-    openForm()
-  }
-  function closeForm(id?: number) {
-    const revision = advanceNavigation()
-    formOpen.value = false
-    if (id) locate(id)
-    else if (recovering.value) void checkCreate(revision)
-  }
-  function saved(id: number) {
-    advanceNavigation()
-    if (!editing.value) remember(null)
-    formOpen.value = false
-    locate(id)
   }
 
-  onMounted(() => { if (pending.value) void checkCreate(page.revision()) })
+  function closeForm(id?: number, message = '') {
+    page.advanceNavigation()
+    formOpen.value = false
+    recovery.value = null
+    if (message) page.statusMessage.value = message
+    if (id) {
+      if (!editing.value) void loadRequests()
+      page.locate(id)
+    } else if (!editing.value) {
+      refreshBook()
+    }
+  }
+
+  function refreshBook() {
+    if (formOpen.value) return
+    // A different tab may have confirmed or cleared the requests while this tab was away.
+    void loadRequests()
+    void page.retry()
+  }
+  onMounted(() => {
+    void loadRequests()
+    if (typeof window !== 'undefined') window.addEventListener('focus', refreshBook)
+  })
+  onScopeDispose(() => {
+    revision++
+    if (typeof window !== 'undefined') window.removeEventListener('focus', refreshBook)
+  })
+  watch(clearReceipt, receipt => {
+    if (receipt?.user_id !== userId) return
+    revision++
+    pending.value = []
+    recovery.value = null
+    formOpen.value = false
+    checking.value = false
+    lookupError.value = ''
+  }, { flush: 'sync' })
 
   return {
-    editing, formOpen, formInstance, pending, recovered, recovering, lookupError,
-    openForm, closeForm, saved, remember, uncertainCreate, anotherCreate,
+    editing, formOpen, formInstance, pending, recovery, lookupError, checking,
+    loadRequests, openForm, closeForm,
   }
 }

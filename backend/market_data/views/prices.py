@@ -3,11 +3,12 @@
 from django.db import DataError
 from django.http import Http404
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import permissions, status
+from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.api import EXPECTED_USER_HEADER
 from market_data.api import get_asset
 from market_data.models import AssetPrice
 from market_data.serializers.assets import (
@@ -21,10 +22,9 @@ from market_data.serializers.assets import (
 from market_data.services.quotes import AutomaticPriceError, delete_manual_price, store_quotes
 
 
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class AssetPriceListView(APIView):
     """All three series for managing observations outside the detail window."""
-
-    permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
         parameters=[OpenApiParameter("code", str, required=True), AssetPriceDatesSerializer],
@@ -42,10 +42,9 @@ class AssetPriceListView(APIView):
         return Response(PriceSerializer(prices, many=True).data)
 
 
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class AssetPriceRangeView(APIView):
     """Read or maintain observations without disclosing individual portfolios."""
-
-    permission_classes = [permissions.IsAuthenticated]
 
     @extend_schema(
         parameters=[AssetPriceRangeSerializer], responses=PricePointSerializer(many=True)

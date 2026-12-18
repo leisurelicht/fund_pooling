@@ -13,6 +13,7 @@ from django.db import connections
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
 
+from core.tests.clients import open_page
 from market_data.models import AssetPrice, AssetRule
 from sips.models import SIPPlan
 from snapshots.models import DailySnapshot
@@ -450,7 +451,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
         actual = dict(confirm_date=self.wed, effective_application_date=self.tue, shares=10, nav=30)
         self.assertEqual(self.post(order, **actual).status_code, 200)
         other = User.objects.create_user("other", email="else@example.invalid")
-        self.client.force_login(other)
+        open_page(self.client, other)
         for response in (
             self.client.get(url, params),
             self.client.get(detail),
@@ -459,7 +460,7 @@ class ConfirmationTests(ConfirmationBook, TransactionTestCase):
             self.assertEqual(response.status_code, 404)
         self.client.logout()
         self.assertEqual(self.post(order, **actual).status_code, 403)
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         order.status = "voided"
         order.save(update_fields=["status"])
         self.assertEqual(self.post(order, **actual).status_code, 400)
@@ -479,7 +480,7 @@ class ConfirmationRaces(ConfirmationBook, TransactionTestCase):
         def worker(data: dict[str, Any]) -> int:
             try:
                 client = Client()
-                client.force_login(self.user)
+                open_page(client, self.user)
                 gate.wait(timeout=5)
                 return client.post(
                     self.url(order), data, content_type="application/json"

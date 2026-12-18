@@ -5,7 +5,7 @@ import { effectScope, h, nextTick, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { priceListInterval, useAssetPriceList, useAssetPrices } = await server.ssrLoadModule('/src/composables/useAssetPrices.ts')
 const { useAssetDetail } = await server.ssrLoadModule('/src/composables/useAssetDetail.ts')
 const { snapshotRevision } = await server.ssrLoadModule('/src/composables/useSnapshotRebuild.ts')

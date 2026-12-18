@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fetchChannelPresets } from '@/api/channels'
+import { ApiError } from '@/api/client'
 import { channelTypes, type Channel } from '@/types/channels'
 
 const props = defineProps<{ selected: Channel | null; busy: boolean }>()
@@ -35,8 +36,8 @@ async function load() {
   try {
     const presets = await fetchChannelPresets()
     if (active) catalog.value = presets
-  } catch {
-    error.value = '预置渠道加载失败。'
+  } catch (reason) {
+    error.value = reason instanceof ApiError && reason.status === 403 ? reason.message : '预置渠道加载失败。'
   } finally {
     loading.value = false
   }

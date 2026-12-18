@@ -1,31 +1,35 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ApiError } from '@/api/client'
-import { createSipPlan, fetchSipPlans, updateSipPlan } from '@/api/sips'
-import { lastChannel, rememberChannel, type SIPCreateAttempt } from '@/stores/sips'
-import { createRequestId } from '@/utils/requestId'
+import { fetchSipPlans, updateSipPlan } from '@/api/sips'
+import { useSIPCreation } from '@/composables/useSIPCreation'
+import { lastChannel } from '@/stores/sips'
 import ChannelDropdown from '@/components/shared/ChannelDropdown.vue'
 import { shanghaiDate } from '@/utils/date'
 import type { Asset } from '@/types/marketData'
-import type { SIPPlan, SIPPlanTerms } from '@/types/sips'
+import type { SIPCreateRequest, SIPPlan, SIPPlanTerms } from '@/types/sips'
 import SIPAssetSelect from './SIPAssetSelect.vue'
 import SIPTermsSummary from './SIPTermsSummary.vue'
 import { statusLabel } from './planDisplay'
 
-const { userId, plan, recovery, recovered, lookupError } = defineProps<{
+const { userId, plan, recovery } = defineProps<{
   userId: number
-  plan: SIPPlan | null; recovery: SIPCreateAttempt | null; recovered: SIPPlan | null; lookupError: string
+  plan: SIPPlan | null
+  recovery: SIPCreateRequest | null
 }>()
-const emit = defineEmits<{
-  close: [id?: number]; saved: [id: number]; remember: [attempt: SIPCreateAttempt | null]; uncertain: []; another: []
-}>()
+const emit = defineEmits<{ close: [id?: number, message?: string] }>()
+const {
+  intent, registration, busy: creating, error: createError, needsCheck, submit: create, check, resolve,
+} = useSIPCreation(userId, recovery, (id, message) => emit('close', id, message))
+const expiry = computed(() => intent.value && new Date(intent.value.expires_at).toLocaleString('zh-CN', {
+  timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+}))
 const dialog = ref<HTMLDialogElement | null>(null)
 onMounted(() => dialog.value?.showModal())
 
 const asset = ref<Asset | null>(null)
 const preferredChannel = plan ? null : lastChannel(userId)
 const channel = ref<number | null>(null)
-const channelName = ref('')
 const amount = ref(plan?.amount ?? '')
 const frequency = ref<SIPPlan['frequency']>(plan?.frequency ?? 'weekly')
 const weekdays = [...'一二三四五六日']
@@ -42,11 +46,11 @@ const error = ref('')
 const reviewEdit = ref(false)
 const currentPlan = ref<SIPPlan | null>(null)
 const attemptedTerms = ref<SIPPlanTerms | null>(null)
-const createKey = plan ? '' : createRequestId()
+const working = computed(() => busy.value || creating.value)
 const verifiedMatch = computed(() => currentPlan.value && attemptedTerms.value && sameTerms(currentPlan.value, attemptedTerms.value))
 
 function close() {
-  if (!busy.value) emit('close', plan && attemptedTerms.value ? plan.id : undefined)
+  if (!working.value) emit('close', plan && attemptedTerms.value ? plan.id : undefined)
 }
 function sameTerms(row: SIPPlan, terms: SIPPlanTerms) {
   return Number(row.amount) === Number(terms.amount) && row.frequency === terms.frequency &&
@@ -78,37 +82,8 @@ async function checkEdit() {
     busy.value = false
   }
 }
-async function submitCreate(attempt: SIPCreateAttempt) {
-  try {
-    const created = await createSipPlan(attempt.payload, attempt.key)
-    rememberChannel(userId, created.channel_id)
-    emit('saved', created.id)
-  } catch (e) {
-    if (e instanceof ApiError && e.status < 500 && e.status !== 409) {
-      error.value = e.message
-      if (!recovery || e.status === 400) emit('remember', null)
-    } else {
-      error.value = '未收到本次创建结果，已保留原请求。'
-      emit('uncertain')
-    }
-  }
-}
-async function retryCreate() {
-  if (!recovery || busy.value) return
-  busy.value = true
-  try { await submitCreate(recovery) } finally { busy.value = false }
-}
-function acceptRecovered() {
-  if (!recovered) return
-  rememberChannel(userId, recovered.channel_id)
-  emit('saved', recovered.id)
-}
 async function submit() {
-  if (busy.value || reviewEdit.value || recovery) return
-  if (!plan && (!asset.value || !channel.value)) {
-    error.value = '请选择资产和未归档的渠道'
-    return
-  }
+  if (working.value || reviewEdit.value || intent.value || registration.value) return
   const terms: SIPPlanTerms = {
     amount: amount.value,
     frequency: frequency.value,
@@ -118,21 +93,20 @@ async function submit() {
     end_count: endType.value === 'by_count' ? Number(count.value) : null,
     end_date: endType.value === 'by_date' ? end.value : null,
   }
-  busy.value = true
   error.value = ''
-  try {
-    if (plan) {
-      attemptedTerms.value = terms
-      const updated = await updateSipPlan(plan.id, terms, plan.version)
-      emit('saved', updated.id)
-    } else if (asset.value && channel.value) {
-      const attempt = {
-        key: createKey, assetName: asset.value.name, currency: asset.value.currency, channelName: channelName.value,
-        payload: { ...terms, asset_code: asset.value.code, channel_id: channel.value, start_date: start.value },
-      }
-      emit('remember', attempt)
-      await submitCreate(attempt)
+  if (!plan) {
+    if (!asset.value || !channel.value) {
+      error.value = '请选择资产和未归档的渠道'
+      return
     }
+    await create({ ...terms, asset_code: asset.value.code, channel_id: channel.value, start_date: start.value })
+    return
+  }
+  busy.value = true
+  try {
+    attemptedTerms.value = terms
+    const updated = await updateSipPlan(plan.id, terms, plan.version)
+    emit('close', updated.id)
   } catch (e) {
     if (!(e instanceof ApiError) || e.status >= 500 || e.status === 409 || e.status === 404) {
       error.value = '正在核对服务器上的计划。'
@@ -151,19 +125,21 @@ async function submit() {
   <Teleport to="body">
     <dialog ref="dialog" aria-labelledby="sip-form-title" @cancel.prevent="close" @click.self="close">
       <form @submit.prevent="submit">
-        <h2 id="sip-form-title">{{ recovery ? '核对上次新建' : plan ? '修改定投计划' : '新建定投计划' }}</h2>
-        <template v-if="recovery">
-          <p role="status">{{ recovered ? `已查到上次新建的计划 #${recovered.id}（${statusLabel[recovered.status]}）。当前条款如下。` : (lookupError || '上次新建结果待核对，重试将沿用原请求。') }}</p>
-          <SIPTermsSummary :terms="recovered ?? recovery.payload" :asset-name="recovered?.asset_name ?? recovery.assetName"
-            :channel-name="recovered?.channel_name ?? recovery.channelName" :currency="recovered?.currency ?? recovery.currency" />
-          <p v-if="!recovered" class="recovery-note">放弃本次会清除重试记录。如果原请求稍后保存，另建的计划会与它同时存在。</p>
+        <h2 id="sip-form-title">{{ intent ? '核对新建请求' : plan ? '修改定投计划' : '新建定投计划' }}</h2>
+        <template v-if="intent">
+          <SIPTermsSummary :terms="intent.terms" :asset-name="intent.asset_name"
+            :channel-name="intent.channel_name" :currency="intent.currency" />
+          <p v-if="needsCheck && working" role="status">正在核对请求状态…</p>
+          <p v-else-if="!needsCheck" class="recovery-note">
+            请求将在北京时间 {{ expiry }} 到期。关闭后仍可继续处理，放弃后此请求将无法再创建计划。
+          </p>
         </template>
         <template v-else-if="reviewEdit">
           <p v-if="currentPlan">当前计划 #{{ currentPlan.id }} · {{ statusLabel[currentPlan.status] }}</p>
           <SIPTermsSummary v-if="currentPlan" :terms="currentPlan" :asset-name="currentPlan.asset_name"
             :channel-name="currentPlan.channel_name" :currency="currentPlan.currency" />
         </template>
-        <fieldset v-else :disabled="busy">
+        <fieldset v-else :disabled="working || !!registration">
           <template v-if="plan">
             <label>资产<input :value="`${plan.asset_code} ${plan.asset_name}`" disabled /></label>
             <label>渠道<input :value="plan.channel_name" disabled /></label>
@@ -171,7 +147,7 @@ async function submit() {
           <template v-else>
             <SIPAssetSelect v-model="asset" />
             <label for="sip-channel">渠道</label>
-            <ChannelDropdown :model-value="channel ?? preferredChannel" input-id="sip-channel" @update:model-value="channel = $event" @select="channelName = $event?.name ?? ''" />
+            <ChannelDropdown :model-value="channel ?? preferredChannel" input-id="sip-channel" @update:model-value="channel = $event" />
           </template>
           <label>每期金额{{ currency ? `（${currency}）` : '' }}
             <input :value="amount" type="number" step="0.01" min="0.01" max="999999999999.99"
@@ -207,20 +183,19 @@ async function submit() {
             <input v-model="end" type="date" :min="start" max="9999-12-31" required />
           </label>
         </fieldset>
-        <p v-if="error && !(recovery && recovered)" :role="verifiedMatch ? 'status' : 'alert'">{{ error }}</p>
+        <p v-if="error || createError" :role="verifiedMatch ? 'status' : 'alert'">{{ error || createError }}</p>
         <footer>
-          <button type="button" class="ghost-button" :disabled="busy" @click="close">{{ recovery || reviewEdit ? '关闭' : '取消' }}</button>
-          <template v-if="recovery && recovered">
-            <button type="button" class="ghost-button" :disabled="busy" @click="emit('another')">另建计划</button>
-            <button type="button" class="primary-button" :disabled="busy" @click="acceptRecovered">查看已建计划</button>
+          <button type="button" class="ghost-button" :disabled="working" @click="close">{{ intent || registration || reviewEdit ? '关闭' : '取消' }}</button>
+          <button v-if="needsCheck || registration" type="button" class="primary-button" :disabled="working" @click="check">
+            {{ working ? '处理中…' : registration ? '核对登记' : '重新核对' }}
+          </button>
+          <template v-else-if="intent">
+            <button type="button" class="ghost-button" :disabled="working" @click="resolve('cancel')">放弃本次</button>
+            <button type="button" class="primary-button" :disabled="working" @click="resolve('confirm')">确认新建</button>
           </template>
-          <template v-else-if="recovery">
-            <button type="button" class="ghost-button" :disabled="busy" @click="emit('another')">放弃本次并另建</button>
-            <button type="button" class="primary-button" :disabled="busy" @click="retryCreate">重试本次新建</button>
-          </template>
-          <button v-else-if="reviewEdit && currentPlan" type="button" class="primary-button" @click="emit('saved', currentPlan.id)">查看当前计划</button>
+          <button v-else-if="reviewEdit && currentPlan" type="button" class="primary-button" @click="emit('close', currentPlan.id)">查看当前计划</button>
           <button v-else-if="reviewEdit" type="button" class="primary-button" :disabled="busy" @click="checkEdit">核对当前计划</button>
-          <button v-else type="submit" class="primary-button" :disabled="busy">{{ busy ? '保存中…' : '保存' }}</button>
+          <button v-else type="submit" class="primary-button" :disabled="working">{{ working ? '保存中…' : '保存' }}</button>
         </footer>
       </form>
     </dialog>

@@ -2,12 +2,11 @@
 
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
-from rest_framework import permissions
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from core.api import EXPECTED_USER_HEADER, current_user
 from transactions.domain.applications import expected_confirm_date
 from transactions.models import Transaction
 from transactions.serializers.confirmation import (
@@ -23,8 +22,6 @@ from transactions.services.locking import locked_order
 @extend_schema(parameters=[EXPECTED_USER_HEADER])
 class TransactionConfirmView(APIView):
     """Record the platform outcome, or preview an estimate from a proposed application date."""
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(parameters=[EffectiveDateSerializer], responses=ExpectedDateSerializer)
     def get(self, request: Request, pk: int) -> Response:

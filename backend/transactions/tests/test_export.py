@@ -14,6 +14,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset
 from transactions.models import Transaction
 from transactions.tests.confirmation_book import ConfirmationBook
@@ -57,7 +58,7 @@ class ExportTests(ConfirmationBook, TestCase):
                 'attachment; filename="transactions_2026-11-20.csv"',
             )
         other = User.objects.create_user("other", email="other@example.test")
-        self.client.force_login(other)
+        open_page(self.client, other)
         stale = self.client.get(self.export, HTTP_X_USER_ID=str(self.user.pk))
         self.assertEqual(stale.status_code, 403)
         self.assertNotIn("Content-Disposition", stale)
@@ -68,7 +69,7 @@ class ExportTests(ConfirmationBook, TestCase):
             user=other,
             channel=UserChannel.objects.create(user=other, name="私有"),
         )
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         for i in range(22):
             self.order("buy", amount=100, status="voided", notes=str(i))
         pair = dict(transfer_group=uuid4(), amount=10, status="confirmed")

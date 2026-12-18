@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.calendar import ONE_DAY, SHANGHAI
 from market_data.models import Asset, AssetPrice
 from market_data.services.quotes import store_quotes
@@ -38,7 +39,7 @@ class CalendarBackfillTests(TransactionTestCase):
             )
         )
         self.owner = User.objects.create_user("calendar", email="calendar@example.test")
-        self.client.force_login(self.owner)
+        open_page(self.client, self.owner)
         self.asset = Asset.objects.create(code="CAL", name="跨月基金", type="index")
         self.bank = UserChannel.objects.create(user=self.owner, name="银行")
 

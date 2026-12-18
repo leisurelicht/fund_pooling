@@ -10,6 +10,7 @@ from django.urls import resolve, reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice, FxRate
 from transactions.models import Transaction
 from transactions.tests.factories import create_entry, post_receipt
@@ -41,7 +42,7 @@ class AssetDetailTests(TestCase):
             status="suspended",
         )
         self.channel = UserChannel.objects.create(user=self.user, name="银行", is_archived=True)
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.url = reverse("portfolio:asset-detail", args=[self.asset.code])
 
     def entry(self, **fields: Any) -> Transaction:
@@ -133,7 +134,7 @@ class AssetDetailTests(TestCase):
         self.assertEqual(detail["totals"]["market_value"], "2520.00")
         self.assertEqual(detail["totals"]["cumulative_gain_pct"], "40.00")
         self.assertEqual(len(detail["recent_transactions"]), 3)
-        self.client.force_login(other)
+        open_page(self.client, other)
         own = self.client.get(self.url).json()
         self.assertEqual(own["prices"], detail["prices"])
         self.assertEqual([r["channel_name"] for r in own["holdings"]], [outsider.name])

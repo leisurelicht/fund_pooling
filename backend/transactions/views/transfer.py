@@ -1,13 +1,12 @@
 """Register a paired transfer between holdings."""
 
 from drf_spectacular.utils import extend_schema
-from rest_framework import permissions
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.locks import locked_book
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from core.api import EXPECTED_USER_HEADER, current_user
 from transactions.serializers.receipts import EntryResultSerializer
 from transactions.serializers.transfer import TransferIdentity, TransferInput
 from transactions.services.transfer import existing_pair, write_pair
@@ -16,8 +15,6 @@ from transactions.services.transfer import existing_pair, write_pair
 @extend_schema(parameters=[EXPECTED_USER_HEADER])
 class TransferCreateView(APIView):
     """Create or replay one pair in outgoing, incoming order."""
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         request=TransferInput,

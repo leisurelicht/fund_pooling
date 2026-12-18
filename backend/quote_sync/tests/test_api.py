@@ -9,6 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset
 from market_data.providers import sources
 from preferences.models import UserPreferences
@@ -29,7 +30,7 @@ class SyncStatusTests(TestCase):
     def setUp(self) -> None:
         """从一个尚未同步过的账号开始。"""
         self.user = User.objects.create_user("reader", email="reader@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.prefs = reverse("preferences:preferences")
         self.url = reverse("quote_sync:status")
         self.sync_url = reverse("quote_sync:sync")

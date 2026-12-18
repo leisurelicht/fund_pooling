@@ -13,6 +13,7 @@ from django.urls import reverse
 from drf_spectacular.generators import SchemaGenerator
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions, value_ledger
 from portfolio.domain.valuation import settlement_cutoff
@@ -35,7 +36,7 @@ class SettlementExamples(TestCase):
         """每个场景使用独立账本。"""
         self.enterContext(patch("django.utils.timezone.localdate", return_value=self.third))
         self.user = User.objects.create_user("ledger", email="ledger@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.asset = Asset.objects.create(code="000111", name="测试基金")
         self.channel = UserChannel.objects.create(user=self.user, name="直销", type="direct")
         AssetPrice.objects.create(asset=self.asset, kind="nav", date=self.first, price=10)
@@ -69,7 +70,7 @@ class SettlementExamples(TestCase):
         """空列表区分首次交易、无可用渠道、申购在途、已作废交易和隐藏的清仓行。"""
         other = User.objects.create_user("empty", email="empty@example.test")
         self.order("buy", 100, 10)
-        self.client.force_login(other)
+        open_page(self.client, other)
         self.assertEqual(self.positions()["empty_reason"], "no_active_channel")
         self.user = other
         self.channel = UserChannel.objects.create(user=other, name="银行")
@@ -378,7 +379,7 @@ class SettlementExamples(TestCase):
                 self.client.post(url, invalid, content_type="application/json").status_code, 400
             )
         stranger = User.objects.create_user("other", email="other@example.test")
-        self.client.force_login(stranger)
+        open_page(self.client, stranger)
         self.assertEqual(
             self.client.get(options, {"trade_date": self.second.isoformat()}).json(), []
         )

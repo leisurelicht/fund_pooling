@@ -53,10 +53,10 @@ class HealthApiTests(TestCase):
 
     def test_system_info_for_admin(self) -> None:
         """管理员可以查看运行环境信息。"""
-        User.objects.create_superuser("root", "root@example.com", "root-pass-12345")
+        root = User.objects.create_superuser("root", "root@example.com", "root-pass-12345")
         self.client.login(username="root", password="root-pass-12345")
 
-        response = self.client.get("/api/core/system/")
+        response = self.client.get("/api/core/system/", headers={"X-User-Id": str(root.pk)})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["database_engine"], "django.db.backends.postgresql")
 
@@ -282,6 +282,15 @@ class ApiDocsTests(TestCase):
         self.assertEqual(schema["paths"]["/api/quote-sync/status/"]["get"]["tags"], ["quote-sync"])
         self.assertEqual(schema["paths"]["/api/quote-sync/"]["post"]["tags"], ["quote-sync"])
         self.assertEqual(schema["paths"]["/api/core/health/"]["get"]["tags"], ["core"])
+
+    def test_session_discovery_can_start_without_a_page_owner(self) -> None:
+        """首次识别会话无需事先知道账号，已知编号时可以防止串号。"""
+        operation = SchemaGenerator().get_schema(public=True)["paths"]["/api/auth/me/"]["get"]
+        headers = [
+            p for p in operation["parameters"] if p["in"] == "header" and p["name"] == "X-User-Id"
+        ]
+        self.assertEqual(len(headers), 1)
+        self.assertFalse(headers[0].get("required", False))
 
     def test_schema_tag_order_puts_core_first(self) -> None:
         """Swagger UI 默认不排序 tag，顺序以 schema 里的 tags 数组为准。"""

@@ -1,12 +1,11 @@
 """Void ledger entries or resolve an original SIP debit against its replacement."""
 
 from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema
-from rest_framework import permissions
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from core.api import EXPECTED_USER_HEADER, current_user
 from sips.services.reconciliation import Review, restoration_plan
 from transactions.serializers.receipts import ConfirmationRow, reconciliation_receipt
 from transactions.serializers.reversal import RestoreConflict, RestoreInput, VoidInput
@@ -17,8 +16,6 @@ from transactions.services.reversal import restore_deduction, void_orders
 @extend_schema(parameters=[EXPECTED_USER_HEADER])
 class TransactionVoidView(APIView):
     """Void one transaction or both legs in ledger lock order."""
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         request=VoidInput,
@@ -42,8 +39,6 @@ class TransactionVoidView(APIView):
 @extend_schema(parameters=[EXPECTED_USER_HEADER])
 class TransactionRestoreView(APIView):
     """Restore a verified original deduction or submit a versioned two-row reconciliation."""
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(request=RestoreInput, responses={200: ConfirmationRow, 409: RestoreConflict})
     def post(self, request: Request, pk: int) -> Response:

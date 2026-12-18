@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { UserChannel } from '@/types/channels'
 import { fetchUserChannels } from '@/api/channels'
+import { ApiError } from '@/api/client'
 
 const props = withDefaults(defineProps<{
   inputId?: string
@@ -75,8 +76,8 @@ async function load() {
     loaded.value = true
     if (props.filterMode) validateFilter()
     else if (props.modelValue != null) select(props.modelValue)
-  } catch {
-    error.value = '渠道加载失败。'
+  } catch (reason) {
+    error.value = reason instanceof ApiError && reason.status === 403 ? reason.message : '渠道加载失败。'
   } finally {
     loading.value = false
   }

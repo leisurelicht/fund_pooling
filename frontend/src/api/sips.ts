@@ -1,8 +1,7 @@
 import { ledgerRequest } from './ledger'
-import type { SIPPlan, SIPPlanInput, SIPPlanTerms, SIPPlansResponse } from '@/types/sips'
+import type { SIPCreateRequest, SIPPlan, SIPPlanInput, SIPPlanTerms, SIPPlansResponse } from '@/types/sips'
 
 export interface SipPlanQuery {
-  create_request_id?: string
   locate?: number
   asset_code?: string
   channel_id?: number
@@ -19,9 +18,29 @@ export function fetchSipPlans(query: SipPlanQuery = {}): Promise<SIPPlansRespons
   return ledgerRequest(`/sips/${qs ? '?' + qs : ''}`)
 }
 
-export function createSipPlan(payload: SIPPlanInput, key: string): Promise<SIPPlan> {
+const requests = '/sips/create-requests/'
+
+export function fetchSipCreateRequests(): Promise<SIPCreateRequest[]> {
+  return ledgerRequest(requests)
+}
+
+export function fetchSipCreateRequest(id: string): Promise<SIPCreateRequest> {
+  return ledgerRequest(`${requests}${id}/`)
+}
+
+export function registerSipCreate(terms: SIPPlanInput, key: string): Promise<SIPCreateRequest> {
+  return ledgerRequest(requests, {
+    method: 'POST', body: JSON.stringify(terms), headers: { 'Idempotency-Key': key },
+  })
+}
+
+export function cancelSipCreate(id: string): Promise<SIPCreateRequest> {
+  return ledgerRequest(`${requests}${id}/`, { method: 'DELETE' })
+}
+
+export function createSipPlan(requestId: string): Promise<SIPPlan> {
   return ledgerRequest('/sips/', {
-    method: 'POST', body: JSON.stringify(payload), headers: { 'Idempotency-Key': key },
+    method: 'POST', body: JSON.stringify({ request_id: requestId }),
   })
 }
 

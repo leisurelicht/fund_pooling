@@ -45,3 +45,15 @@ export type SIPPlanTerms = Pick<SIPPlan,
   'amount' | 'frequency' | 'deduction_day' | 'on_non_trading' | 'end_type' | 'end_count' | 'end_date'
 >
 export type SIPPlanInput = SIPPlanTerms & Pick<SIPPlan, 'asset_code' | 'channel_id' | 'start_date'>
+
+export interface SIPCreateRequest {
+  id: string
+  status: 'pending' | 'completed' | 'cancelled' | 'expired'
+  terms: SIPPlanInput
+  asset_name: string
+  currency: Currency
+  channel_name: string
+  created_at: string
+  expires_at: string
+  plan_id: number | null
+}

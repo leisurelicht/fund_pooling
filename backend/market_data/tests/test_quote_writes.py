@@ -6,6 +6,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice, FxRate
 from market_data.services.quotes import QuoteBatch, quotes_changed, store_quotes
 
@@ -43,7 +44,7 @@ class QuoteWriteTests(TestCase):
 
     def test_admin_cannot_bypass_quote_service(self) -> None:
         """Even a superuser can inspect quotes but must use the regular APIs to change them."""
-        self.client.force_login(User.objects.create_superuser("auditor", email="a@example.test"))
+        open_page(self.client, User.objects.create_superuser("auditor", email="a@example.test"))
         self.rate.save()
         for quote in (self.price, self.rate):
             with self.subTest(quote=quote):

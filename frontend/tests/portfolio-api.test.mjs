@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const api = await server.ssrLoadModule('/src/api/portfolio.ts')
 const base = (server.config.env.VITE_API_BASE ?? '/api').replace(/\/$/, '')
 
@@ -61,28 +61,47 @@ test('快照重算通过独立接口提交起止日期', async t => {
   assert.equal(call.headers.get('X-CSRFToken'), 'test')
 })
 
-test('独立定投接口保留查询筛选、幂等键和更新版本', async t => {
+test('定投登记携带幂等键，核对、放弃和确认只用服务端编号，编辑仍用版本', async t => {
   const sips = await server.ssrLoadModule('/src/api/sips.ts')
+  const { session } = await server.ssrLoadModule('/src/auth/session.ts')
   assert.equal(api.fetchSipPlans, undefined)
   assert.equal(api.createSipPlan, undefined)
   assert.equal(api.updateSipPlan, undefined)
   const calls = captureRequests(t)
   globalThis.document = { cookie: 'csrftoken=test' }
-  t.after(() => { delete globalThis.document })
+  session.user = { id: 7 }
+  t.after(() => { session.user = null; delete globalThis.document })
   const terms = { asset_code: 'ABC', channel_id: 1, amount: '100.00' }
   await sips.fetchSipPlans()
   await sips.fetchSipPlans({ asset_code: 'A/B', channel_id: 1, locate: 42 })
-  await sips.createSipPlan(terms, 'request-key')
+  await sips.registerSipCreate(terms, 'request-key')
+  await sips.fetchSipCreateRequests()
+  await sips.fetchSipCreateRequest('issued-id')
+  await sips.cancelSipCreate('other-id')
+  await sips.createSipPlan('issued-id')
   await sips.updateSipPlan(42, { status: 'paused' }, 'latest-version')
   assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
     ['GET', '/sips/'],
     ['GET', '/sips/?asset_code=A%2FB&channel_id=1&locate=42'],
+    ['POST', '/sips/create-requests/'],
+    ['GET', '/sips/create-requests/'],
+    ['GET', '/sips/create-requests/issued-id/'],
+    ['DELETE', '/sips/create-requests/other-id/'],
     ['POST', '/sips/'],
     ['PATCH', '/sips/42/'],
   ])
-  const [, , created, updated] = calls
-  assert.deepEqual(JSON.parse(created.body), terms)
-  assert.equal(created.headers.get('Idempotency-Key'), 'request-key')
+  const [, , registration, list, status, cancel, created, updated] = calls
+  for (const { headers, method } of calls) {
+    assert.equal(headers.get('X-User-Id'), '7')
+    if (method !== 'GET') assert.equal(headers.get('X-CSRFToken'), 'test')
+  }
+  assert.deepEqual(JSON.parse(registration.body), terms)
+  assert.equal(registration.headers.get('Idempotency-Key'), 'request-key')
+  assert.equal(list.cache, 'no-store')
+  assert.equal(status.cache, 'no-store')
+  assert.equal(cancel.body, undefined)
+  assert.deepEqual(JSON.parse(created.body), { request_id: 'issued-id' })
+  assert.equal(created.headers.has('Idempotency-Key'), false)
   assert.deepEqual(JSON.parse(updated.body), { status: 'paused' })
   assert.equal(updated.headers.get('X-SIP-Plan-Version'), 'latest-version')
 })

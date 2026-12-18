@@ -9,6 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate
 from market_data.services.quotes import store_quotes
 from snapshots.models import DailySnapshot
@@ -27,7 +28,7 @@ class ManualPriceSettlementTests(TestCase):
 
     def setUp(self) -> None:
         """The editor owns no units in either of the two affected accounts."""
-        self.client.force_login(User.objects.create_user("editor", email="editor@example.test"))
+        open_page(self.client, User.objects.create_user("editor", email="editor@example.test"))
         self.asset = Asset.objects.create(code="ETF", type="index", is_listed=True)
         self.url = reverse("market_data:asset-prices", args=[self.asset.code])
         self.user = self.holder("owner", 100)

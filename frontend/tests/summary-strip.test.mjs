@@ -5,7 +5,7 @@ import { renderToString } from 'vue/server-renderer'
 import { routerKey } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { default: Strip } = await server.ssrLoadModule('/src/components/overview/SummaryStrip.vue')
 
 const summary = {

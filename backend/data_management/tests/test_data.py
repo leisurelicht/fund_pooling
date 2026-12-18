@@ -17,12 +17,14 @@ from rest_framework.test import APIClient
 
 from accounts.locks import locked_book
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import AssetPrice, FxRate
 from portfolio.domain.position import calculate_positions
 from preferences.models import UserPreferences
 from quote_sync.models import QuoteSyncState
 from quote_sync.services import sync_quotes
 from sips.models import (
+    SIPCreateRequest,
     SIPMissingRate,
     SIPPlan,
     SIPReconciliation,
@@ -124,6 +126,24 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         self.assertEqual(result.json(), counts)
         self.assertFalse(TransactionStatusChange.objects.exists())
 
+    def register_plan(self, channel: UserChannel, key: str) -> str:
+        """先登记一份真实的定投创建请求。"""
+        response = self.client.post(
+            reverse("sips:create-requests"),
+            {
+                "asset_code": self.asset.code,
+                "channel_id": channel.pk,
+                "amount": "100.00",
+                "frequency": "daily",
+                "start_date": str(self.mon),
+                "end_type": "unlimited",
+            },
+            headers={"Idempotency-Key": key},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        return str(response.json()["id"])
+
     def seed_related_records(self) -> None:
         """同时持有回单、结案、补位核对、空期次、已扣期次及两种快照依赖。"""
         sale = self.order("sell", shares=80)
@@ -132,14 +152,12 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         RedemptionCancellation.objects.create(
             transaction=sale, cancelled_on=self.thu, released_shares=30, client_request_id=uuid4()
         )
-        plan = SIPPlan.objects.create(
-            user=self.user,
-            asset=self.asset,
-            channel=self.bank,
-            amount=100,
-            frequency="daily",
-            start_date=self.mon,
+        registered = self.register_plan(self.bank, str(uuid4()))
+        confirmed = self.client.post(
+            reverse("sips:plan-list"), {"request_id": registered}, content_type="application/json"
         )
+        self.assertEqual(confirmed.status_code, 201, confirmed.content)
+        plan = SIPPlan.objects.get(pk=confirmed.json()["id"])
         SIPScheduleWindow.objects.create(
             plan=plan,
             ended_at=timezone.now(),
@@ -198,6 +216,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
                 "transactions": 4,
                 "channels": 1,
                 "sip_plans": 1,
+                "sip_create_requests": 1,
                 "sync_states": 1,
                 "snapshots": 1,
                 "snapshot_rebuilds": 1,
@@ -230,6 +249,51 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         )
         self.assertFalse(QuoteSyncState.objects.filter(user=self.user).exists())
 
+    def test_clear_revokes_all_creation_requests(self) -> None:
+        """清空后旧请求全部失效，复用登记键也不能让原确认编号恢复。"""
+        open_page(self.client, self.other)
+        peer = self.register_plan(
+            UserChannel.objects.create(user=self.other, name="同行"), str(uuid4())
+        )
+        open_page(self.client, self.user)
+        key = str(uuid4())
+        pending = self.register_plan(self.bank, key)
+        original = SIPCreateRequest.objects.get(pk=pending)
+        completed = self.register_plan(self.bank, str(uuid4()))
+        cancelled = self.register_plan(self.bank, str(uuid4()))
+        expired = self.register_plan(self.bank, str(uuid4()))
+        SIPCreateRequest.objects.filter(pk=expired).update(expires_at=timezone.now())
+        url = reverse("sips:plan-list")
+        self.assertEqual(self.client.post(url, {"request_id": completed}).status_code, 201)
+        self.client.delete(reverse("sips:create-request", args=[cancelled]))
+        self.assertEqual(self.preview()["sip_create_requests"], 4)
+        result = self.client.post(self.clear, self.confirm, content_type="application/json")
+        self.assertEqual(result.json()["sip_create_requests"], 4)
+        self.assertEqual(str(SIPCreateRequest.objects.get().pk), peer)
+        self.assertEqual(self.client.get(reverse("sips:create-requests")).json(), [])
+        for pk in (pending, completed, cancelled, expired):
+            self.assertEqual(
+                self.client.get(reverse("sips:create-request", args=[pk])).status_code, 404
+            )
+            self.assertEqual(self.client.post(url, {"request_id": pk}).status_code, 404)
+            self.assertEqual(
+                self.client.delete(reverse("sips:create-request", args=[pk])).status_code, 404
+            )
+        late = self.client.post(
+            reverse("sips:create-requests"),
+            original.terms,
+            headers={"Idempotency-Key": key},
+            content_type="application/json",
+        )
+        self.assertEqual(late.status_code, 400)
+        self.assertIn("channel_id", late.json())
+        replacement = self.register_plan(
+            UserChannel.objects.create(user=self.user, name="银行"), key
+        )
+        self.assertNotEqual(replacement, pending)
+        self.assertEqual(self.client.post(url, {"request_id": pending}).status_code, 404)
+        self.assertFalse(SIPPlan.objects.exists())
+
     def test_rollback_last_delete(self) -> None:
         """删除同步状态失败时，此前的交易、回单、计划、渠道和快照全部回滚。"""
         self.seed_related_records()
@@ -239,6 +303,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         def fail_last(qs: models.QuerySet[models.Model]) -> tuple[int, dict[str, int]]:
             if qs.model is QuoteSyncState:
                 self.assertFalse(Transaction.objects.exists())
+                self.assertFalse(SIPCreateRequest.objects.exists())
                 self.assertFalse(SIPPlan.objects.exists())
                 self.assertFalse(DailySnapshot.objects.exists())
                 raise DatabaseError("数据库拒绝删除")
@@ -283,9 +348,9 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         settle_day(self.other, self.tue)
         snap = DailySnapshot.objects.get(user=self.other)
         self.assertEqual(snap.total_market_value, 1600)
-        self.client.force_login(self.other)
+        open_page(self.client, self.other)
         other_before = self.preview()
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.assertEqual(
             self.client.post(
                 f"{self.clear}?user={self.other.pk}", self.confirm, content_type="application/json"
@@ -295,7 +360,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         self.assertFalse(Transaction.objects.filter(user=self.user).exists())
         self.assertEqual(list(AssetPrice.objects.values()), prices)
         self.assertEqual(list(FxRate.objects.values()), rates)
-        self.client.force_login(self.other)
+        open_page(self.client, self.other)
         self.assertEqual(self.preview(), other_before)
         snap.refresh_from_db()
         self.assertEqual(snap.total_market_value, 1600)
@@ -339,7 +404,7 @@ class DataTests(ConfirmationBook, TransactionTestCase):
         def clear() -> dict[str, int]:
             try:
                 client = APIClient()
-                client.force_authenticate(self.user)
+                open_page(client, self.user)
                 with connection.execute_wrapper(watch):
                     return client.post(self.clear, self.confirm, format="json").json()
             finally:

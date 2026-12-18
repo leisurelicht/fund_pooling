@@ -10,6 +10,7 @@ from django.test import Client
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset
 from transactions.domain.ledger import load_ledger
 from transactions.models import Transaction
@@ -34,7 +35,7 @@ class ConfirmationBook:
         self.user = User.objects.create_user("otc", email="otc@example.invalid")
         self.asset = Asset.objects.create(code="OTC", type="index", name="基金")
         self.bank = UserChannel.objects.create(user=self.user, name="本账本")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.order("opening_balance", amount=1000, shares=100, status="confirmed")
 
     def order(self, kind: str, **fields: Any) -> Transaction:

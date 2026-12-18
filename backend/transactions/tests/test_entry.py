@@ -16,6 +16,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetRule, FxRate
 from sips.models import SIPPlan
 from snapshots.settlement import settle_day
@@ -32,7 +33,7 @@ class TransactionEntryTests(TestCase):
         self.channel = UserChannel.objects.create(user=self.user, name="bank")
         self.asset = Asset.objects.create(code="LOF", name="LOF", type="index", is_listed=True)
         self.day = date(2026, 9, 7)
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.url = reverse("transactions:list")
 
     def post(self, kind: str, **fields: Any) -> Any:
@@ -361,7 +362,7 @@ class TransactionEntryTests(TestCase):
         self.assertEqual((redo.status_code, redo.json()["id"]), (200, order.pk))
         other = User.objects.create_user("outside", email="outside@example.invalid")
         channel = UserChannel.objects.create(user=other, name="bank")
-        self.client.force_login(other)
+        open_page(self.client, other)
         self.assertEqual(self.post("buy", **payload).status_code, 400)
         self.assertEqual(self.post("buy", **payload, channel_id=channel.pk).status_code, 400)
         self.assertEqual(Transaction.objects.count(), 1)
@@ -402,7 +403,7 @@ class ConcurrentEntryTests(TransactionTestCase):
 
         def send(method: str, channel_id: int) -> int:
             client = APIClient()
-            client.force_authenticate(user)
+            open_page(client, user)
             if method == "delete":
                 return client.delete(
                     reverse("channels:channel-detail", args=[channel_id])
@@ -494,7 +495,7 @@ class ConcurrentEntryTests(TransactionTestCase):
                 def send(key: str, start: Barrier = barrier) -> tuple[int, int, dict[str, Any]]:
                     try:
                         client = APIClient()
-                        client.force_authenticate(User.objects.get(pk=user.pk))
+                        open_page(client, User.objects.get(pk=user.pk))
                         with connection.cursor() as cursor:
                             cursor.execute("SELECT pg_backend_pid()")
                             pid = cursor.fetchone()[0]

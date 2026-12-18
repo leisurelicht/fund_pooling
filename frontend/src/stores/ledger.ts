@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue'
 import type { User } from '@/api/auth'
 import { session } from '@/auth/session'
-import { clearSipState } from '@/stores/sips'
+import { clearLastChannel } from '@/stores/sips'
 import type { LedgerCounts } from '@/types/dataManagement'
 import type { LedgerReceipt } from '@/types/transactions'
 
@@ -23,7 +23,7 @@ export function publishLedgerReceipt(owner: User | null, row: LedgerReceipt) {
 
 export function publishClearReceipt(owner: User, result: LedgerCounts) {
   if (owner !== session.user || owner.id !== result.user_id) return
-  clearSipState(owner.id)
+  clearLastChannel(owner.id)
   ledgerReceipt.value = null
   clearReceipt.value = result
   ledgerRevision.value++

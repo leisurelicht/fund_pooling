@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from datetime import date
-from uuid import UUID
 
 from django.contrib.auth.models import User
 from django.db import models
@@ -132,7 +131,6 @@ def plan_rows(
     *,
     asset_code: str | None = None,
     channel_id: int | None = None,
-    create_request_id: UUID | None = None,
 ) -> list[PlanRow]:
     """Sort the entire filtered set before slicing the requested page."""
     plans = sip_plan_rows(user)
@@ -140,8 +138,6 @@ def plan_rows(
         plans = plans.filter(asset__code=asset_code)
     if channel_id:
         plans = plans.filter(channel_id=channel_id)
-    if create_request_id:
-        plans = plans.filter(create_request_id=create_request_id)
     status_order = {status: i for i, status in enumerate(SIPPlan.Status.values)}
     return sorted(
         (PlanRow.from_plan(plan, today) for plan in plans),

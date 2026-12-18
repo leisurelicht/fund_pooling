@@ -1,4 +1,4 @@
-import { request } from './client'
+import { ledgerRequest } from './ledger'
 import { countKeys, type LedgerCounts } from '@/types/dataManagement'
 
 export class DataReceiptError extends Error {}
@@ -14,15 +14,15 @@ function readCounts(data: LedgerCounts, ownerId: number): LedgerCounts {
 }
 
 export async function fetchDataStats(ownerId: number): Promise<LedgerCounts> {
-  const result = await request<LedgerCounts>('/data-management/stats/', {
-    headers: { 'X-User-Id': String(ownerId) }, cache: 'no-store',
+  const result = await ledgerRequest<LedgerCounts>('/data-management/stats/', {
+    ownerId,
   })
   return readCounts(result, ownerId)
 }
 
 export async function clearData(data: { confirm_text: string; user_id: number }): Promise<LedgerCounts> {
-  const result = await request<LedgerCounts>('/data-management/clear/', {
-    method: 'POST', headers: { 'X-User-Id': String(data.user_id) }, body: JSON.stringify(data),
+  const result = await ledgerRequest<LedgerCounts>('/data-management/clear/', {
+    method: 'POST', ownerId: data.user_id, body: JSON.stringify(data),
   })
   return readCounts(result, data.user_id)
 }

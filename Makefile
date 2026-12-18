@@ -9,10 +9,10 @@ FRONTEND := frontend
 envval = $$(sed -n 's/^$(1)=//p' .env | sed 's/"//g')
 
 .PHONY: help env build up down reload logs ps migrate makemigrations shell superuser \
-	test lint format dev dev-db dev-backend dev-frontend info backup backup-list restore deploy
+	test test-e2e lint format dev dev-db dev-backend dev-frontend info backup backup-list restore deploy
 
 help: ## 显示所有可用命令
-	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
 
 env: ## 根据 .env.example 生成 .env（已存在则跳过）
 	@test -f .env || { cp .env.example .env; echo "已生成 .env，请修改 DJANGO_SECRET_KEY / POSTGRES_PASSWORD / PGDATA_HOST_PATH / BACKUP_HOST_PATH"; }
@@ -55,6 +55,10 @@ superuser: ## 创建 Django 后台管理员
 
 test: ## 运行后端测试（Django test runner）
 	$(COMPOSE) exec web python manage.py test
+
+test-e2e: ## 在临时测试库运行多标签页账号切换回归（本机 Chrome 或 Chromium）
+	cd $(BACKEND) && POSTGRES_DB=fund_pooling_e2e_$$$$ POSTGRES_CONN_MAX_AGE=0 \
+		uv run python manage.py test accounts.tests.browser
 
 lint: ## 后端 ruff + mypy，前端类型检查（类型正确性以 mypy 为准）
 	cd $(BACKEND) && uv run ruff check .

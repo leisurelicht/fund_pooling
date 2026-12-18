@@ -2,12 +2,11 @@
 
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import permissions
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from core.api import EXPECTED_USER_HEADER, current_user
 from portfolio.pagination import PositionPagination
 from portfolio.serializers import PositionPaginatedResponseSerializer, SummarySerializer
 from portfolio.services.positions import list_positions
@@ -22,8 +21,6 @@ class SummaryView(APIView):
 
     市值、成本和收益与持仓列表共用估值逻辑。当日涨跌来自快照差分。
     """
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         responses={200: SummarySerializer},
@@ -45,8 +42,6 @@ class PositionListView(APIView):
 
     GET /api/portfolio/positions/
     """
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         responses={200: PositionPaginatedResponseSerializer},

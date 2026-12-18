@@ -9,7 +9,7 @@
 | `backend/transactions/services/` | 录入、确认、分次赎回、转移、更正与撤销。`locking.py` 在账本锁内锁定关联计划和交易，多笔流水按主键顺序加锁。`export.py` 生成 CSV 行 |
 | `backend/transactions/queries.py` | 共用流水筛选、状态历史与对侧查询，在一次响应内复用转移成本和赎回份额计算 |
 | `backend/transactions/views/`、`serializers/` | 解析请求与版本。`serializers/receipts.py` 统一计算受影响的连续日期范围，写入服务不直接访问快照 |
-| `frontend/src/api/ledger.ts` | 交易、定投、持仓和快照共用页面账号检查，保留各自的版本与幂等请求头 |
+| `frontend/src/api/ledger.ts` | 统一为受保护请求附带页面账号，保留版本与幂等请求头，下载时核对响应账号 |
 | `backend/sips/` | 生成扣款、占用或释放名额、核对补位。通过交易与状态记录追溯原扣款 |
 | `backend/portfolio/domain/position.py` | 根据重放结果计算市值、收益和分组。交易表单的持仓选项复用这项只读查询，写入时另行检查交易历史 |
 | `backend/snapshots/` | 订阅交易变更，按账本合并待重算日期，提交后按自然日补齐和重算历史快照 |
@@ -26,7 +26,9 @@
 
 登录后访问 `/transactions`。以下路径均以 `/api/transactions/` 开头。
 
-前端在异步获取 CSRF 令牌前记录页面的账号编号。四个应用的账本接口都用 `SameSessionUser` 核对可选的 `X-User-Id`。与登录会话不一致时返回 403。后端始终从会话取用户，客户端提供的编号不能指定其他账本。
+受保护的读写请求共用 `ledgerRequest`，包括共享行情和退出登录。它在异步获取 CSRF 令牌前固定页面账号，调用方已指定 `ownerId` 时沿用该值。导出使用 `ledgerDownload`，还要核对响应中的账号编号才能保存文件。
+
+后端默认权限 `core.permissions.SameSessionUser` 核对必传的 `X-User-Id`。缺失或与登录会话不一致时返回 403 和错误码 `session_user_changed`。数据归属始终由登录会话决定。前端收到该错误后停止原页面的读写，不得换成新账号重试旧交易。首次识别会话的例外和标签页间的通知见[多标签页账号校验](../accounts/accounts-auth-design.md#38-多标签页账号校验)。
 
 | 方法 | 相对路径 | 用途 |
 |---|---|---|
@@ -56,6 +58,7 @@
 
 ## 回归验证
 
+- `core.tests.test_session_owner` 遍历受保护操作，使用有效 CSRF 令牌检查未传编号和沿用旧账号时的拒绝结果，并核对 OpenAPI 声明。`frontend/tests/ledger-api.test.mjs` 覆盖跨页通知、异步请求与迟到的响应。
 - `core.tests.test_ledger_boundaries` 检查领域与服务层的导入方向，避免持仓和日结调用写入服务。
 - `transactions.tests.test_integration` 验证定投成交后的分次赎回。申请占用与余量释放会改变持仓可用份额，只有成交和撤销成交需要重算相应历史。另用两个账号验证旧页面不能读写另一个账本。
 - `transactions.tests.test_void` 模拟对账回执生成失败，检查交易、名额和对账记录一起回滚。`transactions.tests.test_integration` 验证恢复原扣款后重算前后的快照和持仓，以及无法撤销已有转移的买入。

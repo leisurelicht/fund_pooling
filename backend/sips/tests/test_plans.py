@@ -14,6 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetRule
 from sips.models import SIPPlan
 from sips.queries import usd_rate_dates
@@ -30,7 +31,7 @@ class SIPPlanListTests(TestCase):
     def setUp(self) -> None:
         """准备独立账本与普通境内基金。"""
         self.user = User.objects.create_user("sip-reader", email="sip-reader@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.url = reverse("sips:plan-list")
         self.asset = Asset.objects.create(code="SIP", name="指数基金", type="index")
         self.channel = UserChannel.objects.create(user=self.user, name="银行")
@@ -190,7 +191,7 @@ class SIPPlanListTests(TestCase):
         )
         self.assertEqual(bad.status_code, 400)
         other = User.objects.create_user("other-status", email="other-status@example.test")
-        self.client.force_login(other)
+        open_page(self.client, other)
         self.change(dated, "ended", "2026-11-30", 404)
         dated.refresh_from_db()
         self.assertEqual((dated.status, dated.amount), ("active", 500))
@@ -205,7 +206,7 @@ class SIPPlanListTests(TestCase):
                     self.subTest(instant=instant),
                     patch("django.utils.timezone.now", return_value=instant),
                 ):
-                    self.client.force_login(self.user)
+                    open_page(self.client, self.user)
                     data = self.client.get(self.url).json()
                     self.assertIs(data["calendar_expired"], expired)
                     self.assertEqual(data["results"][0]["next_deduction_date"], "2028-01-03")

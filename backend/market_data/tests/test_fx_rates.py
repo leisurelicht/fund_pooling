@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from core.tests.clients import open_page
 from market_data.models import FxRate
 
 
@@ -19,7 +20,7 @@ class FxRateApiTests(TestCase):
 
     def setUp(self) -> None:
         """使用已登录的汇率维护用户。"""
-        self.client.force_login(User.objects.create_user("editor", email="editor@example.test"))
+        open_page(self.client, User.objects.create_user("editor", email="editor@example.test"))
         self.url = reverse("market_data:fx-rate-list")
         self.target = f"{self.url}?{urlencode(self.key)}"
 
@@ -34,7 +35,7 @@ class FxRateApiTests(TestCase):
         self.assertEqual(
             self.client.post(self.url, euro, content_type="application/json").status_code, 200
         )
-        self.client.force_login(User.objects.create_user("peer", email="peer@example.test"))
+        open_page(self.client, User.objects.create_user("peer", email="peer@example.test"))
         listing = self.client.get(self.url).json()
         self.assertEqual((listing["count"], len(listing["results"])), (102, 20))
         self.assertEqual(listing["results"][0], euro | {"source": "manual"})

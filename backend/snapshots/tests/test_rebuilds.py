@@ -21,6 +21,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from data_management.services import clear_data
 from market_data.models import Asset
 from sips.models import SIPPlan
@@ -46,7 +47,7 @@ class SnapshotRebuildTests(TransactionTestCase):
             patch("snapshots.ranges.rebuild_through", return_value=self.fri)
         )
         self.owner = User.objects.create_user("auto", email="auto@example.test")
-        self.client.force_login(self.owner)
+        open_page(self.client, self.owner)
         self.asset = Asset.objects.create(code="AUTO", name="自动重算")
         self.channel = UserChannel.objects.create(user=self.owner, name="银行")
         self.url = reverse("snapshots:rebuild-status")
@@ -249,7 +250,7 @@ class SnapshotRebuildTests(TransactionTestCase):
         self.assertEqual(Transaction.objects.count(), 1)
         SnapshotRebuild.objects.update(updated_at=timezone.now() - timedelta(minutes=5))
         self.assertEqual(self.client.get(self.url).json()["status"], "delayed")
-        self.client.force_login(other)
+        open_page(self.client, other)
         status = self.client.get(self.url).json()
         self.assertIsNotNone(status.pop("history_updated_at"))
         self.assertEqual(

@@ -1,11 +1,10 @@
-import { request } from './client'
+import { ledgerRequest } from './ledger'
 import type { UserPreferences } from '@/types/preferences'
 
 async function requestPreferences(userId: number, changes?: Partial<UserPreferences>) {
-  const response = await request<UserPreferences>('/preferences/', {
+  const response = await ledgerRequest<UserPreferences>('/preferences/', {
     method: changes ? 'PATCH' : 'GET',
-    headers: { 'X-User-Id': String(userId) },
-    cache: 'no-store',
+    ownerId: userId,
     body: changes ? JSON.stringify(changes) : undefined,
   })
   // 不完整的回执不能替代确认过的偏好，也不能作为下一次切换开关的依据。

@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
+from core.tests.clients import open_page
 from market_data.models import FxRate
 from market_data.providers import sources
 from market_data.services.quotes import store_quotes
@@ -22,7 +23,7 @@ class FxRateTests(TestCase):
 
     def setUp(self) -> None:
         """从无设置的空账本开始。"""
-        self.client.force_login(User.objects.create_user("editor", email="editor@example.test"))
+        open_page(self.client, User.objects.create_user("editor", email="editor@example.test"))
         self.url = reverse("market_data:fx-rate-list")
         self.target = f"{self.url}?{urlencode(self.key)}"
 

@@ -4,7 +4,7 @@ import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { default: Dialog } = await server.ssrLoadModule('/src/components/settings/RecalculateDialog.vue')
 const suggested = { from_date: '2026-11-18', to_date: '2026-11-20' }
 

@@ -15,6 +15,7 @@ from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from data_management.services import clear_data
 from market_data.calendar import ONE_DAY, SHANGHAI
 from market_data.models import Asset, AssetPrice, FxRate
@@ -47,7 +48,7 @@ class SnapshotQuoteTests(TransactionTestCase):
         self.prices = self.enterContext(patch.object(sources, "fund_prices", return_value={}))
         self.rates = self.enterContext(patch.object(sources, "usd_cny_rates", return_value={}))
         self.user = User.objects.create_user("history", email="history@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.bank = UserChannel.objects.create(user=self.user, name="银行")
         self.asset = Asset.objects.create(code="HISTORY", name="历史基金", type="index")
 

@@ -4,12 +4,12 @@ from datetime import datetime
 
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import permissions, serializers
+from rest_framework import serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, current_user
+from core.api import EXPECTED_USER_HEADER, current_user
 from transactions.models import Transaction
 from transactions.serializers.detail import TransactionDetail
 from transactions.serializers.entry import TradeFields
@@ -33,8 +33,6 @@ def reviewed_version(request: Request) -> datetime | None:
 @extend_schema(parameters=[EXPECTED_USER_HEADER])
 class TransactionDetailView(APIView):
     """Apply edits and deletions to the same owned row used for receipt and history detail."""
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(responses=TransactionDetail)
     def get(self, request: Request, pk: int) -> Response:

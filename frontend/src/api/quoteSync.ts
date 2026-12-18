@@ -1,4 +1,4 @@
-import { request } from './client'
+import { ledgerRequest } from './ledger'
 import type { QuoteSyncResult, QuoteSyncState, SyncFailure } from '@/types/quoteSync'
 
 function validTime(value: string | null) {
@@ -13,8 +13,8 @@ function validFailures(items: SyncFailure[]) {
 }
 
 export async function fetchSyncStatus(userId: number): Promise<QuoteSyncState> {
-  const state = await request<QuoteSyncState>('/quote-sync/status/', {
-    headers: { 'X-User-Id': String(userId) }, cache: 'no-store',
+  const state = await ledgerRequest<QuoteSyncState>('/quote-sync/status/', {
+    ownerId: userId,
   })
   if (!state || typeof state.has_price_targets !== 'boolean'
     || !validTime(state.price_synced_at) || !validTime(state.fx_synced_at)
@@ -25,8 +25,8 @@ export async function fetchSyncStatus(userId: number): Promise<QuoteSyncState> {
 }
 
 export async function syncQuotes(userId: number): Promise<QuoteSyncResult> {
-  const result = await request<QuoteSyncResult>('/quote-sync/', {
-    method: 'POST', headers: { 'X-User-Id': String(userId) },
+  const result = await ledgerRequest<QuoteSyncResult>('/quote-sync/', {
+    method: 'POST', ownerId: userId,
   })
   // 写入可能已完成。缺少回执时交给设置页读取状态，避免重发任务。
   const counts = [result?.price?.success, result?.price?.failed, result?.fx?.success, result?.fx?.failed]

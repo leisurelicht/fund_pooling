@@ -8,6 +8,7 @@ from django.db import models, transaction
 from channels.models import UserChannel
 from quote_sync.models import QuoteSyncState
 from sips.models import (
+    SIPCreateRequest,
     SIPMissingRate,
     SIPPlan,
     SIPReconciliation,
@@ -32,6 +33,7 @@ from transactions.models import (
 # 例如已占用的期次随交易删除，空期次随计划删除。两次的实际行数都计入回执。
 SCOPE: dict[str, tuple[models.Manager[models.Model], str]] = {
     "transactions": (Transaction.objects, "user"),
+    "sip_create_requests": (SIPCreateRequest.objects, "user"),
     "sip_plans": (SIPPlan.objects, "user"),
     "channels": (UserChannel.objects, "user"),
     "snapshot_rebuilds": (SnapshotRebuild.objects, "user"),

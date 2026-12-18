@@ -234,7 +234,7 @@
 2. 创建 `components/data-management/DataActions.vue`：卡片内「导出数据」「重算快照」「清空所有数据」三个按钮
 3. 「导出数据」点击直接调 `exportTransactions`，触发 CSV 下载，文件名 `transactions_YYYY-MM-DD.csv`
 4. 「清空所有数据」点击打开确认框：
-   - 先调 `GET /api/data-management/stats/` 展示当前用户各类个人数据计数。预览与清空共用范围，实际删除数以提交成功的响应为准。`transaction_status_changes` 统计全部交易的状态记录，定投核对另计入 `sip_reconciliations`
+   - 先调 `GET /api/data-management/stats/` 展示当前用户各类个人数据计数。预览与清空共用范围，实际删除数以提交成功的响应为准。`transaction_status_changes` 统计全部交易的状态记录，定投核对另计入 `sip_reconciliations`。全部状态的定投创建请求单独计入 `sip_create_requests`，删除后旧编号失效。
    - 确认框列出本账本将删除的交易、定投计划、渠道、快照和行情同步记录，按 `sync_states` 展示同步记录数，注明保留外观、同步开关、预置目录和共享行情。
    - 输入框提示「请输入『确认删除』」，输入完全匹配时启用「清空」按钮
    - 输入匹配后调 `clearData`，成功后跳转总览（此时总览为空状态）

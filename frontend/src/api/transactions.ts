@@ -1,5 +1,4 @@
-import { requestRaw } from './client'
-import { ledgerRequest } from './ledger'
+import { ledgerDownload, ledgerRequest } from './ledger'
 import type {
   ConfirmationInput,
   ConfirmationResult,
@@ -84,12 +83,9 @@ export function createTransfer(payload: TransferInput): Promise<Transaction[]> {
 }
 
 export async function exportTransactions(ownerId: number): Promise<Blob> {
-  const response = await requestRaw('/transactions/export/', {
-    headers: { Accept: 'text/csv, application/json', 'X-User-Id': String(ownerId) }, cache: 'no-store',
+  const response = await ledgerDownload('/transactions/export/', {
+    ownerId, headers: { Accept: 'text/csv, application/json' },
   })
-  if (response.headers.get('X-User-Id') !== String(ownerId)) {
-    throw new Error('当前登录账号已变化，请刷新页面后重新导出。')
-  }
   if (response.headers.get('Content-Type')?.split(';')[0]?.trim() !== 'text/csv') {
     throw new Error('未收到 CSV 文件，请重新导出。')
   }

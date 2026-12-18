@@ -1,4 +1,4 @@
-"""可信反向代理后的客户端 IP 修正。
+"""API 响应缓存策略和可信反向代理后的客户端 IP 修正。
 
 `cloudflared` / Caddy / Nginx 在本机回环上把请求转给 Gunicorn 时，
 `REMOTE_ADDR` 恒为 `127.0.0.1`，导致访问日志和 DRF 限流无法区分真实来源。
@@ -14,11 +14,27 @@ from typing import Any
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponseBase
+from django.utils.cache import patch_cache_control
 
 LOOPBACK_ADDRESSES = frozenset({"127.0.0.1", "::1"})
 
 # Django 中间件链的下游处理器签名
 GetResponse = Callable[[HttpRequest], HttpResponseBase]
+
+
+class ApiNoStoreMiddleware:
+    """同一地址在不同标签页可能对应不同账号，每次都要经过会话校验。"""
+
+    def __init__(self, get_response: GetResponse) -> None:
+        """保存下游处理链。"""
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponseBase:
+        """覆盖会话入口、业务响应和拒绝结果，保留静态资源的缓存策略。"""
+        response = self.get_response(request)
+        if request.path_info.startswith("/api/"):
+            patch_cache_control(response, private=True, no_store=True)
+        return response
 
 
 def _pick_client_ip(meta: dict[str, Any]) -> str:

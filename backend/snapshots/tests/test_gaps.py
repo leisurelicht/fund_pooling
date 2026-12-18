@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from data_management.services import clear_data
 from market_data.calendar import ONE_DAY
 from market_data.models import Asset, AssetPrice
@@ -45,7 +46,7 @@ class SnapshotGapTests(TransactionTestCase):
         self.user = User.objects.create_user("owner", email="owner@example.test")
         self.bank = UserChannel.objects.create(user=self.user, name="银行")
         self.asset = Asset.objects.create(code="GAP", name="历史基金", type="index")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
 
     def payment(self, day: date, **extra: Any) -> Transaction:
         """Create a historical debit without emitting a change notification."""

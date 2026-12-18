@@ -10,6 +10,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import Channel
+from core.tests.clients import open_page
 
 
 class ChannelWriteTests(TransactionTestCase):
@@ -23,7 +24,7 @@ class ChannelWriteTests(TransactionTestCase):
         def create(name: str) -> int:
             try:
                 client = APIClient()
-                client.force_authenticate(user=owner)
+                open_page(client, owner)
                 start.wait(timeout=10)
                 return client.post(
                     reverse("channels:channel-list"), {"name": name, "type": "bank"}
@@ -45,7 +46,7 @@ class ChannelWriteTests(TransactionTestCase):
         def add() -> int:
             try:
                 client = APIClient()
-                client.force_authenticate(owner)
+                open_page(client, owner)
                 start.wait(timeout=10)
                 return client.post(
                     reverse("channels:channel-list"), {"preset_id": preset.pk}, format="json"

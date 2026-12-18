@@ -1,4 +1,4 @@
-import { request } from './client'
+import { ledgerRequest } from './ledger'
 import type { PerformanceRange, PerformanceReport } from '@/types/analytics'
 
 function validAmount(value: string | null) {
@@ -14,8 +14,8 @@ function validDay(value: string) {
 export async function fetchPerformance(
   range: PerformanceRange, ownerId: number, signal?: AbortSignal,
 ): Promise<PerformanceReport> {
-  const report = await request<PerformanceReport>(`/analytics/performance/?${new URLSearchParams({ range })}`, {
-    cache: 'no-store', headers: { 'X-User-Id': String(ownerId) }, signal,
+  const report = await ledgerRequest<PerformanceReport>(`/analytics/performance/?${new URLSearchParams({ range })}`, {
+    ownerId, signal,
   })
   const validPoints = Array.isArray(report?.points) && report.points.every((p, i, points) =>
     validDay(p?.date) && (!i || points[i - 1]!.date < p.date)

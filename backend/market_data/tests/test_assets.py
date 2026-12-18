@@ -7,6 +7,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetRule
 
 
@@ -15,7 +16,7 @@ class AssetCatalogTests(TestCase):
 
     def setUp(self) -> None:
         """Start with an authenticated user and a shared instrument."""
-        self.client.force_login(User.objects.create_user("editor", email="editor@example.test"))
+        open_page(self.client, User.objects.create_user("editor", email="editor@example.test"))
         Asset.objects.create(code="LOF", name="LOF", type="index", is_listed=True)
 
     def test_asset_creation_requires_a_json_object(self) -> None:

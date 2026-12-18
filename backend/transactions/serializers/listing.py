@@ -28,12 +28,10 @@ class TransactionFilters(AssetChannelFilterSerializer):
     )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        """Reject unsupported plan lookups and reversed date intervals."""
-        if "create_request_id" in self.initial_data:
-            raise serializers.ValidationError({"create_request_id": "该筛选仅用于定投计划"})
+        """Reject reversed date intervals alongside the shared filter checks."""
         if attrs.get("date_from", date.min) > attrs.get("date_to", date.max):
             raise serializers.ValidationError({"date_to": "结束日期不能早于开始日期"})
-        return attrs
+        return super().validate(attrs)
 
 
 class TransactionListRowSerializer(TransactionRowSerializer):

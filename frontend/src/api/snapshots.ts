@@ -2,7 +2,7 @@ import { ledgerRequest } from './ledger'
 import type { RecalculateResult, SnapshotRange, SnapshotRebuildStatus } from '@/types/snapshots'
 
 export function fetchSnapshotRebuild(signal?: AbortSignal): Promise<SnapshotRebuildStatus> {
-  return ledgerRequest('/snapshots/rebuild-status/', { signal, cache: 'no-store' })
+  return ledgerRequest('/snapshots/rebuild-status/', { signal })
 }
 
 export function recalculateSnapshots(data: SnapshotRange): Promise<RecalculateResult> {

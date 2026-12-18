@@ -9,7 +9,7 @@
 | `GET /api/quote-sync/status/` | 返回是否有持仓或待补历史价格 `has_price_targets`、`price_synced_at`、`fx_synced_at`、`last_sync_failures`。无记录时返回两个空时间和空数组，不建行、不访问外部来源 |
 | `POST /api/quote-sync/` | 无需请求体。按当前用户的开关同步，返回 `as_of`、`price` 和 `fx`。每类均有 `success`、`failed`，其中 `price.failures` 列出价格明细 |
 
-两个接口都使用登录会话，成功响应禁止缓存。前端发送 `X-User-Id` 校验页面所属账号。若与会话不符，返回 403。写请求还需 CSRF 令牌。用户编号不能用于选择其他人的账本。
+两个接口都使用登录会话并要求携带 `X-User-Id`，响应禁止缓存。编号缺失或与会话不符时返回 403。写请求还需 CSRF 令牌。用户编号不能用于选择其他人的账本。
 
 `success` 仅统计有实际写入且已无缺口的资产或币种对。部分成功时，该项计入 `failed`，已写入的报价仍推进对应来源的成功时间。完全没有变化时不推进时间。状态中的 `last_sync_failures` 合并价格与汇率，逐项提供 `code`、`kind`、`date` 和 `reason`。一个资产可对应多条明细。
 

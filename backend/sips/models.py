@@ -1,11 +1,13 @@
 """定投计划：扣款周期、非交易日策略与起止条件。"""
 
 from typing import Any
+from uuid import uuid4
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 from market_data.models import Asset
 
@@ -21,8 +23,6 @@ class SIPPlan(models.Model):
         "channels.UserChannel", on_delete=models.PROTECT, related_name="sip_plans"
     )
 
-    create_request_id = models.UUIDField(null=True, editable=False)
-    create_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     amount = models.DecimalField(max_digits=14, decimal_places=2)
 
     class Frequency(models.TextChoices):
@@ -89,11 +89,6 @@ class SIPPlan(models.Model):
         verbose_name_plural = verbose_name
         ordering = ["-created_at"]
         constraints = [
-            models.UniqueConstraint(
-                fields=["user", "create_request_id"],
-                condition=Q(create_request_id__isnull=False),
-                name="unique_sip_create_request_per_user",
-            ),
             models.CheckConstraint(
                 condition=~Q(frequency="daily")
                 | Q(deduction_day__isnull=True, on_non_trading="postpone"),
@@ -129,6 +124,68 @@ class SIPPlan(models.Model):
             raise ValidationError({"channel": "请选择该用户自己的渠道"})
         if self._state.adding and self.channel.is_archived:
             raise ValidationError({"channel": "新建定投请选择未归档的渠道"})
+
+
+class SIPCreateRequest(models.Model):
+    """保存一次新建意图。登记键用于找回请求，确认和放弃只认服务端签发的编号。"""
+
+    class Status(models.TextChoices):
+        """完成和放弃不可逆，未处理请求按截止时间自动过期。"""
+
+        PENDING = "pending", "待确认"
+        COMPLETED = "completed", "已创建"
+        CANCELLED = "cancelled", "已放弃"
+        EXPIRED = "expired", "已过期"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sip_create_requests"
+    )
+    key = models.UUIDField()
+    # 保留原提交内容和展示信息。未确认的请求不占用渠道，确认时重新检查归属和可用性。
+    terms = models.JSONField()
+    original_asset_id = models.PositiveBigIntegerField()
+    asset_name = models.CharField(max_length=128)
+    currency = models.CharField(max_length=3, choices=Asset.Currency.choices)
+    channel_name = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    cancelled_at = models.DateTimeField(null=True)
+    plan = models.OneToOneField(
+        SIPPlan, on_delete=models.CASCADE, null=True, related_name="create_request"
+    )
+
+    class Meta:
+        """同一账本内一个登记键只有一份回执，放弃和完成互斥。"""
+
+        constraints = [
+            models.UniqueConstraint(fields=["user", "key"], name="unique_sip_intent_per_user"),
+            models.CheckConstraint(
+                condition=Q(plan__isnull=True) | Q(cancelled_at__isnull=True),
+                name="sip_request_single_outcome",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["user", "expires_at"],
+                condition=Q(plan__isnull=True, cancelled_at__isnull=True),
+                name="sip_pending_requests",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} {self.pk} {self.status.label}"
+
+    @property
+    def status(self) -> Status:
+        """已完成的请求始终指向原计划，无需定时任务更新过期标记。"""
+        if self.plan_id is not None:
+            return self.Status.COMPLETED
+        if self.cancelled_at is not None:
+            return self.Status.CANCELLED
+        if self.expires_at <= timezone.now():
+            return self.Status.EXPIRED
+        return self.Status.PENDING
 
 
 class SIPScheduleWindow(models.Model):

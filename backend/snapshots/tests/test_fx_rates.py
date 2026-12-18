@@ -9,6 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, AssetPrice, FxRate
 from market_data.services.quotes import store_quotes
 from snapshots.models import DailySnapshot
@@ -26,7 +27,7 @@ class FxRateSettlementTests(TestCase):
 
     def setUp(self) -> None:
         """结算时保留一笔使用成交汇率 6 的美元持仓。"""
-        self.client.force_login(User.objects.create_user("editor", email="editor@example.test"))
+        open_page(self.client, User.objects.create_user("editor", email="editor@example.test"))
         self.url = reverse("market_data:fx-rate-list")
         self.asset = Asset.objects.create(code="US", type="index", currency="USD")
         self.order = self.holding("first", 100)

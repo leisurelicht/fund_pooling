@@ -157,7 +157,7 @@ make logs
 | http://localhost:8000                  | 前端看板（Vue SPA，需登录）                  |
 | http://localhost:8000/login            | 登录页（未登录访问其他页面会自动跳转到这里） |
 | http://localhost:8000/api/core/health/ | 健康检查（含数据库连通性）                   |
-| http://localhost:8000/api/core/system/ | 运行环境信息（仅管理员）                     |
+| http://localhost:8000/api/core/system/ | 运行环境信息（需管理员会话与 `X-User-Id`）  |
 | http://localhost:8000/admin/           | Django 管理后台                              |
 
 **登录与鉴权**：前端使用 Django Session 认证，支持**用户名或邮箱**登录
@@ -168,9 +168,18 @@ make logs
 | 接口                | 方法 | 说明                                                  |
 | ------------------- | ---- | ----------------------------------------------------- |
 | `/api/auth/csrf/`   | GET  | 下发 CSRF Cookie（SPA 自动调用）                      |
-| `/api/auth/me/`     | GET  | 当前登录用户，未登录返回 401                          |
+| `/api/auth/me/`     | GET  | 首次识别会话可不传编号，未登录返回 401。已知编号时须核对 |
 | `/api/auth/login/`  | POST | 登录（`username` 字段接受用户名或邮箱，+ `password`） |
-| `/api/auth/logout/` | POST | 退出登录                                              |
+| `/api/auth/logout/` | POST | 退出当前账号须携带编号，会话已结束时仍返回 204        |
+
+**直接调用 API 时，请固定发起操作的账号。** 从登录响应或首次 `GET /api/auth/me/` 的
+`user.id` 取得账号编号。所有受保护的 API 都要带上 `X-User-Id`，包括读取、下载、共享行情、
+管理员系统信息和退出登录。例如编号为 42 时发送 `X-User-Id: 42`。继续使用原会话 Cookie，
+写入还需 `X-CSRFToken`。服务器只用账号编号核对会话，不能通过改编号切换账本。
+
+收到 `403` 且错误码为 `session_user_changed` 时，应停止当前操作。请确认登录账号后重新发起，
+不要自动读取新编号并重试旧请求。网页会隐藏原账本，手动刷新后才会打开当前账号。
+详见[多标签页账号校验](docs/accounts/accounts-auth-design.md#38-多标签页账号校验)。
 
 创建账号（登录页使用的就是 Django 用户）：
 
@@ -261,7 +270,8 @@ make dev-frontend  # 3. Vite 热更新 → http://localhost:5173
 
 Vite 会把 `/api`、`/admin`、`/static` 代理到 `http://127.0.0.1:8000`，前端无需处理跨域。
 
-接口文档（Swagger UI）在 `DJANGO_DEBUG=true` 时可用：
+开发环境的普通 API 也返回 JSON，避免 HTML 错误页显示当前会话的用户名。
+需要交互式调试时，可在 `DJANGO_DEBUG=true` 下打开以下文档页面。
 
 - http://localhost:8000/api/docs/ Swagger UI
 - http://localhost:8000/api/redoc/ Redoc
@@ -311,6 +321,7 @@ npm run build      # 产出 dist/
 | `make shell`                                   | 容器内 Django shell                                                     |
 | `make superuser`                               | 创建后台管理员                                                          |
 | `make test`                                    | 后端测试（容器内）                                                      |
+| `make test-e2e`                                | [多标签页账号切换回归](#104-多标签页账号切换回归)（本机浏览器和临时测试库） |
 | `make lint` / `make format`                    | ruff + mypy + 前端类型检查 / 格式化                                     |
 | `make backup`                                  | `pg_dump` 到备份目录（自动清理过期备份）                                |
 | `make backup-list`                             | 列出备份文件                                                            |
@@ -483,7 +494,7 @@ Web 容器启动时及每小时第 5 分钟执行 `detect_snapshot_gaps`。它�
 
 ### 10.1 工具链职责
 
-下表四个工具各管一件事，不重叠、不互相替代（`make lint` 串起前三个）：
+`make lint` 运行前三项。单元测试和浏览器回归可以分别执行。
 
 | 工具                            | 负责                                                                                                                               | 入口                        |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
@@ -491,6 +502,8 @@ Web 容器启动时及每小时第 5 分钟执行 `detect_snapshot_gaps`。它�
 | **mypy**（+ django-stubs 插件） | **类型正确性唯一权威**：参数与返回值、泛型参数、`None` 收窄，以及 Django ORM / Admin / 表单的动态成员（`objects`、外键、反向关系） | `make lint`、编辑器内联提示 |
 | **vue-tsc**                     | 前端 TypeScript 类型检查                                                                                                           | `make lint`                 |
 | **Django test**                 | 运行时行为（鉴权、限流、CSRF、社交登录、邮箱约束）                                                                                 | `make test`                 |
+| **Node test**                   | 前端请求、组件与状态管理                                                                                                            | 在 `frontend/` 运行 `npm test` |
+| **Playwright + Django**         | 真实浏览器多标签页共享会话、账号切换、读写与退出                                                                                    | `make test-e2e`             |
 
 编辑器侧的分工：
 
@@ -509,6 +522,7 @@ Web 容器启动时及每小时第 5 分钟执行 `detect_snapshot_gaps`。它�
 
 ```bash
 make test                    # Django 测试（容器内，需 db 运行）
+make test-e2e                # 多标签页账号切换（本机，需 PostgreSQL 和浏览器）
 make lint                    # ruff + mypy + 前端 vue-tsc
 make format                  # ruff format
 
@@ -528,6 +542,29 @@ cd frontend && npm run type-check
 | Pylance 的补全建议 / 导入提示    | 参考即可，不影响门禁               |
 
 新增代码的最低要求：**`make lint` 与 `make test` 都通过**。
+
+### 10.4 多标签页账号切换回归
+
+在仓库根目录运行 `make test-e2e`。本机需要 uv、Node.js 22.12 或更高版本、npm 和可创建测试库的 PostgreSQL 账号。使用项目默认配置时，首次准备可执行以下命令。
+
+```bash
+make dev-db
+npm --prefix frontend ci
+# 已有 Google Chrome 时可跳过下一行
+(cd frontend && npm exec -- playwright-core install chromium)
+make test-e2e
+```
+
+[Django 测试](backend/accounts/tests/browser.py)构建临时前端，使用独立的 PostgreSQL 测试库和本机随机端口。每个场景重新创建两个账号。[浏览器脚本](frontend/tests/e2e/session-tabs.mjs)优先使用 Playwright 安装的 Chromium，找不到时使用本机 Google Chrome。无需启动 Web 容器或 Vite，也无需提供个人账号。运行结束后，测试框架会清理临时构建和测试库。
+
+| 场景 | 通过条件 |
+|---|---|
+| 通知正常 | 甲退出后，十个旧标签页在乙登录前主动复核并隐藏账本，无需点击 |
+| 浏览器不支持通知 | 禁用 `BroadcastChannel` 后，旧页读取、写入、导出、清空、重算和退出都被拒绝 |
+| 消息丢失 | 通道仍可创建，但消息未送达。旧请求仍带甲的编号，服务端返回 `403 session_user_changed` |
+| 页面启动中切换账号 | 暂停入口脚本，直接登录乙。已打开的甲页面收到登录通知，启动中的页面仍以甲的编号核对会话 |
+
+测试还会验证乙可以正常增删渠道和退出，检查原渠道、偏好及快照状态。为方便在无浏览器环境运行单元测试，`make test` 和前端 `npm test` 均不包含此项。
 
 ## 11. 常见问题
 

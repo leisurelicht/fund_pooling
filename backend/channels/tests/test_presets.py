@@ -3,6 +3,7 @@
 from datetime import date
 from io import StringIO
 from typing import Any
+from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -14,6 +15,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import Channel, UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset
 from portfolio.domain.position import calculate_positions
 from sips.models import SIPPlan
@@ -29,7 +31,7 @@ class PresetTests(TestCase):
         self.owner = User.objects.create_user("owner", email="owner@example.test")
         self.peer = User.objects.create_user("peer", email="peer@example.test")
         self.api = APIClient()
-        self.api.force_authenticate(self.owner)
+        open_page(self.api, self.owner)
         self.preset = Channel.objects.create(name="测试银行", type="bank")
         self.catalog = reverse("channels:preset-list")
         self.url = reverse("channels:channel-list")
@@ -70,7 +72,7 @@ class PresetTests(TestCase):
         self.assertEqual(mine["type"], "bank")
         self.assertTrue(mine["is_default"])
         self.assertEqual(self.entry()["user_channel_id"], mine["id"])
-        self.api.force_authenticate(self.peer)
+        open_page(self.api, self.peer)
         self.assertIsNone(self.entry()["user_channel_id"])
         self.assertEqual(self.api.get(self.url).json()["count"], 0)
         theirs = self.add()
@@ -99,7 +101,7 @@ class PresetTests(TestCase):
         self.assertFalse(Channel.objects.filter(name="只属于本人").exists())
         self.assertEqual(self.api.patch(url, {"preset_id": self.preset.pk}).status_code, 400)
         self.assertEqual(self.api.patch(url, {"alias": "越界"}).status_code, 400)
-        self.api.force_authenticate(self.peer)
+        open_page(self.api, self.peer)
         self.assertNotContains(self.api.get(self.catalog), "只属于本人")
         self.assertNotContains(self.api.get(self.url), "只属于本人")
 
@@ -192,15 +194,28 @@ class PresetTests(TestCase):
             start_date="2090-01-01",
             end_type="unlimited",
         )
-        for endpoint, fields in (("transactions:list", order), ("sips:plan-list", plan)):
+        for endpoint, fields in (("transactions:list", order), ("sips:create-requests", plan)):
             url = reverse(endpoint)
+            headers = (
+                {"Idempotency-Key": str(uuid4())} if endpoint == "sips:create-requests" else {}
+            )
             self.assertEqual(
-                self.api.post(url, {**fields, "channel_id": peer.pk}, format="json").status_code,
+                self.api.post(
+                    url, {**fields, "channel_id": peer.pk}, format="json", headers=headers
+                ).status_code,
                 400,
             )
-            response = self.api.post(url, {**fields, "channel_id": mine.pk}, format="json")
+            response = self.api.post(
+                url, {**fields, "channel_id": mine.pk}, format="json", headers=headers
+            )
             self.assertEqual(response.status_code, 201, response.content)
             self.assertEqual(response.json()["channel_name"], self.preset.name)
+            if endpoint == "sips:create-requests":
+                confirmed = self.api.post(
+                    reverse("sips:plan-list"), {"request_id": response.json()["id"]}, format="json"
+                )
+                self.assertEqual(confirmed.status_code, 201, confirmed.content)
+                self.assertEqual(confirmed.json()["channel_name"], self.preset.name)
         self.assertEqual(SIPPlan.objects.get().channel, mine)
         self.assertEqual(Transaction.objects.get().channel, mine)
         Transaction.objects.create(
@@ -235,6 +250,7 @@ class PresetTests(TestCase):
             format="json",
         )
         self.assertEqual(clear.json()["channels"], 1)
+        self.assertEqual(clear.json()["sip_create_requests"], 1)
         self.assertFalse(self.owner.channels.exists())
         self.assertEqual(self.preset.subscriptions.get(), peer)
         self.assertIsNone(self.entry()["user_channel_id"])

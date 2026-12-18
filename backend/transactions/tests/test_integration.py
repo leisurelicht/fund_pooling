@@ -12,6 +12,7 @@ from django.test import TransactionTestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice
 from sips.models import SIPPlan, SIPReconciliation, SIPSlotOccupancy
@@ -29,7 +30,7 @@ class InstallmentReplayTests(TransactionTestCase):
             patch("snapshots.ranges.rebuild_through", return_value=date(2026, 11, 20))
         )
         self.owner = User.objects.create_user("investor", email="investor@example.test")
-        self.client.force_login(self.owner)
+        open_page(self.client, self.owner)
         self.asset = Asset.objects.create(code="PLAN", name="测试指数", type="index")
         self.origin = UserChannel.objects.create(user=self.owner, name="银行")
         self.target = UserChannel.objects.create(user=self.owner, name="基金平台")
@@ -248,7 +249,7 @@ class InstallmentReplayTests(TransactionTestCase):
     def test_stale_tab_cannot_access_or_rebuild_another_ledger(self) -> None:
         """旧标签页再次请求时，浏览器会话可能已切换到另一账号。"""
         other = User.objects.create_user("second", email="second@example.test")
-        self.client.force_login(other)
+        open_page(self.client, other)
         headers = {"X-User-Id": str(self.owner.pk)}
         dates = {"from_date": "2026-11-17", "to_date": "2026-11-20"}
         for endpoint in (

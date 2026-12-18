@@ -5,7 +5,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { default: RecentTransactions } = await server.ssrLoadModule('/src/components/asset-detail/RecentTransactions.vue')
 const { default: TransactionsView } = await server.ssrLoadModule('/src/views/TransactionsView.vue')
 

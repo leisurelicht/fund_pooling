@@ -5,7 +5,7 @@ from typing import Any
 from django.db import models
 from django.db.models.functions import Coalesce, NullIf
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import generics, permissions, serializers, status
+from rest_framework import generics, serializers, status
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -18,7 +18,7 @@ from channels.serializers import (
     UserChannelWriteSerializer,
 )
 from channels.services import channels_with_usage, promote_default
-from core.api import StandardPagination, current_user
+from core.api import EXPECTED_USER_HEADER, StandardPagination, current_user
 from core.serializers import ErrorSerializer
 
 
@@ -37,11 +37,11 @@ class PresetAlreadyAdded(APIException):
     default_code = "preset_already_added"
 
 
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class PresetListView(generics.ListAPIView[Channel]):
     """只读系统目录。已添加和已归档状态只反映当前账本。"""
 
     serializer_class = ChannelSerializer
-    permission_classes = [permissions.IsAuthenticated]
     pagination_class = None
 
     def get_queryset(self) -> models.QuerySet[Channel, Channel]:
@@ -59,8 +59,6 @@ class PresetListView(generics.ListAPIView[Channel]):
 
 class UserChannelView(generics.GenericAPIView[UserChannel]):
     """统一个人渠道的可见范围和读写字段。"""
-
-    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self) -> models.QuerySet[UserChannel, UserChannel]:
         """只返回当前用户的渠道。"""
@@ -86,6 +84,7 @@ class UserChannelView(generics.GenericAPIView[UserChannel]):
         responses={201: UserChannelSerializer, 409: ErrorSerializer},
     ),
 )
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class ChannelListCreateView(UserChannelView, generics.ListCreateAPIView[UserChannel]):
     """分页列出个人渠道，或通过 preset_id 添加预置渠道、通过名称和类型创建私有渠道。"""
 
@@ -120,6 +119,7 @@ class ChannelListCreateView(UserChannelView, generics.ListCreateAPIView[UserChan
     patch=extend_schema(responses=UserChannelSerializer),
     delete=extend_schema(responses={204: None, 409: ErrorSerializer}),
 )
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
 class ChannelDetailView(UserChannelView, generics.RetrieveUpdateDestroyAPIView[UserChannel]):
     """按个人渠道 ID 修改别名、私有信息、默认及归档状态，或删除未使用的渠道。"""
 

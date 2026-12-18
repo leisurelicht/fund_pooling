@@ -1,4 +1,4 @@
-"""Keep the identity of a released installment slot across subsequent bookings and corrections."""
+"""用交易状态计算剩余期数，用名额编号追溯补位关系。详见《定投配额设计》。"""
 
 from collections import Counter, defaultdict
 from datetime import date
@@ -55,8 +55,8 @@ def release_slot(order: Transaction) -> Release:
         current.delete()
     if plan is None or plan.end_type != SIPPlan.EndType.BY_COUNT or plan.end_count is None:
         return Release(slot, False)
-    # The parent transaction still occupies a place until its status change commits.
-    # Dropping from 13 to the target of 12 permits no new deduction.
+    # 调用方尚未改流水状态，计数仍含本笔。目标 12 期时，13 → 12 只消除超额，
+    # 仍要保留原编号供日后核对。再从 12 降到 11 才给下一笔腾出名额。
     return Release(slot or uuid4(), occupied_installments(plan) <= plan.end_count)
 
 
@@ -72,6 +72,7 @@ def occupy(change: TransactionStatusChange, order: Transaction) -> None:
 def free_releases(plan: SIPPlan) -> QuerySet[TransactionStatusChange]:
     """Find released places without a current payment or a transfer to a new slot."""
     rows = deductions(plan)
+    # 历史记录只记当次补位。即使当时无人接手，也要排除后来被恢复占用或已转移的编号。
     return (
         TransactionStatusChange.objects.filter(
             transaction__in=rows,
@@ -120,14 +121,15 @@ def ordinary_places(
             if slot is None or slot not in slots:
                 continue
             if start > day:
-                reserved.add(slot)  # Includes restorations of earlier trades.
+                # 原交易日可能更早，后来的恢复也会重新占用这个编号。
+                reserved.add(slot)
             deltas[start][slot] += 1
             if end is not None:
                 deltas[end][slot] -= 1
     places = min(remaining.values())
     if reserved:
-        # A protected place is either occupied (already charged in the ledger balance)
-        # or empty but promised to its later occupant. Ordinary bookings count on all dates.
+        # 补跑生成的待确认扣款会持续占位。每次余额变化时只预留当时空着、后来有人用的名额。
+        # 已占用的部分已计入 remaining，再扣一次会误拒绝可补的期次。
         paid: Counter[UUID] = Counter()
         for stamp in sorted(deltas.keys() | remaining.keys()):
             paid += deltas.get(stamp, Counter())
@@ -139,6 +141,7 @@ def ordinary_places(
 def assign_scheduled_slot(plan: SIPPlan, order: Transaction, due: DueDeduction) -> None:
     """Select only a place that existed at execution and has no later documented occupant."""
     if not due.count_limited:
+        # 原执行日没有期数限制。若后来改成按期数结束，只为补跑的这笔分配新编号。
         if plan.end_type == SIPPlan.EndType.BY_COUNT:
             claim(order, uuid4())
         return
@@ -153,6 +156,7 @@ def assign_scheduled_slot(plan: SIPPlan, order: Transaction, due: DueDeduction) 
     places, taken = ordinary_places(plan, day, due.remaining, released)
     free = free_releases(plan).filter(eligible).exclude(quota_slot__in=taken)
     vacant = free.values("quota_slot").order_by().distinct().count()
+    # 剩余容量包含释放的名额。能独立记账时先用普通名额，避免给无关扣款建立补位关系。
     if places > vacant:
         claim(order, uuid4())
         return
@@ -182,6 +186,8 @@ def assign_slot(
     if release:
         occupy(release, order)
         return
+    # 手工补记或恢复已经写入本笔。若还将所有空位留给后续扣款就会超出目标，
+    # 说明本笔实际使用了其中一个空位，须记下它补的是哪一笔。
     if occupied_installments(plan) + free.count() > plan.end_count:
         if release := free.first():
             occupy(release, order)
@@ -214,8 +220,8 @@ def transfer_vacant_slot(plan: SIPPlan, former: UUID | None, target: UUID) -> No
     former = slot_successors(plan).get(former, former)
     if former == target or plan.slots.filter(slot=former, transaction__isnull=False).exists():
         return
-    # The new real payment owns one place. Old releases and statements must still find it.
-    # Keep every transfer one hop from its current destination under the same plan lock.
+    # 在计划锁内把所有指向旧名额的记录也直接指向新编号。这样核对历史扣款时
+    # 只需追踪一次转移，旧名额也不会被再次分配。
     plan.slots.filter(successor=former).update(successor=target)
     plan.slots.update_or_create(slot=former, defaults={"successor": target})
 
@@ -249,8 +255,8 @@ def verified_slot_partners(plan: SIPPlan, slot: UUID, successors: dict[UUID, UUI
         .filter(status__in=["pending", "confirmed"], installment_slot__slot__in=neighbors)
         .values_list("installment_slot__slot", "pk")
     )
-    # A live counterpart ends that branch. Only a departed counterpart needs a further
-    # trace through its own recorded statements. Independent plan slots have no edge.
+    # 若甲和乙、乙和丙分别核对过两笔实扣，甲先找乙。只有乙的名额已空，
+    # 才沿该分支继续找丙。其他独立名额即使属于同一计划也不能列为候选。
     frontier, seen, partners = [slot], {slot}, set()
     while frontier:
         for peer in neighbors[frontier.pop()] - seen:
@@ -273,6 +279,7 @@ def review_candidates(plan: SIPPlan, change: TransactionStatusChange) -> list[in
         .filter(status__in=["pending", "confirmed"], installment_slot__slot=slot)
         .exclude(pk=change.transaction_id)
     )
+    # 连续补位时，第一次接手的交易也可能已作废。优先核对现在占用原名额的扣款。
     return list(occupants.values_list("pk", flat=True)) or verified_slot_partners(
         plan, slot, successors
     )

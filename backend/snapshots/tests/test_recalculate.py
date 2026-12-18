@@ -6,6 +6,7 @@ from decimal import Decimal
 from io import StringIO
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
@@ -15,6 +16,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice, FxRate
 from market_data.services.quotes import store_quotes
@@ -37,7 +39,7 @@ class RecalculateTests(TransactionTestCase):
     def setUp(self) -> None:
         """Authenticate a book with a real pending application."""
         self.user = User.objects.create_user("range", email="range@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.url = reverse("snapshots:recalculate")
         self.asset = Asset.objects.create(code="RANGE", type="index")
         self.channel = UserChannel.objects.create(user=self.user, name="银行")
@@ -75,8 +77,8 @@ class RecalculateTests(TransactionTestCase):
         self.order.delete()
         plans = reverse("sips:plan-list")
         history = reverse("snapshots:list")
-        created = self.client.post(
-            plans,
+        registered = self.client.post(
+            reverse("sips:create-requests"),
             {
                 "asset_code": self.asset.code,
                 "channel_id": self.channel.pk,
@@ -87,7 +89,14 @@ class RecalculateTests(TransactionTestCase):
                 "end_type": "by_count",
                 "end_count": 1,
             },
+            headers={"Idempotency-Key": str(uuid4())},
             content_type="application/json",
+        )
+        self.assertEqual(registered.status_code, status.HTTP_201_CREATED)
+        call_command("generate_sip_orders", "--date", str(self.tue), stdout=StringIO())
+        self.assertFalse(Transaction.objects.exists())
+        created = self.client.post(
+            plans, {"request_id": registered.json()["id"]}, content_type="application/json"
         )
         self.assertEqual(created.status_code, status.HTTP_201_CREATED)
         for _ in range(2):
@@ -115,7 +124,7 @@ class RecalculateTests(TransactionTestCase):
         self.assertEqual((day["total_market_value"], day["daily_gain"]), ("550.00", "50.00"))
         self.assertEqual((day["in_transit"], day["missing_price"]), ("0.00", 0))
 
-        self.client.force_login(User.objects.create_user("other", email="other@example.test"))
+        open_page(self.client, User.objects.create_user("other", email="other@example.test"))
         self.assertEqual(self.client.get(plans).json()["results"], [])
         self.assertEqual(self.client.get(history).json(), [])
 

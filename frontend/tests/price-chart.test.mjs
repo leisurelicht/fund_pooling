@@ -6,7 +6,7 @@ import { renderToString } from 'vue/server-renderer'
 import { priceSeries } from '../src/components/asset-detail/priceSeries.ts'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { priceInterval, useAssetPrices } = await server.ssrLoadModule('/src/composables/useAssetPrices.ts')
 const { default: PriceChart } = await server.ssrLoadModule('/src/components/asset-detail/PriceChart.vue')
 const first = { date: '2024-02-28', price: '99999999.9999', source: 'manual' }

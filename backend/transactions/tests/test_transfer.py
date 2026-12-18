@@ -14,6 +14,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset, FxRate
 from transactions.domain.balances import replay_balances
 from transactions.domain.ledger import load_ledger
@@ -44,7 +45,7 @@ class TransferTests(TestCase):
             amount=1000,
             trade_date=DAY,
         )
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.payload = dict(
             asset_code=self.asset.code,
             from_channel_id=self.source.pk,
@@ -269,7 +270,7 @@ class TransferTests(TestCase):
         ch = UserChannel.objects.create(user=other, name="foreign")
         self.client.logout()
         self.assertEqual(self.move().status_code, 403)
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         invalid: list[dict[str, Any]] = [
             dict(to_venue="otc", to_channel_id=self.source.pk),
             dict(from_channel_id=ch.pk),
@@ -355,7 +356,7 @@ class TransferContentionTests(TransactionTestCase):
 
             def send(url: str, data: dict[str, Any]) -> tuple[int, Any]:
                 client = APIClient()
-                client.force_authenticate(user)
+                open_page(client, user)
                 response = client.post(url, data, format="json")
                 return response.status_code, response.json()
 

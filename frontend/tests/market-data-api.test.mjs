@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const api = await server.ssrLoadModule('/src/api/marketData.ts')
 const base = (server.config.env.VITE_API_BASE ?? '/api').replace(/\/$/, '')
 

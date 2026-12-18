@@ -8,6 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.models import Asset
 from sips.models import SIPPlan
 from transactions.models import Transaction
@@ -21,7 +22,7 @@ class ChannelApiTests(TestCase):
         self.user = User.objects.create_user(
             "tester", email="tester@example.com", password="pw-123456"
         )
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.list_url = reverse("channels:channel-list")
 
     def create_channel(self, name: str) -> dict[str, Any]:
@@ -45,6 +46,36 @@ class ChannelApiTests(TestCase):
     def test_first_channel_becomes_default(self) -> None:
         """第一个渠道自动成为默认。"""
         self.assertTrue(self.create_channel("支付宝")["is_default"])
+
+    def test_stale_tab_cannot_read_or_change_the_new_sessions_channels(self) -> None:
+        """另一标签页更换账号后，旧页面连新账号的预置关联状态也不能读取。"""
+        stale = {"X-User-Id": str(self.user.pk)}
+        other = User.objects.create_user("other", email="other@example.com")
+        open_page(self.client, other)
+        current = {"X-User-Id": str(other.pk)}
+        created = self.client.post(
+            self.list_url, {"name": "原渠道", "type": "bank"}, headers=current
+        )
+        self.assertEqual(created.status_code, 201)
+        detail = self.detail_url(created.json()["id"])
+        for method, url, data in (
+            ("GET", reverse("channels:preset-list"), None),
+            ("GET", self.list_url, None),
+            ("GET", detail, None),
+            ("POST", self.list_url, {"name": "误建", "type": "bank"}),
+            ("PUT", detail, {"name": "误改", "type": "direct"}),
+            ("PATCH", detail, {"is_archived": True}),
+            ("DELETE", detail, None),
+        ):
+            with self.subTest(method=method, url=url):
+                response = self.client.generic(
+                    method, url, json.dumps(data) if data else "", "application/json", headers=stale
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("账号已变化", response.json()["detail"])
+        self.assertFalse(self.user.channels.exists())
+        rows = self.client.get(self.list_url, headers=current).json()["results"]
+        self.assertEqual(rows, [created.json()])
 
     def test_list_keeps_first_default_and_excludes_other_books(self) -> None:
         """按默认优先再按名称排序，其他用户的渠道不影响列表和默认。"""
@@ -295,10 +326,10 @@ class ChannelApiTests(TestCase):
         self.client.logout()
         self.assertEqual(self.client.delete(url).status_code, 403)
         other = User.objects.create_user("other", email="other@example.com")
-        self.client.force_login(other)
+        open_page(self.client, other)
         outside = self.create_channel("默认")
         self.assertEqual(self.client.delete(url).status_code, 404)
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.assertEqual(self.client.delete(url).status_code, 204)
         self.assertEqual(self.client.delete(url).status_code, 404)
         rows = self.client.get(self.list_url).json()["results"]

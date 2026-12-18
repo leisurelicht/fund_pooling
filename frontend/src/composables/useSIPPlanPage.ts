@@ -22,8 +22,7 @@ export function useSIPPlanPage() {
   }
 
   function refreshDestination() {
-    // Retry the same page/card and its pending focus. A preceding recovery lookup
-    // can no longer start a different navigation when its response arrives.
+    // Retry the same page/card and its pending focus without reviving older navigation.
     navigation++
     void retry()
   }

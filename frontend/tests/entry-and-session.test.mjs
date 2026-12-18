@@ -5,7 +5,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter, routerKey } from 'vue-router'
 import { createTestServer } from './helpers/vite.mjs'
 
-const server = await createTestServer()
+const server = await createTestServer({ userId: 1 })
 const { ledgerReceipt, ledgerRevision, publishLedgerReceipt } = await server.ssrLoadModule('/src/stores/ledger.ts')
 const { useEntrySubmission } = await server.ssrLoadModule('/src/composables/useEntrySubmission.ts')
 const { ApiError } = await server.ssrLoadModule('/src/api/client.ts')
@@ -243,4 +243,32 @@ test('退出失败保留页面与重试入口，重试成功后清除用户并�
   await state.handleLogout()
   assert.equal(session.user, null)
   assert.equal(router.currentRoute.value.name, 'login')
+})
+
+test('旧页面退出遭遇账号变化，隐藏旧账本，不显示重试入口或跳转到登录页', async t => {
+  const { default: App } = await server.ssrLoadModule('/src/App.vue')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/login', name: 'login', component: {}, meta: { public: true } },
+      { path: '/', component: { render: () => '旧账本' } },
+    ],
+  })
+  await router.push('/')
+  mockPost(t, async () => Response.json({ code: 'session_user_changed' }, { status: 403 }))
+  const app = createSSRApp({
+    ...App,
+    async setup(props, ctx) {
+      const state = App.setup(props, ctx)
+      await state.handleLogout()
+      return state
+    },
+  })
+  app.use(router)
+  const html = await renderToString(app)
+  assert.match(html, /登录账号已变化/)
+  assert.match(html, /刷新页面/)
+  assert.doesNotMatch(html, /旧账本|重试退出/)
+  assert.equal(session.user, null)
+  assert.equal(router.currentRoute.value.path, '/')
 })

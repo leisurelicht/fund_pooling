@@ -88,7 +88,7 @@
 ## 步 3：新建/编辑计划的请求体与浮层
 
 **后端**：
-1. 在 `sips/views.py` 的 `SIPPlanListView.post` 中创建计划，按以下规则校验。
+1. 在 `sips/views.py` 的 `SIPCreateRequestsView.post` 中登记条款，按以下规则校验。随后 `SIPPlanListView.post` 按服务端编号创建计划，再次检查资产、币种与个人渠道。
    - `asset_code`：必须存在且 status != liquidated
    - `channel_id`：必须属于当前用户且未归档
    - `amount > 0`
@@ -100,8 +100,8 @@
    - `end_count`：`end_type=by_count` 时必填、正整数
    - `end_date`：`end_type=by_date` 时必填、不早于 start_date
 2. `sips/views.py` 加 `SIPPlanUpdateView`（PATCH），允许修改：`amount`、`frequency`、`deduction_day`、`on_non_trading`、`end_type` / `end_count` / `end_date`；`asset_code` 与 `channel_id` 不可改（修改需删了重建）
-3. 路由：`/api/sips/`（POST）、`/api/sips/{id}/`（PATCH）
-4. 请求体格式按架构 §5.4.1：`asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`、`on_non_trading`、`start_date`、`end_type`、`end_count` / `end_date`
+3. `/api/sips/create-requests/` 负责登记和待确认列表，`/api/sips/create-requests/{id}/` 负责核对和放弃。完整接口见[定投实施](../../sips/sips-implement.md)。
+4. 登记时提交 `asset_code`、`channel_id`、`amount`、`frequency`、`deduction_day`、`on_non_trading`、`start_date`、`end_type`、`end_count` / `end_date`，确认时仅提交 `request_id`。
 
 **前端**：
 1. 创建 `components/sips/SIPPlanForm.vue`：浮层（Teleport to body，遮罩 + 白色面板）
@@ -115,7 +115,7 @@
    - 起始日（日期选择器）
    - 结束条件（三选一：不限 / 按次数 / 到某日）；按次数时显示次数输入；到某日时显示「截止日（含当天）」日期选择
 3. 编辑时预填已有数据；`asset_code` 与 `channel_id` 只读灰显
-4. 提交时走 `POST /api/sips/`（新建）或 `PATCH /api/sips/{id}/`（编辑）
+4. 新建时一次保存自动完成登记和确认。编辑使用 `PATCH /api/sips/{id}/`。
 5. 成功后关闭浮层并刷新列表
 6. 表单校验：金额 > 0、起始日合理、结束条件字段配套完整；前端校验先行，服务端校验再报错
 
@@ -133,7 +133,11 @@
 | 并发编辑与跨页 | 23 个计划中，月投 750.25 USD 的 #478 从第 2 页改为每日，PATCH 回执丢失后按 ID 读回当前条款，仅写入一次，显示在第 1 页，下次扣款为 12-14。两窗口修改同一版本时，旧表单收到 409 并读回另一窗口已保存的 640.99 元。 |
 | 迟到响应 | 挂起 #506 的定位响应，再将另一计划 #484 改为 937.92 元。放行旧响应后仍停在第 2 页，焦点留在 #484。手动翻页、保存后定位首次读取失败再重试，也都保留较新的页码和卡片。 |
 
-计划保存可选创建请求键和规范化请求摘要。新表单提交前按账本在标签页中暂存原请求，服务端用 `Idempotency-Key` 区分同一次重试和有意另建的同款计划。同账本同键同条款返回已建计划，同键换条款返回 409。列表可按 `create_request_id` 核对创建结果，按 `locate` 在本账本筛选排序后的结果中定位卡片。编辑使用可选的 `X-SIP-Plan-Version`，在账本锁和计划行锁内复查版本与实际期数。旧客户端可继续按原请求体创建和部分修改。
+### 2026-12-17 服务端请求生命周期复验
+
+本次调整取代上表中 12 月 12 日的本地回执处理。登记使用 `Idempotency-Key`，同账本同键同条款返回同一份请求，同键换条款返回 409。确认、放弃与核对均使用服务端签发的编号。编辑仍使用 `X-SIP-Plan-Version`，在账本锁和计划行锁内复查版本与实际期数。
+
+Chrome 使用隔离 PostgreSQL 账本和实际前端构建产物联验。模拟登记成功后丢失响应，刷新可见原请求，放弃后迟到的确认返回 409。模拟确认成功后丢失响应，页面核对并定位唯一计划。另建计划和登记重试后，清空预览显示 4 条创建请求。清空后旧编号返回 404，刷新无待确认项，其他用户渠道与共享资产保留。
 
 ---
 

@@ -12,14 +12,14 @@ from rest_framework import serializers
 from core.api import AssetChannelFilterSerializer
 from core.fields import ISODateField
 from sips.domain.cycle import Period
-from sips.models import SIPPlan, SIPReconciliation
+from sips.models import SIPCreateRequest, SIPPlan, SIPReconciliation
 from sips.queries import PlanRow
 
 
 class SIPPlanFilterSerializer(AssetChannelFilterSerializer):
-    """定投计划还可以按创建请求键核对回执。"""
+    """定位参数由定投分页器校验，不传给计划筛选查询。"""
 
-    create_request_id = serializers.UUIDField(required=False)
+    pagination_params = AssetChannelFilterSerializer.pagination_params | {"locate"}
 
 
 class SIPTermsSerializer(serializers.Serializer[SIPPlan]):
@@ -62,6 +62,43 @@ class SIPCreateSerializer(SIPTermsSerializer):
         if value < date(2000, 1, 1):
             raise serializers.ValidationError("起始日不能早于 2000-01-01")
         return value
+
+
+class SIPCreateRequestSerializer(serializers.ModelSerializer[SIPCreateRequest]):
+    """新建请求的原始条款及服务端核定的处理结果。"""
+
+    status = serializers.ChoiceField(choices=SIPCreateRequest.Status.choices, read_only=True)
+    terms = SIPCreateSerializer(read_only=True)
+    plan_id = serializers.IntegerField(read_only=True, allow_null=True)
+
+    class Meta:
+        """不接受客户端指定状态、账号或计划关联。"""
+
+        model = SIPCreateRequest
+        fields = (
+            "id",
+            "status",
+            "terms",
+            "asset_name",
+            "currency",
+            "channel_name",
+            "created_at",
+            "expires_at",
+            "plan_id",
+        )
+        read_only_fields = fields
+
+
+class SIPConfirmSerializer(serializers.Serializer[dict[str, Any]]):
+    """确认时只允许指定服务端签发的请求编号，条款不能再改写。"""
+
+    request_id = serializers.UUIDField()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """拒绝将修改过的条款混在确认请求中。"""
+        if self.initial_data.keys() != {"request_id"}:
+            raise serializers.ValidationError("确认新建只需提交请求编号")
+        return attrs
 
 
 class SIPUpdateSerializer(SIPTermsSerializer):

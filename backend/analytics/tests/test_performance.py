@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from analytics.services import performance
 from channels.models import UserChannel
+from core.tests.clients import open_page
 from market_data.calendar import SHANGHAI
 from market_data.models import Asset, AssetPrice
 from market_data.services.quotes import store_quotes
@@ -29,7 +30,7 @@ class PerformanceTests(TestCase):
         """两个账号使用同一分析入口。"""
         self.owner = User.objects.create_user("analyst", email="analyst@example.test")
         self.other = User.objects.create_user("other", email="other@example.test")
-        self.client.force_login(self.owner)
+        open_page(self.client, self.owner)
         self.url = reverse("analytics:performance")
         self.enterContext(
             patch(

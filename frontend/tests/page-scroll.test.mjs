@@ -40,6 +40,7 @@ async function mount(t) {
     const endpoint = input.slice(base.length + 1).split('?')[0].replace(/\/$/, '')
     const deferred = requests.get(endpoint)
     if (deferred) await deferred.promise
+    if (endpoint === 'sips/create-requests') return Response.json([])
     return Response.json({ count: 10, results: [] })
   })
   const router = createAppRouter(createMemoryHistory())

@@ -9,6 +9,7 @@ from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from core.tests.clients import open_page
 from preferences.models import UserPreferences
 
 
@@ -26,7 +27,7 @@ class PreferencesTests(TestCase):
         """创建两个登录用户。"""
         self.user = User.objects.create_user("reader", email="reader@example.test")
         self.other = User.objects.create_user("other", email="other@example.test")
-        self.client.force_login(self.user)
+        open_page(self.client, self.user)
         self.url = reverse("preferences:preferences")
 
     def test_defaults_without_writes(self) -> None:
@@ -41,7 +42,7 @@ class PreferencesTests(TestCase):
         """跨客户端读取相同账号，两端仅保存提交的字段。"""
         expected = self.defaults.copy()
         second = APIClient()
-        second.force_authenticate(self.user)
+        open_page(second, self.user)
         for values in (
             {"price_sync_enabled": False},
             {"theme": "dark", "green_up": True},
@@ -70,7 +71,7 @@ class PreferencesTests(TestCase):
         self.assertEqual(
             UserPreferences.objects.get(user=self.other).updated_at, private.updated_at
         )
-        self.client.force_login(self.other)
+        open_page(self.client, self.other)
         stale = {"X-User-Id": str(self.user.pk)}
         self.assertEqual(self.client.get(url, headers=stale).status_code, 403)
         response = self.client.patch(
@@ -134,7 +135,7 @@ class ConcurrentPreferencesTests(TransactionTestCase):
         def patch(values: dict[str, object]) -> int:
             try:
                 client = APIClient()
-                client.force_authenticate(user)
+                open_page(client, user)
                 barrier.wait(timeout=10)
                 return client.patch(
                     reverse("preferences:preferences"), values, format="json"

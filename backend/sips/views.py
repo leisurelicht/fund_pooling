@@ -2,28 +2,92 @@
 
 from collections.abc import Mapping
 from typing import Any
+from uuid import UUID
 
 from django.core.paginator import Paginator
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import generics, permissions, serializers
+from rest_framework import generics, serializers
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.utils.urls import remove_query_param
 from rest_framework.views import APIView
 
 from accounts.locks import locked_book
-from core.api import EXPECTED_USER_HEADER, SameSessionUser, StandardPagination, current_user
+from core.api import (
+    EXPECTED_USER_HEADER,
+    StandardPagination,
+    current_user,
+)
 from market_data.calendar import SHANGHAI, is_trading_day
-from sips.models import SIPPlan
+from sips.models import SIPCreateRequest, SIPPlan
 from sips.queries import PlanRow, plan_row, plan_rows
 from sips.serializers import (
+    SIPConfirmSerializer,
+    SIPCreateRequestSerializer,
     SIPCreateSerializer,
     SIPPlanFilterSerializer,
     SIPPlanSerializer,
     SIPUpdateSerializer,
 )
-from sips.services.plans import create_plan, plan_for_update, should_update_plan, update_plan
+from sips.services.creation import (
+    cancel_create,
+    confirm_create,
+    get_create_request,
+    register_create,
+)
+from sips.services.plans import plan_for_update, should_update_plan, update_plan
+
+
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
+class SIPCreateRequestsView(APIView):
+    """登记新建条款，或读取当前账本仍可处理的请求。"""
+
+    @extend_schema(responses=SIPCreateRequestSerializer(many=True))
+    def get(self, request: Request) -> Response:
+        """重新打开页面只恢复待确认请求，不触发扣款或创建计划。"""
+        pending = SIPCreateRequest.objects.filter(
+            user=current_user(request),
+            plan__isnull=True,
+            cancelled_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).order_by("-created_at", "pk")
+        return Response(
+            SIPCreateRequestSerializer(pending, many=True).data,
+        )
+
+    @extend_schema(
+        request=SIPCreateSerializer,
+        parameters=[
+            OpenApiParameter("Idempotency-Key", UUID, OpenApiParameter.HEADER, required=True)
+        ],
+        responses={201: SIPCreateRequestSerializer, 200: SIPCreateRequestSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        """原键重试返回原请求及最新状态，登记本身不会创建计划。"""
+        key = serializers.UUIDField().run_validation(request.headers.get("Idempotency-Key"))
+        inputs = SIPCreateSerializer(data=request.data)
+        inputs.is_valid(raise_exception=True)
+        with locked_book(current_user(request).pk) as user:
+            intent, created = register_create(user, key, inputs.validated_data)
+            return Response(SIPCreateRequestSerializer(intent).data, status=201 if created else 200)
+
+
+@extend_schema(parameters=[EXPECTED_USER_HEADER])
+class SIPCreateRequestView(APIView):
+    """核对或放弃指定的新建请求。"""
+
+    @extend_schema(responses=SIPCreateRequestSerializer)
+    def get(self, request: Request, pk: UUID) -> Response:
+        """确认回执丢失时可据此定位已建计划。"""
+        intent = get_create_request(current_user(request), pk)
+        return Response(SIPCreateRequestSerializer(intent).data)
+
+    @extend_schema(responses=SIPCreateRequestSerializer)
+    def delete(self, request: Request, pk: UUID) -> Response:
+        """保留已放弃的登记键以拒绝迟到的确认，不删除已建计划。"""
+        with locked_book(current_user(request).pk) as user:
+            return Response(SIPCreateRequestSerializer(cancel_create(user, pk)).data)
 
 
 class SIPPlanPagination(StandardPagination):
@@ -85,7 +149,6 @@ class SIPPlanPagination(StandardPagination):
 class SIPPlanListView(generics.ListAPIView[Any]):
     """定投计划列表，包括可补记历史扣款的已暂停和已结束计划。"""
 
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
     serializer_class = SIPPlanSerializer
     pagination_class = SIPPlanPagination
 
@@ -105,28 +168,22 @@ class SIPPlanListView(generics.ListAPIView[Any]):
         return response
 
     @extend_schema(
-        request=SIPCreateSerializer,
-        parameters=[OpenApiParameter("Idempotency-Key", str, OpenApiParameter.HEADER)],
+        request=SIPConfirmSerializer,
         responses={201: SIPPlanSerializer, 200: SIPPlanSerializer},
     )
     def post(self, request: Request) -> Response:
-        """Create a plan or return the existing card for the same submitted intent."""
-        inputs = SIPCreateSerializer(data=request.data)
+        """仅确认已登记请求。同一请求重复确认返回同一计划的当前状态。"""
+        inputs = SIPConfirmSerializer(data=request.data)
         inputs.is_valid(raise_exception=True)
-        key = None
-        if "Idempotency-Key" in request.headers:
-            key = serializers.UUIDField().run_validation(request.headers["Idempotency-Key"])
         with locked_book(current_user(request).pk) as user:
-            plan, created = create_plan(user, inputs.validated_data, key)
-            row = plan_row(user, plan.pk, timezone.localdate(timezone=SHANGHAI))
+            plan_id, created = confirm_create(user, inputs.validated_data["request_id"])
+            row = plan_row(user, plan_id, timezone.localdate(timezone=SHANGHAI))
             return Response(SIPPlanSerializer(row).data, status=201 if created else 200)
 
 
 @extend_schema(parameters=[EXPECTED_USER_HEADER])
 class SIPPlanUpdateView(APIView):
     """Change future plan terms while preserving its identity and existing deductions."""
-
-    permission_classes = [permissions.IsAuthenticated, SameSessionUser]
 
     @extend_schema(
         request=SIPUpdateSerializer,

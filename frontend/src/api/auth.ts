@@ -1,4 +1,6 @@
 import { request } from './client'
+import { ledgerRequest } from './ledger'
+import { session } from '@/auth/state'
 
 export interface User {
   id: number
@@ -28,7 +30,14 @@ export function fetchAuthConfig(): Promise<AuthConfig> {
 }
 
 export function fetchMe(): Promise<UserPayload> {
-  return request<UserPayload>('/auth/me/')
+  // HTML 返回后到 Vue 启动前，另一标签页也可能刚好切换了登录账号。
+  const initial = !session.loaded && typeof document !== 'undefined'
+    ? document.documentElement?.dataset?.sessionUser : undefined
+  const ownerId = session.user?.id ?? (initial ? Number(initial) : undefined)
+  if (ownerId === undefined && !session.loaded && !session.changed) {
+    return request('/auth/me/', { cache: 'no-store' })
+  }
+  return ledgerRequest('/auth/me/', { ownerId })
 }
 
 /** `identifier` 可以是用户名或邮箱（后端同一字段接收） */
@@ -40,7 +49,7 @@ export function login(identifier: string, password: string): Promise<UserPayload
 }
 
 export function logout(): Promise<void> {
-  return request<void>('/auth/logout/', { method: 'POST' })
+  return ledgerRequest('/auth/logout/', { method: 'POST' })
 }
 
 export interface AppleFullName {
