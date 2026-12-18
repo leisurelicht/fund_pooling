@@ -43,6 +43,10 @@
 
 `docker/crontab` 在上海时间每天 09:00 运行 `generate_sip_orders`。按日期重跑使用 `uv run python manage.py generate_sip_orders --date YYYY-MM-DD`，仅处理指定日期。命令会写入所有符合条件的账本，演练请用测试库。
 
+### 后台维护
+
+管理后台只允许调整未结束计划的未来条款。保存时先锁账本，再锁计划并核对版本和期数。已生成的实扣保留原金额和交易日。新建、暂停、恢复和结束由定投业务入口处理，后台不提供删除。资产代码仅能在新增资产时填写，避免修改市场或申购状态触发排期变更时同时更换唯一键，阻塞扣款的外键校验。
+
 ## 初始化与回归
 
 1. 在 PostgreSQL 执行完整迁移。`sips.0001_initial` 创建三张计划侧表，安装计划和资产两个触发器。`transactions.0001_initial` 建立交易与状态记录。`sips.0002_deduction_history` 建立期次占用和核对记录。`sips.0003_create_requests` 建立独立请求表并删除计划上的旧登记键和摘要，既有计划及实扣关系不变。前后端一同更新，不导入旧回执。详见[初始化顺序](../market-data/market-data-implement.md)。

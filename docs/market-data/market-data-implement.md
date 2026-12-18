@@ -13,7 +13,7 @@
 | `backend/quote_sync/services.py` | 汇总持仓、定投与快照需求并记录[同步结果](../quote-sync/quote-sync-implement.md) |
 | `backend/sips/queries.py` | 返回美元定投的备汇日期及缺汇率的历史实扣日 |
 | `backend/snapshots/quote_gaps.py` | 查询快照中仍待补齐的价格、汇率日期及估值依据 |
-| `backend/snapshots/apps.py`、`backend/snapshots/repairs.py` | 应用启动时订阅 `quotes_changed`。`repair_changed_quotes` 在报价写入后、事务提交前根据快照依赖修复估值和收益 |
+| `backend/snapshots/apps.py`、`backend/snapshots/rebuilds.py` | 订阅 `quotes_changed`，按历史行情引用合并各账本的重算请求，并在同一事务内修复暂估。详见[行情修正与删除](../snapshots/snapshots-implement.md#行情修正与删除) |
 | `frontend/src/api/marketData.ts`、`frontend/src/types/marketData.ts` | 行情接口及类型。个人资产详情由持仓接口提供，同步任务使用 `api/quoteSync.ts`，开关由 `api/preferences.ts` 维护 |
 
 价格与汇率在 Django Admin 中只读，手工写入从行情页面进入。新增来源或批量导入也应使用统一写入入口，避免直接更新报价而遗漏快照依赖。涉及账户锁的操作先取得市场数据锁，沿用日结和区间重算的加锁顺序。
@@ -53,8 +53,10 @@
 | `snapshots.0001_initial` | 用户和市场数据 | 每日快照以及价格、汇率依赖。价格依赖关联共享资产 |
 | `snapshots.0002_snapshotrebuild` | 快照初始迁移和用户 | 每个用户至多一条未完成的快照重算任务，外键只关联用户 |
 | `snapshots.0003_dailysnapshot_baseline_only` | 快照重算任务迁移 | 标记仅作期初基准的快照，已有记录默认保留为普通快照 |
+| `snapshots.0004_rebuild_quote_range` | 期初基准迁移 | 记录快照更新时间、待补行情区间和下载请求标识 |
+| `snapshots.0005_index_quote_uses_and_reprice_closes` | 待补行情区间迁移和市场数据 | 记录已完成估值的行情引用和各账本待重算日期，旧快照通过原后台任务补建引用 |
 
-完整初始化按依赖关系执行全部迁移，共 23 张业务表、30 处外键。交易表建在计划和扣款历史之间，以保证双向引用能直接建立。快照表可独立安装，行情回补和交易变更通知由快照应用注册。两个排期触发器都由定投应用安装，回退其初始迁移时会先移除触发器和三个函数，再移除计划表。共享市场数据可以独立读写。
+完整初始化按依赖关系执行全部迁移，以上七个应用共 24 张业务表、32 处外键。交易表建在计划和扣款历史之间，以保证双向引用能直接建立。快照表可独立安装，行情回补和交易变更通知由快照应用注册。两个排期触发器都由定投应用安装，回退其初始迁移时会先移除触发器和三个函数，再移除计划表。共享市场数据可以独立读写。
 
 当前表结构与初始迁移一致的开发库直接执行迁移即可，新增任务表和基准标记时会保留已有快照。已登记同名旧迁移且表结构不同的开发库使用空库重建。卸载定投会连带回退依赖它的交易表，涉及回退的验证只在独立测试库执行。
 
