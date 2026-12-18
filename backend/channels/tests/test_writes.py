@@ -90,6 +90,7 @@ class ChannelAdminTests(TestCase):
             reverse("admin:channels_userchannel_change", args=[personal.pk]),
             {
                 "name": "专属别名",
+                "reviewed_version": personal.updated_at.isoformat(),
                 "user": admin.pk,
                 "preset": "",
                 "type": "bank",
@@ -119,7 +120,13 @@ class ChannelAdminTests(TestCase):
         ]
         response = self.client.post(
             reverse("admin:channels_userchannel_change", args=[first.pk]),
-            {**data, "user": other.pk, "is_archived": "on", "is_default": "on"},
+            {
+                **data,
+                "user": other.pk,
+                "is_archived": "on",
+                "is_default": "on",
+                "reviewed_version": first.updated_at.isoformat(),
+            },
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(owner.channels.get(is_archived=True), first)

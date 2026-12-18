@@ -1,5 +1,6 @@
 from django.contrib.auth.models import User
 from django.db import models
+from django.utils import timezone
 
 from channels.models import UserChannel
 
@@ -19,6 +20,14 @@ def channels_with_usage(user: User) -> models.QuerySet[UserChannel, UserChannel]
     )
 
 
+def clear_other_defaults(user: User, keep: int | None) -> None:
+    """在账本锁内切换默认渠道时，使原默认渠道的旧表单同步失效。"""
+    previous = UserChannel.objects.filter(user=user, is_default=True)
+    if keep is not None:
+        previous = previous.exclude(pk=keep)
+    previous.update(is_default=False, updated_at=timezone.now())
+
+
 def promote_default(user: User) -> UserChannel | None:
     """没有可用的默认渠道时，把默认顺延给创建时间最早的非归档渠道。
 
@@ -31,5 +40,5 @@ def promote_default(user: User) -> UserChannel | None:
     candidate = available.order_by("created_at", "pk").first()
     if candidate is not None:
         candidate.is_default = True
-        candidate.save(update_fields=["is_default"])
+        candidate.save(update_fields=["is_default", "updated_at"])
     return candidate

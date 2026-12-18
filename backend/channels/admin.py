@@ -2,11 +2,14 @@ from typing import Any
 
 from django.contrib import admin
 from django.db import models
-from django.http import Http404, HttpRequest
+from django.http import HttpRequest
+from django.shortcuts import get_object_or_404
 
 from accounts.locks import locked_book, locked_book_selection
 from channels.models import Channel, UserChannel
-from channels.services import promote_default
+from channels.services import clear_other_defaults, promote_default
+from core.admin import VersionedAdmin
+from core.errors import ConflictError
 
 
 @admin.register(Channel)
@@ -19,7 +22,7 @@ class ChannelAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
 
 
 @admin.register(UserChannel)
-class UserChannelAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+class UserChannelAdmin(VersionedAdmin):
     """用户渠道管理。"""
 
     list_display = ("id", "user", "title", "preset", "kind", "is_default", "is_archived")
@@ -52,19 +55,21 @@ class UserChannelAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
         """与 API 共用用户锁，防止旧表单覆盖并发的归档与默认变更。"""
         with locked_book(obj.user_id) as user:
             if change:
-                current = UserChannel.objects.filter(user=user, pk=obj.pk).first()
-                if current is None:
-                    raise Http404
-                for field in ("is_default", "is_archived"):
-                    if field not in form.changed_data:
-                        setattr(obj, field, getattr(current, field))
-            if obj.is_archived:
-                obj.is_default = False
-            if obj.is_default:
-                UserChannel.objects.filter(user=user, is_default=True).exclude(pk=obj.pk).update(
-                    is_default=False
+                current = get_object_or_404(
+                    UserChannel.objects.select_for_update(), user=user, pk=obj.pk
                 )
-            super().save_model(request, obj, form, change)
+                self.check_revision(current.updated_at, obj.updated_at)
+            elif obj.preset_id:
+                get_object_or_404(Channel.objects.select_for_update(), pk=obj.preset_id)
+                if UserChannel.objects.filter(user=user, preset_id=obj.preset_id).exists():
+                    raise ConflictError("该账本已添加此预置渠道，请刷新后重试。")
+            if obj.is_default:
+                clear_other_defaults(user, obj.pk)
+            if change:
+                # Model.clean also clears the default flag when archiving a channel.
+                obj.save(update_fields={*form.changed_data, "is_default", "updated_at"})
+            else:
+                super().save_model(request, obj, form, change)
             promote_default(user)
 
     def delete_model(self, request: HttpRequest, obj: UserChannel) -> None:

@@ -102,6 +102,7 @@ class AssetRuleTests(TestCase):
         asset = Asset.objects.create(code="ADM", name="测试", type="index")
         url = reverse("admin:market_data_asset_change", args=[asset.pk])
         fields = {
+            "reviewed_version": asset.updated_at.isoformat(),
             "code": asset.code,
             "name": asset.name,
             "type": asset.type,
@@ -116,8 +117,10 @@ class AssetRuleTests(TestCase):
         }
         self.assertEqual(self.client.post(url, fields).status_code, 302)
         original = asset.rules.get()
+        asset.refresh_from_db()
         fields.update(
             {
+                "reviewed_version": asset.updated_at.isoformat(),
                 "rules-TOTAL_FORMS": "2",
                 "rules-INITIAL_FORMS": "1",
                 "rules-0-id": str(original.pk),

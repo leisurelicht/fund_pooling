@@ -17,7 +17,7 @@ from channels.serializers import (
     UserChannelSerializer,
     UserChannelWriteSerializer,
 )
-from channels.services import channels_with_usage, promote_default
+from channels.services import channels_with_usage, clear_other_defaults, promote_default
 from core.api import EXPECTED_USER_HEADER, StandardPagination, current_user
 from core.serializers import ErrorSerializer
 
@@ -137,7 +137,7 @@ class ChannelDetailView(UserChannelView, generics.RetrieveUpdateDestroyAPIView[U
         """切换默认前释放原默认标记，归档后补齐可用默认渠道。"""
         user = current_user(self.request)
         if serializer.validated_data.get("is_default"):
-            UserChannel.objects.filter(user=user, is_default=True).update(is_default=False)
+            clear_other_defaults(user, self.kwargs["pk"])
         channel = serializer.save()
         if promote_default(user) == channel:
             channel.is_default = True

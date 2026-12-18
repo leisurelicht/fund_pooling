@@ -3,6 +3,7 @@
 from django.contrib import admin
 from django.http import HttpRequest
 
+from core.admin import ReadOnlyAdmin, VersionedAdmin
 from market_data.models import Asset, AssetPrice, AssetRule, FxRate, TradingHoliday
 
 
@@ -19,7 +20,7 @@ class AssetRuleInline(admin.StackedInline):  # type: ignore[type-arg]
 
 
 @admin.register(Asset)
-class AssetAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
+class AssetAdmin(VersionedAdmin):
     """基金与股票字典。"""
 
     list_display = ("code", "name", "type", "currency", "market", "is_listed", "status")
@@ -29,29 +30,15 @@ class AssetAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
     list_per_page = 50
     inlines = (AssetRuleInline,)
 
-
-class QuoteAdmin(admin.ModelAdmin):  # type: ignore[type-arg]
-    """行情写入必须经过共享的事务和快照修复流程，后台仅供核查。"""
-
-    def has_add_permission(self, request: HttpRequest) -> bool:
-        """新增由同步任务或手工行情接口处理。"""
-        return False
-
-    def has_change_permission(
-        self, request: HttpRequest, obj: AssetPrice | FxRate | None = None
-    ) -> bool:
-        """禁止直接改写行情值或来源。"""
-        return False
-
-    def has_delete_permission(
-        self, request: HttpRequest, obj: AssetPrice | FxRate | None = None
-    ) -> bool:
-        """禁止单条和批量删除绕开来源检查。"""
-        return False
+    def get_readonly_fields(
+        self, request: HttpRequest, obj: Asset | None = None
+    ) -> tuple[str, ...]:
+        """状态和市场变更会锁定关联计划，不能同时改唯一代码阻塞扣款的外键检查。"""
+        return ("code",) if obj else ()
 
 
 @admin.register(AssetPrice)
-class AssetPriceAdmin(QuoteAdmin):
+class AssetPriceAdmin(ReadOnlyAdmin):
     """只读价格快照。"""
 
     list_display = ("asset", "date", "kind", "price", "source")
@@ -63,7 +50,7 @@ class AssetPriceAdmin(QuoteAdmin):
 
 
 @admin.register(FxRate)
-class FxRateAdmin(QuoteAdmin):
+class FxRateAdmin(ReadOnlyAdmin):
     """汇率快照（只读）。"""
 
     list_display = ("date", "base", "quote", "rate", "source")

@@ -14,6 +14,10 @@ def plan_terms(fields: dict[str, Any], current: SIPPlan | None = None) -> dict[s
     def value(key: str) -> Any:
         return attrs.get(key, getattr(current, key, None))
 
+    if (amount := value("amount")) is not None and amount <= 0:
+        raise InvalidInputError({"amount": "定投金额须大于零"})
+    if (count := value("end_count")) is not None and count < 1:
+        raise InvalidInputError({"end_count": "目标期数至少为 1"})
     frequency = value("frequency")
     if frequency != SIPPlan.Frequency.DAILY:
         limit = LAST_MONTHLY_DAY if frequency == SIPPlan.Frequency.MONTHLY else DAYS_PER_WEEK
