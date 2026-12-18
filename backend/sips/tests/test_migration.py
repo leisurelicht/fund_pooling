@@ -5,7 +5,6 @@ from datetime import date
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, TransactionTestCase
 
@@ -60,6 +59,22 @@ class SIPForeignKeyTests(TestCase):
 class SIPMigrationTests(TransactionTestCase):
     """The plan tables own both triggers and precede all transaction-linked records."""
 
+    def _assert_plan_schema_before_transactions(self) -> None:
+        tables = connection.introspection.table_names()
+        self.assertNotIn(Transaction._meta.db_table, tables)
+        self.assertIn(SIPCreateRequest._meta.db_table, tables)
+        with connection.cursor() as cursor:
+            columns = connection.introspection.get_table_description(cursor, SIPPlan._meta.db_table)
+            constraints = connection.introspection.get_constraints(
+                cursor, SIPCreateRequest._meta.db_table
+            )
+        plan_columns = {column.name for column in columns}
+        self.assertNotIn("create_request_id", plan_columns)
+        self.assertNotIn("create_fingerprint", plan_columns)
+        self.assertIn("unique_sip_intent_per_user", constraints)
+        self.assertIn("sip_request_single_outcome", constraints)
+        self.assertIn("sip_pending_requests", constraints)
+
     def test_install_order_and_schedule_history(self) -> None:
         """Install plans, then the ledger and then the references back to the ledger."""
         owner = User.objects.create_user("ledger", email="ledger@example.test")
@@ -81,22 +96,20 @@ class SIPMigrationTests(TransactionTestCase):
             )
             self.assertEqual(cursor.fetchall(), [])
         call_command("migrate", "sips", "0001", interactive=False, verbosity=0)
-        self.assertNotIn(Transaction._meta.db_table, connection.introspection.table_names())
+        self._assert_plan_schema_before_transactions()
         asset.refresh_from_db()
         channel.refresh_from_db()
         self.assertEqual(asset.market, "US")
 
         day = date(2026, 1, 5)
-        state = MigrationExecutor(connection).loader.project_state([("sips", "0001_initial")])
-        original = state.apps.get_model("sips", "SIPPlan").objects.create(
-            user_id=owner.pk,
-            asset_id=asset.pk,
-            channel_id=channel.pk,
+        plan = SIPPlan.objects.create(
+            user=owner,
+            asset=asset,
+            channel=channel,
             amount=100,
             start_date=day,
             frequency="daily",
         )
-        plan = SIPPlan.objects.get(pk=original.pk)
         call_command("migrate", "transactions", interactive=False, verbosity=0)
         tables = connection.introspection.table_names()
         self.assertIn(TransactionStatusChange._meta.db_table, tables)
@@ -114,7 +127,9 @@ class SIPMigrationTests(TransactionTestCase):
             source="sip",
         )
         call_command("migrate", "sips", interactive=False, verbosity=0)
-        self.assertIn(SIPCreateRequest._meta.db_table, connection.introspection.table_names())
+        tables = connection.introspection.table_names()
+        self.assertIn(SIPReconciliation._meta.db_table, tables)
+        self.assertIn(SIPSlotOccupancy._meta.db_table, tables)
         self.assertEqual(plan.transactions.get(), order)
         self.assertEqual(asset.sip_plans.get(), plan)
         self.assertEqual(channel.sip_plans.get(), plan)

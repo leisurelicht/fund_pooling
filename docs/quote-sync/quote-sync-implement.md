@@ -48,8 +48,8 @@
 
 ## 数据归属与安装
 
-- 从空 PostgreSQL 数据库执行 `uv run python manage.py migrate`。`quote_sync.0001_initial` 直接创建 `quote_sync_quotesyncstate`，只依赖用户模型。`QuoteSyncState.user` 为一对一关系，管理后台仅供查看。`portfolio` 不再建表。
-- `quote_sync.0002_sync_state_revision` 给已有状态增加初值为零的版本号，保留主键、失败明细和各项时间。单独卸载、重装同步应用会丢失最近任务记录，这类验证仅在隔离测试库执行。
+- 从空 PostgreSQL 数据库执行 `uv run python manage.py migrate`。`quote_sync.0001_initial` 由 Django 官方 `squashmigrations` 合并原 0001、0002 生成，直接创建带 `revision` 的 `quote_sync_quotesyncstate`，只依赖用户模型；`revision` 初值为零，保留主键、失败明细和各项时间。`QuoteSyncState.user` 为一对一关系，管理后台仅供查看。`portfolio` 不再建表。旧迁移文件已删除，登记过旧迁移名的开发库按空库重建。
+- 单独卸载、重装同步应用会丢失最近任务记录，这类验证仅在隔离测试库执行。
 - `/api/data-management/stats/` 与 `/api/data-management/clear/` 使用 `sync_states` 统计并清理本人的任务状态，保留账号偏好和共享行情。任务结束只更新开始时记录的主键，避免在清空后重建旧状态。
 
 ## 验证

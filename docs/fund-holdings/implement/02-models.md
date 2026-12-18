@@ -116,7 +116,7 @@
 1. 按架构 §3.7：`user/asset/channel FK`；`amount DECIMAL`；`frequency`（daily/weekly/biweekly/monthly）；`deduction_day`（可空）；`on_non_trading`（postpone/skip，默认 postpone）；`start_date`；`end_type`（unlimited/by_count/by_date）；`end_count/end_date` 可空；`status`（active/paused/ended）；审计字段
 2. 索引：`(user, status)`
 
-定投归属 `sips`。计划、排期版本和缺汇率记录先于交易建表，扣款名额和对账记录在交易建表后创建。`transactions.TransactionStatusChange` 保存普通流水和定投实扣的状态历史，对账关联具体变更。计划另存可空日期 `last_resumed_on`，仅在从暂停恢复时由服务端写入。首次启用的计划留空，`start_date` 继续用作周期起点。
+定投归属 `sips`。计划、创建请求、排期版本和缺汇率记录先于交易建表，扣款名额和对账记录在交易建表后创建。`transactions.TransactionStatusChange` 保存普通流水和定投实扣的状态历史，对账关联具体变更。计划另存可空日期 `last_resumed_on`，仅在从暂停恢复时由服务端写入。首次启用的计划留空，`start_date` 继续用作周期起点。
 
 **前端**：无。
 

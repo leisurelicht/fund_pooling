@@ -1,14 +1,17 @@
 """交易应用在 PostgreSQL 的建表归属与外键。"""
 
+from uuid import uuid4
+
 from django.apps import apps
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.db import connection, models
 from django.test import TestCase, TransactionTestCase
+from django.utils import timezone
 
 from quote_sync.models import QuoteSyncState
-from sips.models import SIPPlan, SIPReconciliation, SIPSlotOccupancy
+from sips.models import SIPCreateRequest, SIPPlan, SIPReconciliation, SIPSlotOccupancy
 from snapshots.models import DailySnapshot
 from transactions.models import (
     RedemptionCancellation,
@@ -58,18 +61,30 @@ class TransactionMigrationTests(TransactionTestCase):
     """只有直接依赖流水的定投记录跟随交易表回退。"""
 
     def test_reinstall_preserves_independent_tables(self) -> None:
-        """定投计划、日结表和行情同步记录均可独立保留。"""
+        """定投创建请求、计划、日结表和行情同步记录均可独立保留。"""
         owner = User.objects.create_user("tx-owner", email="tx-owner@example.test")
         sync = QuoteSyncState.objects.create(user=owner)
+        request = SIPCreateRequest.objects.create(
+            user=owner,
+            key=uuid4(),
+            terms={"amount": "100.00"},
+            original_asset_id=1,
+            asset_name="测试基金",
+            currency="CNY",
+            channel_name="个人渠道",
+            expires_at=timezone.now(),
+        )
         self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
         call_command("migrate", "transactions", "zero", interactive=False, verbosity=0)
         tables = connection.introspection.table_names()
         self.assertIn(DailySnapshot._meta.db_table, tables)
         self.assertIn(SIPPlan._meta.db_table, tables)
+        self.assertIn(SIPCreateRequest._meta.db_table, tables)
         self.assertNotIn(Transaction._meta.db_table, tables)
         self.assertNotIn(SIPSlotOccupancy._meta.db_table, tables)
         self.assertNotIn(SIPReconciliation._meta.db_table, tables)
         call_command("migrate", "sips", interactive=False, verbosity=0)
+        self.assertEqual(SIPCreateRequest.objects.get(pk=request.pk).terms, request.terms)
         sync.refresh_from_db()
         self.assertEqual(sync.user, owner)
         self.assertFalse(Transaction.objects.exists())

@@ -3,16 +3,15 @@
 from datetime import date
 from io import StringIO
 from unittest.mock import patch
-from uuid import uuid4
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import IntegrityError, connection, transaction
-from django.test import TransactionTestCase
+from django.db import IntegrityError, connection, migrations, transaction
+from django.db.migrations.loader import MigrationLoader
+from django.test import SimpleTestCase, TransactionTestCase
 
 from channels.models import UserChannel
-from market_data.models import Asset, AssetPrice
-from market_data.services.quotes import store_quotes
+from market_data.models import Asset
 from preferences.models import UserPreferences
 from quote_sync.models import QuoteSyncState
 from snapshots.models import (
@@ -22,29 +21,34 @@ from snapshots.models import (
     SnapshotQuoteUse,
     SnapshotRebuild,
 )
-from snapshots.rebuilds import run_rebuild
 from snapshots.settlement import settle_day
 from transactions.models import Transaction
+
+
+class SnapshotInitialSchemaTests(SimpleTestCase):
+    """An empty installation has no historical closes to process."""
+
+    def test_initial_migration_has_no_data_backfill(self) -> None:
+        """Neither installation nor removal should scan the snapshot or rebuild tables."""
+        initial = MigrationLoader(None).get_migration("snapshots", "0001_initial")
+        self.assertFalse(any(isinstance(op, migrations.RunPython) for op in initial.operations))
 
 
 class SnapshotMigrationTests(TransactionTestCase):
     """Dropping derived data must leave the ledger and the user's choices intact."""
 
-    def test_quote_migration_keeps_the_calendar_cursor_and_existing_closes(self) -> None:
-        """Upgrade a populated pre-quote table and reject incomplete work descriptions."""
+    def test_initial_migration_creates_quote_uses_and_work_constraints(self) -> None:
+        """Check quote lookups and reject jobs without a complete work description."""
         owner = User.objects.create_user("pending", email="pending@example.test")
         day = date(2026, 1, 5)
-        settle_day(owner, day)
-        snap = DailySnapshot.objects.get(user=owner)
-        job = SnapshotRebuild.objects.create(user=owner, from_date=day)
-        self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
-        call_command("migrate", "snapshots", "0003", interactive=False, verbosity=0)
-        call_command("migrate", "snapshots", interactive=False, verbosity=0)
-        snap.refresh_from_db()
-        job.refresh_from_db()
-        self.assertEqual((snap.user_id, snap.date), (owner.pk, day))
-        self.assertIsNotNone(snap.updated_at)
-        self.assertEqual((job.from_date, job.quote_request), (day, None))
+        SnapshotRebuild.objects.create(user=owner, from_date=day)
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(
+                cursor, SnapshotQuoteUse._meta.db_table
+            )
+        self.assertIn("snapshot_price_use_idx", constraints)
+        self.assertIn("snapshot_fx_use_idx", constraints)
+        self.assertIn("unique_snapshot_quote_use", constraints)
         for invalid in ({"from_date": None}, {"quote_from": day}):
             with self.assertRaises(IntegrityError), transaction.atomic():
                 SnapshotRebuild.objects.filter(user=owner).update(**invalid)
@@ -67,7 +71,7 @@ class SnapshotMigrationTests(TransactionTestCase):
             trade_date=day,
         )
         self.assertTrue(settle_day(owner, day))
-        SnapshotRebuild.objects.create(user=owner, from_date=day)
+        SnapshotRebuild.objects.create(user=owner, from_date=day, reprice_dates=[day])
         self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
         call_command("migrate", "snapshots", "zero", interactive=False, verbosity=0)
         tables = connection.introspection.table_names()
@@ -95,64 +99,3 @@ class SnapshotMigrationTests(TransactionTestCase):
         self.assertFalse(SnapshotRebuild.objects.exists())
         self.assertEqual(owner.snapshots.get(baseline_only=True).date, date(2026, 1, 4))
         self.assertEqual(owner.snapshots.get(date=day).in_transit, 100)
-
-    def test_existing_final_prices_are_indexed_and_work_survives_a_rollback(self) -> None:
-        """Upgrade old snapshots, preserve a partial job and downgrade a queued revision."""
-        first, later = date(2026, 1, 5), date(2026, 1, 7)
-        user = User.objects.create_user("before", email="before@example.test")
-        peer = User.objects.create_user("pending", email="pending@example.test")
-        channel = UserChannel.objects.create(user=user, name="个人渠道")
-        asset = Asset.objects.create(code="MIGRATE", name="旧持仓", type="index")
-        Transaction.objects.create(
-            user=user,
-            asset=asset,
-            channel=channel,
-            type="buy",
-            venue="otc",
-            trade_date=first,
-            confirm_date=first,
-            status="confirmed",
-            shares=100,
-            amount=1000,
-            confirmed_amount=1000,
-            nav=10,
-        )
-        for day in (first, later):
-            AssetPrice.objects.create(asset=asset, date=day, kind="nav", price=11)
-            settle_day(user, day)
-            settle_day(peer, day)
-        token = uuid4()
-        job = SnapshotRebuild.objects.create(
-            user=peer,
-            from_date=later,
-            error="需检查",
-            quote_request=token,
-            quote_from=first,
-            quote_to=later,
-        )
-        initial_ids = list(user.snapshots.values_list("pk", flat=True))
-        stamp = job.updated_at
-        self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
-
-        def upgrade() -> None:
-            call_command("migrate", "snapshots", "0004", interactive=False, verbosity=0)
-            call_command("migrate", "snapshots", interactive=False, verbosity=0)
-
-        upgrade()
-        self.assertFalse(SnapshotQuoteUse.objects.exists())
-        self.assertEqual(SnapshotRebuild.objects.get(user=user).reprice_dates, [first, later])
-        job.refresh_from_db()
-        self.assertEqual((job.reprice_dates, job.from_date, job.error), ([first], later, "需检查"))
-        self.assertEqual(
-            (job.quote_from, job.quote_to, job.quote_request, job.updated_at),
-            (first, later, token, stamp),
-        )
-        run_rebuild(user.pk)
-        self.assertEqual(list(user.snapshots.values_list("pk", flat=True)), initial_ids)
-        self.assertEqual(SnapshotQuoteUse.objects.filter(snapshot__user=user).count(), 2)
-        store_quotes(
-            prices=[AssetPrice(asset=asset, date=first, kind="nav", price=12, source="manual")]
-        )
-        self.assertEqual(SnapshotRebuild.objects.get(user=user).reprice_dates, [first])
-        upgrade()
-        self.assertEqual(SnapshotRebuild.objects.get(user=user).from_date, first)

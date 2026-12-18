@@ -59,14 +59,13 @@ class QuoteSyncSchemaTests(TestCase):
 class QuoteSyncMigrationTests(TransactionTestCase):
     """卸载行情同步不会级联回退行情、定投、交易或快照。"""
 
-    def test_revision_starts_at_zero_and_preserves_previous_publication(self) -> None:
-        """给已有同步记录加版本号时保留原主键、失败明细和两个来源的时间。"""
+    def test_revision_defaults_to_zero_and_preserves_publication_fields(self) -> None:
+        """合并后的初始迁移直接创建版本号，保留失败明细和两个来源的时间。"""
         owner = User.objects.create_user("previous", email="previous@example.test")
         self.addCleanup(call_command, "migrate", interactive=False, verbosity=0)
-        previous = ("quote_sync", "0001_initial")
-        executor = MigrationExecutor(connection)
-        executor.migrate([previous])
-        state_model = executor.loader.project_state([previous]).apps.get_model(
+        state_model = MigrationExecutor(connection).loader.project_state(
+            [("quote_sync", "0001_initial")]
+        ).apps.get_model(
             "quote_sync", "QuoteSyncState"
         )
         failures = [{"code": "ABC", "kind": "nav", "date": "2026-11-30", "reason": "未披露"}]

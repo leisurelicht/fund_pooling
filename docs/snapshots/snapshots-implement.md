@@ -72,14 +72,14 @@ Web 容器完成迁移并启动 Gunicorn 时，`docker/entrypoint.sh` 在后台�
 
 ## 初始化与回归
 
-`snapshots.0005_index_quote_uses_and_reprice_closes` 新建行情引用表，在已有任务上增加日期数组。升级时保留未完成的日历重算、错误和下载标识，按账本登记既有快照的日期，跳过空期初和已覆盖日期。后台首次重算会建立引用。回退时把待处理的最早日期合并到原日历起点。
+`snapshots.0001_initial` 直接创建每日快照、价格依赖、汇率依赖、行情引用和重算任务五张表。每日快照保存期初基准标记和更新时间。重算任务按用户唯一，记录重算起点、待重算日期、待补行情区间和下载请求标识。空库初始化只建立表、索引及约束，行情引用由日结和重算写入。
 
-1. 空库运行全部迁移。`snapshots.0001_initial` 创建每日快照与价格、汇率依赖。`snapshots.0002_snapshotrebuild` 新增以用户为主键的任务表。`snapshots.0003_dailysnapshot_baseline_only` 为每日快照增加期初标记，原有快照默认是普通快照。`snapshots.0004_rebuild_quote_range` 增加快照更新时间、待补行情区间、请求标识和任务完整性约束。清空账本会删除该用户的任务。
+1. 在空 PostgreSQL 库运行全部迁移。仅在隔离测试库验证回退。回退快照应用会删除全部五张表，包括未完成的重算任务。重新安装后，依次执行 `detect_snapshot_gaps` 和 `rebuild_snapshots`，根据保留的交易重建快照。
 2. 在 `backend/` 运行 `uv run python manage.py test snapshots transactions.tests.test_integration quote_sync data_management`，验证重建、定稿、重算、修复、并发及按用户清空。
 3. `test_sip_confirmation_and_quote_repair` 从创建计划开始，重复调度并核对唯一交易。确认 500 元、50 份后，补入净值 11 元，检查市值 550 元、收益 50 元、在途清零及另一账号不可见。
 4. `snapshots.tests.test_rebuilds` 验证提交与回滚、跨批次更正、定投扣款、后台改账、缺日失败与清空。`snapshots.tests.test_backfill` 验证空账本、跨月与闰年、期初基准、盘中试算和补价后的收益。测试默认显式运行任务，提交回调测试会开启实际后台线程。
 5. 在 `frontend/` 运行 `npm test` 和 `npm run build`。其中 `tests/snapshot-rebuild.test.mjs` 核对进度、账号隔离、收益刷新和手动修复入口。
-6. `snapshots.tests.test_gaps` 验证历史定投、停机漏结、过期试算、期初基准、重复与并发检查、失败保护和清空后的复查。`snapshots.tests.test_migration` 验证重建快照表以后，只运行检查和现有消费命令就能从旧交易恢复快照。
+6. `snapshots.tests.test_gaps` 验证历史定投、停机漏结、过期试算、期初基准、重复与并发检查、失败保护和清空后的复查。`snapshots.tests.test_migration` 检查初始迁移不执行历史数据回填，核对行情引用索引和任务约束，并验证能从保留的交易重建快照。
 7. `core.tests.test_book_concurrency.QuotePublicationTests` 验证净值与汇率分批到达期间的重算，以及两个补价请求收到不同汇率时的结算结果。`snapshots.tests.test_fx_rates` 核对周末使用最近公布日的汇率，补齐后不再保留多余依赖。
 8. `snapshots.tests.test_quote_revisions` 覆盖历史持有人、清仓后修订、跨月收益、周末沿用、汇率与价格先后到达、披露期与已逾期的报价并存、行情修订与连续重算跨批重叠、清空和提交顺序。11 月 30 日的 100 份持仓由 11 元修正至 11.5 元、12 月 1 日净值仍为 12 元时，两日日收益应从各 100 元变为 150 元和 50 元。
 9. `snapshots.tests.test_quote_uses` 核对跨年修价和汇率变更、隔日修订、多段连续修订、删除报价、建仓日与结算日不同的情形。每条序列最多执行三次查询，单日或连续自然日修订只需两次。验证查询结构，避免以机器负载相关的耗时作为测试门槛。

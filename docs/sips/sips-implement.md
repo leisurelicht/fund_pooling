@@ -49,8 +49,8 @@
 
 ## 初始化与回归
 
-1. 在 PostgreSQL 执行完整迁移。`sips.0001_initial` 创建三张计划侧表，安装计划和资产两个触发器。`transactions.0001_initial` 建立交易与状态记录。`sips.0002_deduction_history` 建立期次占用和核对记录。`sips.0003_create_requests` 建立独立请求表并删除计划上的旧登记键和摘要，既有计划及实扣关系不变。前后端一同更新，不导入旧回执。详见[初始化顺序](../market-data/market-data-implement.md)。
-2. 在 `backend/` 运行 `uv run python manage.py test sips transactions.tests.test_void transactions.tests.test_integration quote_sync.tests.test_integration data_management snapshots.tests.test_recalculate`。验证物理外键、重复执行、补位、交易状态和清空统计，以及从空账本扣款、历史快照自动补齐到汇率和收益更新的完整流程。
+1. 在空 PostgreSQL 库执行完整迁移。`sips.0001_initial` 创建计划、创建请求、排期和缺汇率记录四张表，并在计划和资产上安装触发器。登记键与提交内容只存入 `SIPCreateRequest`，同一账号内登记键唯一。`transactions.0001_initial` 建立交易和状态记录后，`sips.0002_deduction_history` 才建立扣款名额和对账记录。详见[初始化顺序](../market-data/market-data-implement.md#空库初始化)。
+2. 在 `backend/` 运行 `uv run python manage.py test sips transactions.tests.test_migration transactions.tests.test_void transactions.tests.test_integration quote_sync.tests.test_integration data_management snapshots.tests.test_recalculate`。迁移测试核对交易建表前的请求表约束、计划表字段和排期触发器，并验证回退和重装交易时已登记的请求仍可查询。其余测试覆盖重复执行、补位、交易状态、清空统计和行情回补后的收益更新。
 3. 在 `frontend/` 运行 `npm test` 和 `npm run build`。`tests/sip-create-recovery.test.mjs` 覆盖回执丢失和状态核对，`tests/sip-plan-actions.test.mjs` 验证跨标签页刷新、版本请求和翻页定位。检查定投页、补记选择器与清空预览。
 
 单独验证定投确认时，在 `backend/` 运行 `uv run python manage.py test sips.tests.test_plan_writes`。
