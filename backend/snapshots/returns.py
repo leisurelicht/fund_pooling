@@ -109,10 +109,12 @@ def repair_opening(mark: OpeningMark, day: dt.date) -> None:
             mark["needs_fx"] = needs_fx(mark["currency"], day, rate.date)
 
 
-def _calculate_return(
+def calculate_return(
     snap: DailySnapshot,
     previous: DailySnapshot | None,
     inputs: dict[str, DayInputs],
+    *,
+    fresh: bool = False,
 ) -> QuoteGaps:
     """Apply the current predecessor to a frozen valuation and cash adjustments."""
     gaps = QuoteGaps()
@@ -126,7 +128,9 @@ def _calculate_return(
             reason = REASON_TRANSFER if day == snap.date else REASON_INTERVAL_TRANSFER
         flow += Decimal(parts["flow"])
         for mark in parts["openings"]:
-            repair_opening(mark, day)
+            # Fresh range marks already use the latest quotes in the same read snapshot.
+            if not fresh:
+                repair_opening(mark, day)
             gaps.add_mark(mark, day)
             value = opening_value(mark)
             if value is None:
@@ -160,8 +164,8 @@ def refresh_return(
     """Persist the daily difference with its opening and prior-day dependencies."""
     fields = ["daily_gain", "daily_gain_pct", "daily_gain_reason", "return_inputs"]
     before = [getattr(snap, name) for name in fields]
-    gaps = _calculate_return(snap, previous, inputs)
-    gaps.include(_previous_gaps(previous))
+    gaps = calculate_return(snap, previous, inputs)
+    gaps.include(previous_gaps(previous))
     if before != [getattr(snap, name) for name in fields]:
         fields.append("updated_at")
     # Repair can update an opening mark in place even if the rounded gain is unchanged.
@@ -208,7 +212,7 @@ def current_return(
             missing_fx=totals.missing_fx,
         )
         inputs = freeze_inputs(user, ledger, totals, latest)
-        _calculate_return(snap, latest, inputs)
+        calculate_return(snap, latest, inputs)
     return (
         str(snap.daily_gain) if snap.daily_gain is not None else None,
         str(snap.daily_gain_pct) if snap.daily_gain_pct is not None else None,
@@ -216,7 +220,8 @@ def current_return(
     )
 
 
-def _previous_gaps(previous: DailySnapshot | None) -> QuoteGaps:
+def previous_gaps(previous: DailySnapshot | None) -> QuoteGaps:
+    """Read valuation dependencies for the first predecessor outside the replay."""
     if previous is None:
         return QuoteGaps()
     valuation = {"scope": DependencyScope.VALUATION}

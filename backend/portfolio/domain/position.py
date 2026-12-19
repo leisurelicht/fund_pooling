@@ -186,7 +186,7 @@ def position_totals(rows: list[PositionRow]) -> PositionTotals:
     )
 
 
-def _by_asset(balances: list[Balance]) -> list[Balance]:
+def group_by_asset(balances: list[Balance]) -> list[Balance]:
     """同资产、同场所合并成本，已清仓渠道不影响当前渠道归属。"""
     combined: dict[tuple[int, str], Balance] = {}
     live_channels: dict[tuple[int, str], dict[int, UserChannel]] = defaultdict(dict)
@@ -275,14 +275,25 @@ def value_ledger(
     ledger: Ledger,
     *,
     as_of: datetime,
-    history: MarketHistory | None = None,
     group: Grouping = "channel",
     include_zero: bool = False,
 ) -> tuple[list[PositionRow], PositionTotals]:
     """用已载入账本的日期与范围估值，日结和页面查询不重复读取交易。"""
     balances = list(replay_balances(ledger).values())
     if group == "asset":
-        balances = _by_asset(balances)
+        balances = group_by_asset(balances)
+    return value_positions(ledger, balances, as_of=as_of, include_zero=include_zero)
+
+
+def value_positions(
+    ledger: Ledger,
+    balances: list[Balance],
+    *,
+    as_of: datetime,
+    history: MarketHistory | None = None,
+    include_zero: bool = False,
+) -> tuple[list[PositionRow], PositionTotals]:
+    """Value the current pools using only the opening entries and cash events for this close."""
     market = load_marks(
         balances, ledger.day, as_of=valuation_instant(ledger.day, as_of), history=history
     )

@@ -123,11 +123,22 @@ def paired_settlements(ledger: Ledger) -> Iterator[tuple[Settlement, Settlement 
         raise ValueError("转入流水缺少对应转出")
 
 
+type Balances = dict[tuple[int, int, str], Balance]
+
+
 def replay_balances(
     ledger: Ledger, *, transfer_amounts: dict[UUID, Decimal] | None = None
-) -> dict[tuple[int, int, str], Balance]:
-    """Apply both legs of each transfer at the outgoing leg's place in the replay."""
-    buckets: dict[tuple[int, int, str], Balance] = {}
+) -> Balances:
+    """Rebuild unrounded channel pools from a complete ledger."""
+    buckets: Balances = {}
+    advance_balances(buckets, ledger, transfer_amounts=transfer_amounts)
+    return buckets
+
+
+def advance_balances(
+    buckets: Balances, ledger: Ledger, *, transfer_amounts: dict[UUID, Decimal] | None = None
+) -> None:
+    """Apply new settlements in accounting order and refresh outstanding reservations."""
 
     def balance_for(event: Settlement) -> Balance:
         tx = event.order
@@ -148,4 +159,3 @@ def replay_balances(
         source.apply(event, balance_for(incoming) if incoming is not None else None)
     for key, balance in buckets.items():
         balance.reserved = ledger.reserved_shares.get(key, ZERO)
-    return buckets

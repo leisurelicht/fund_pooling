@@ -18,50 +18,61 @@ from snapshots.models import DailySnapshot, SnapshotQuoteUse
 MAX_RANGE_CLAUSES = 32
 
 
-def index_positions(
-    snap: DailySnapshot, rows: list[PositionRow], pending: list[ValuationMark], *, created: bool
-) -> None:
-    """Replace old holdings on replay. Most provisional positions wait for inline repair."""
-    if not created:
-        snap.quote_uses.all().delete()
+type QuoteUse = tuple[date, int, str, str]
+
+
+def position_uses(
+    day: date, rows: list[PositionRow], pending: list[ValuationMark]
+) -> set[QuoteUse]:
+    """Identify held positions whose complete marks must follow later price revisions."""
     gaps = {(mark["asset"], mark["kind"]) for mark in pending}
     # A price not yet due only counts as a gap while another input is missing.
     # Recheck the whole close when that input arrives, even on a different asset.
     if any(mark.get("awaiting_release") for mark in pending):
         gaps.clear()
-    uses = []
-    for row in rows:
-        kind = price_kind(row.venue)
-        if row.shares > 0 and (row.asset_id, kind) not in gaps:
-            uses.append(
-                SnapshotQuoteUse(
-                    snapshot=snap,
-                    asset_id=row.asset_id,
-                    kind=kind,
-                    currency=row.currency,
-                    date=snap.date,
-                )
-            )
-    SnapshotQuoteUse.objects.bulk_create(uses)
+    return {
+        (day, row.asset_id, price_kind(row.venue), row.currency)
+        for row in rows
+        if row.shares > 0 and (row.asset_id, price_kind(row.venue)) not in gaps
+    }
+
+
+def mark_uses(marks: Iterable[tuple[date, OpeningMark]]) -> set[QuoteUse]:
+    """Include the whole day if another observation is still awaiting disclosure."""
+    entries = list(marks)
+    delayed = {day for day, mark in entries if mark.get("awaiting_release")}
+    return {
+        (day, mark["asset"], mark["kind"], mark["currency"])
+        for day, mark in entries
+        if day in delayed or (not mark["price_days"] and not mark["needs_fx"])
+    }
+
+
+def index_positions(
+    snap: DailySnapshot, rows: list[PositionRow], pending: list[ValuationMark], *, created: bool
+) -> None:
+    """Replace all references for an individual close."""
+    if not created:
+        snap.quote_uses.all().delete()
+    _insert_uses(snap, position_uses(snap.date, rows, pending))
 
 
 def index_marks(snap: DailySnapshot, marks: Iterable[tuple[date, OpeningMark]]) -> None:
     """An opening and the position held at close can use the same observation."""
-    entries = list(marks)
-    delayed = {day for day, mark in entries if mark.get("awaiting_release")}
+    _insert_uses(snap, mark_uses(marks), ignore_conflicts=True)
+
+
+def _insert_uses(
+    snap: DailySnapshot, uses: set[QuoteUse], *, ignore_conflicts: bool = False
+) -> None:
     SnapshotQuoteUse.objects.bulk_create(
         [
             SnapshotQuoteUse(
-                snapshot=snap,
-                asset_id=mark["asset"],
-                kind=mark["kind"],
-                currency=mark["currency"],
-                date=day,
+                snapshot=snap, asset_id=asset_id, kind=kind, currency=currency, date=day
             )
-            for day, mark in entries
-            if day in delayed or (not mark["price_days"] and not mark["needs_fx"])
+            for day, asset_id, kind, currency in uses
         ],
-        ignore_conflicts=True,
+        ignore_conflicts=ignore_conflicts,
     )
 
 

@@ -3,7 +3,7 @@
 import datetime as dt
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TypedDict
 
 from django.contrib.auth.models import User
@@ -13,31 +13,48 @@ from django.utils import timezone
 from market_data.calendar import ONE_DAY
 from market_data.services.quotes import lock_market_data
 from portfolio.domain.market_history import MarketHistory, load_market_history
-from portfolio.domain.position import value_ledger
+from portfolio.domain.position import group_by_asset, value_ledger, value_positions
 from portfolio.domain.valuation import settlement_cutoff
+from snapshots.batch import SnapshotBatch
 from snapshots.locks import lock_snapshot_book
 from snapshots.models import DailySnapshot, DependencyScope
 from snapshots.quote_uses import index_positions
 from snapshots.repairs import dependent_returns, refresh_affected
 from snapshots.returns import freeze_inputs, refresh_return, save_gaps
-from transactions.domain.ledger import CENT, load_ledger, replay_ledger
+from transactions.domain.balances import Balances, advance_balances
+from transactions.domain.ledger import CENT, Ledger, load_ledger, replay_interval
 from transactions.domain.ledger_orders import load_orders
-from transactions.models import Transaction
 
 
 @dataclass
 class RangeInputs:
-    """Immutable source rows shared only within one locked replay."""
+    """Forward-only accounting state scoped to a single locked replay."""
 
-    orders: list[Transaction]
+    ledgers: Iterator[Ledger]
     history: MarketHistory
+    batch: SnapshotBatch
+    balances: Balances = field(default_factory=dict)
 
     @classmethod
-    def load(cls, user: User, start: dt.date, end: dt.date) -> "RangeInputs":
-        """Read the book and its market data under the same repeatable-read snapshot."""
-        orders = load_orders(user, end)
+    def load(
+        cls, user: User, days: list[dt.date], previous: DailySnapshot | None = None
+    ) -> "RangeInputs":
+        """Read all required rows under the same repeatable-read snapshot."""
+        orders = load_orders(user, days[-1])
         assets = {order.asset_id: order.asset for order in orders}
-        return cls(orders, load_market_history(assets, start, end))
+        return cls(
+            replay_interval(orders, days),
+            load_market_history(assets, days[0], days[-1]),
+            SnapshotBatch(user, days, previous),
+        )
+
+    def advance(self, day: dt.date) -> Ledger:
+        """Carry channel costs across closes without feeding rounded totals back into the book."""
+        ledger = next(self.ledgers)
+        if ledger.day != day:
+            raise ValueError("重放日期与待结算日期不一致")
+        advance_balances(self.balances, ledger)
+        return ledger
 
 
 def _write_snapshot(
@@ -52,10 +69,17 @@ def _write_snapshot(
     # Use closing disclosure rules even for an intraday preview, but reread
     # the ledger at the scheduled close before accepting it as a return base.
     pending_close = timezone.now() < cutoff
-    ledger = replay_ledger(inputs.orders, day) if inputs else load_ledger(user, day)
-    rows, totals = value_ledger(
-        ledger, group="asset", as_of=cutoff, history=inputs.history if inputs else None
-    )
+    if inputs is None:
+        ledger = load_ledger(user, day)
+        rows, totals = value_ledger(ledger, group="asset", as_of=cutoff)
+    else:
+        ledger = inputs.advance(day)
+        rows, totals = value_positions(
+            ledger,
+            group_by_asset(list(inputs.balances.values())),
+            as_of=cutoff,
+            history=inputs.history,
+        )
     valuation = {
         "pending_close": pending_close,
         "total_market_value": totals.market_value,
@@ -72,6 +96,16 @@ def _write_snapshot(
     # replay makes that date a regular close in the user's historical series.
     if not reprice_only:
         valuation["baseline_only"] = False
+    if inputs is not None:
+        snapshot = DailySnapshot(user=user, date=day, **valuation)
+        created = inputs.batch.add(
+            snapshot,
+            freeze_inputs(user, ledger, totals, previous),
+            rows,
+            totals.valuation_gaps,
+            reprice_only=reprice_only,
+        )
+        return snapshot, created
     snapshot, created = DailySnapshot.objects.select_for_update().get_or_create(
         user=user, date=day, defaults=valuation
     )
@@ -169,17 +203,31 @@ def recalculate_days(
         .first()
     )
     result = RecalculateResult(recalculated=[], skipped=[], total=len(days))
-    inputs = None
+    if len(days) > 1:
+        try:
+            with transaction.atomic():
+                base = _ensure_previous(user, days[0], previous) if ensure_previous else previous
+                inputs = RangeInputs.load(user, days, base)
+                for day in days:
+                    _write_snapshot(
+                        user, day, inputs.batch.previous, reprice_only=reprice_only, inputs=inputs
+                    )
+                inputs.batch.flush()
+                assert inputs.batch.previous is not None
+                _refresh_successors(inputs.batch.previous)
+            result["recalculated"] = days.copy()
+            return result
+        except (DataError, ArithmeticError):
+            # PostgreSQL reports an overflow for the statement, not the date.
+            # Discard the staged state and locate the first invalid close below.
+            pass
+
     for offset, day in enumerate(days):
         try:
             with transaction.atomic():
                 if ensure_previous and offset == 0:
                     previous = _ensure_previous(user, day, previous)
-                if offset == 0 and len(days) > 1:
-                    inputs = RangeInputs.load(user, day, days[-1])
-                previous, _ = _write_snapshot(
-                    user, day, previous, reprice_only=reprice_only, inputs=inputs
-                )
+                previous, _ = _write_snapshot(user, day, previous, reprice_only=reprice_only)
                 if offset == len(days) - 1:
                     _refresh_successors(previous)
         except (DataError, ArithmeticError):
