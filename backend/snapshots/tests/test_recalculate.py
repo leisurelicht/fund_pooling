@@ -285,9 +285,9 @@ class RecalculateTests(TransactionTestCase):
                 connections.close_all()
 
         def write_then_edit(
-            user: User, day: date, previous: DailySnapshot | None, *, reprice_only: bool = False
+            user: User, day: date, previous: DailySnapshot | None, **kwargs: Any
         ) -> tuple[DailySnapshot, bool]:
-            result = write(user, day, previous, reprice_only=reprice_only)
+            result = write(user, day, previous, **kwargs)
             if day == self.wed:
                 with ThreadPoolExecutor(max_workers=1) as worker:
                     worker.submit(edit).result(timeout=5)

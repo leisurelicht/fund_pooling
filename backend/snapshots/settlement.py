@@ -3,6 +3,7 @@
 import datetime as dt
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from typing import TypedDict
 
 from django.contrib.auth.models import User
@@ -11,6 +12,7 @@ from django.utils import timezone
 
 from market_data.calendar import ONE_DAY
 from market_data.services.quotes import lock_market_data
+from portfolio.domain.market_history import MarketHistory, load_market_history
 from portfolio.domain.position import value_ledger
 from portfolio.domain.valuation import settlement_cutoff
 from snapshots.locks import lock_snapshot_book
@@ -18,18 +20,42 @@ from snapshots.models import DailySnapshot, DependencyScope
 from snapshots.quote_uses import index_positions
 from snapshots.repairs import dependent_returns, refresh_affected
 from snapshots.returns import freeze_inputs, refresh_return, save_gaps
-from transactions.domain.ledger import CENT, load_ledger
+from transactions.domain.ledger import CENT, load_ledger, replay_ledger
+from transactions.domain.ledger_orders import load_orders
+from transactions.models import Transaction
+
+
+@dataclass
+class RangeInputs:
+    """Immutable source rows shared only within one locked replay."""
+
+    orders: list[Transaction]
+    history: MarketHistory
+
+    @classmethod
+    def load(cls, user: User, start: dt.date, end: dt.date) -> "RangeInputs":
+        """Read the book and its market data under the same repeatable-read snapshot."""
+        orders = load_orders(user, end)
+        assets = {order.asset_id: order.asset for order in orders}
+        return cls(orders, load_market_history(assets, start, end))
 
 
 def _write_snapshot(
-    user: User, day: dt.date, previous: DailySnapshot | None, *, reprice_only: bool = False
+    user: User,
+    day: dt.date,
+    previous: DailySnapshot | None,
+    *,
+    reprice_only: bool = False,
+    inputs: RangeInputs | None = None,
 ) -> tuple[DailySnapshot, bool]:
     cutoff = settlement_cutoff(day)
     # Use closing disclosure rules even for an intraday preview, but reread
     # the ledger at the scheduled close before accepting it as a return base.
     pending_close = timezone.now() < cutoff
-    ledger = load_ledger(user, day)
-    rows, totals = value_ledger(ledger, group="asset", as_of=cutoff)
+    ledger = replay_ledger(inputs.orders, day) if inputs else load_ledger(user, day)
+    rows, totals = value_ledger(
+        ledger, group="asset", as_of=cutoff, history=inputs.history if inputs else None
+    )
     valuation = {
         "pending_close": pending_close,
         "total_market_value": totals.market_value,
@@ -56,8 +82,7 @@ def _write_snapshot(
         snapshot.save(update_fields=[*valuation, "updated_at"])
     index_positions(snapshot, rows, totals.valuation_marks, created=created)
     save_gaps(snapshot, DependencyScope.VALUATION, totals.valuation_gaps)
-    inputs = freeze_inputs(user, ledger, totals, previous)
-    refresh_return(snapshot, previous, inputs)
+    refresh_return(snapshot, previous, freeze_inputs(user, ledger, totals, previous))
     return snapshot, created
 
 
@@ -144,12 +169,17 @@ def recalculate_days(
         .first()
     )
     result = RecalculateResult(recalculated=[], skipped=[], total=len(days))
+    inputs = None
     for offset, day in enumerate(days):
         try:
             with transaction.atomic():
                 if ensure_previous and offset == 0:
                     previous = _ensure_previous(user, day, previous)
-                previous, _ = _write_snapshot(user, day, previous, reprice_only=reprice_only)
+                if offset == 0 and len(days) > 1:
+                    inputs = RangeInputs.load(user, day, days[-1])
+                previous, _ = _write_snapshot(
+                    user, day, previous, reprice_only=reprice_only, inputs=inputs
+                )
                 if offset == len(days) - 1:
                     _refresh_successors(previous)
         except (DataError, ArithmeticError):

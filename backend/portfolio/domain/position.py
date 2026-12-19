@@ -32,6 +32,7 @@ from transactions.models import Transaction
 
 if TYPE_CHECKING:
     from channels.models import UserChannel
+    from portfolio.domain.market_history import MarketHistory
 
 
 type Grouping = Literal["asset", "channel"]
@@ -274,6 +275,7 @@ def value_ledger(
     ledger: Ledger,
     *,
     as_of: datetime,
+    history: MarketHistory | None = None,
     group: Grouping = "channel",
     include_zero: bool = False,
 ) -> tuple[list[PositionRow], PositionTotals]:
@@ -281,7 +283,9 @@ def value_ledger(
     balances = list(replay_balances(ledger).values())
     if group == "asset":
         balances = _by_asset(balances)
-    market = load_marks(balances, ledger.day, as_of=valuation_instant(ledger.day, as_of))
+    market = load_marks(
+        balances, ledger.day, as_of=valuation_instant(ledger.day, as_of), history=history
+    )
     rows, totals = _value_balances(ledger, balances, market)
     total_value = sum((row.market_value or ZERO for row in rows if row.shares > 0), ZERO)
     for row in rows:

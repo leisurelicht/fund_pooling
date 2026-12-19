@@ -6,14 +6,13 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from market_data.calendar import Calendar
-from market_data.models import AssetPrice, AssetRule, FxRate
+from market_data.models import AssetPrice
 from market_data.services.disclosure import MAX_MISSED, disclosure_gaps
+from portfolio.domain.market_history import MarketHistory, MarkKey, latest, load_market_history
 from portfolio.domain.valuation import OpeningMark, needs_fx
 from transactions.domain.balances import Balance
 from transactions.domain.ledger import Ledger
 from transactions.models import Transaction
-
-type MarkKey = tuple[int, str]
 
 
 def price_kind(venue: str) -> AssetPrice.Kind:
@@ -32,30 +31,16 @@ class MarketMarks:
     calendar_expired: bool
 
 
-def load_marks(balances: list[Balance], day: date, *, as_of: datetime) -> MarketMarks:
-    """批量读取各资产的价格、汇率、产品规则，并按披露日历判断过期与缺口。"""
-    assets = {b.asset.pk: b.asset for b in balances}
-    prices = {
-        (p.asset_id, p.kind): p
-        for p in AssetPrice.objects.filter(asset_id__in=assets.keys(), date__lte=day)
-        .order_by("asset_id", "kind", "-date")
-        .distinct("asset_id", "kind")
-    }
-    fx_quotes = {
-        r.base: r
-        for r in FxRate.objects.filter(
-            base__in={b.asset.currency for b in balances if b.asset.currency != "CNY"},
-            quote="CNY",
-            date__lte=day,
-        )
-        .order_by("base", "-date")
-        .distinct("base")
-    }
+def load_marks(
+    balances: list[Balance], day: date, *, as_of: datetime, history: MarketHistory | None = None
+) -> MarketMarks:
+    """逐日独立判断披露和过期，避免修改复用的原始报价。"""
+    if history is None:
+        history = load_market_history({b.asset.pk: b.asset for b in balances}, day, day)
+    prices = {key: p for key, series in history.prices.items() if (p := latest(series, day))}
+    fx_quotes = {base: r for base, series in history.rates.items() if (r := latest(series, day))}
     rates = {base: quote.rate for base, quote in fx_quotes.items()}
     rates["CNY"] = Decimal(1)
-    versions: dict[int, list[AssetRule]] = defaultdict(list)
-    for rule in AssetRule.objects.filter(asset_id__in=assets.keys(), effective_from__lte=day):
-        versions[rule.asset_id].append(rule)
     calendars = {
         AssetPrice.Kind.NAV: Calendar.at(as_of, nav_deadline=True),
         AssetPrice.Kind.CLOSE: Calendar.at(as_of),
@@ -67,8 +52,9 @@ def load_marks(balances: list[Balance], day: date, *, as_of: datetime) -> Market
         asset = balance.asset
         key = (asset.pk, kind)
         if key not in marks:
+            versions = [r for r in history.rules.get(asset.pk, []) if r.effective_from <= day]
             candidates, missed = disclosure_gaps(
-                asset, kind, day, prices.get(key), versions[asset.pk], calendars[kind]
+                asset, kind, day, prices.get(key), versions, calendars[kind]
             )
             if missed >= MAX_MISSED:
                 prices.pop(key, None)

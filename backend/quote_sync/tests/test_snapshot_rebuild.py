@@ -336,11 +336,11 @@ class SnapshotQuoteTests(TransactionTestCase):
         write = settlement._write_snapshot
 
         def fail(
-            user: User, day: date, prev: DailySnapshot | None, *, reprice_only: bool = False
+            user: User, day: date, prev: DailySnapshot | None, **kwargs: Any
         ) -> tuple[DailySnapshot, bool]:
             if day == self.tue:
                 raise DataError
-            return write(user, day, prev, reprice_only=reprice_only)
+            return write(user, day, prev, **kwargs)
 
         self.prices.return_value = {self.mon: Decimal(11)}
         with patch.object(settlement, "_write_snapshot", fail):

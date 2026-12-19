@@ -6,9 +6,9 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from django.contrib.auth.models import User
-from django.db.models import Q
 
 from market_data.models import Asset
+from transactions.domain.ledger_orders import load_orders
 from transactions.models import RedemptionReceipt, Transaction
 
 ZERO = Decimal("0")
@@ -173,23 +173,14 @@ def first_posting_date(order: Transaction) -> date | None:
 
 def load_ledger(user: User, day: date, *, asset: Asset | None = None) -> Ledger:
     """Replay non-void applications and settled receipts through day, in accounting order."""
+    return replay_ledger(load_orders(user, day, asset=asset), day)
+
+
+def replay_ledger(orders: list[Transaction], day: date) -> Ledger:
+    """Apply only orders visible on this day, even when loaded through a later close."""
     ledger = Ledger(day)
-    orders = (
-        Transaction.objects.filter(
-            Q(trade_date__lte=day)
-            | Q(type="buy", venue="otc", status="confirmed", confirm_date__lte=day)
-            | Q(type="sell", venue="otc", effective_application_date__lte=day),
-            user=user,
-            channel__user=user,
-        )
-        .exclude(status=Transaction.Status.VOIDED)
-        .select_related("asset", "channel__preset", "remainder_cancellation")
-        .prefetch_related("receipts")
-        .order_by("created_at", "pk")
-    )
-    if asset is not None:
-        orders = orders.filter(asset=asset)
     for order in orders:
-        ledger.record(order)
+        if order.share_history_start <= day:
+            ledger.record(order)
     ledger.settlements.sort(key=lambda event: (event.day, event.booked_at, event.order.pk))
     return ledger
