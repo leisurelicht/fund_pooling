@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 from market_data.models import Asset, AssetPrice
 from portfolio.domain.position import percentage
 from portfolio.services.book import ValuedBook, value_book
-from transactions.queries import transaction_rows
+from transactions.queries import recent_asset_transactions
 
 
 def _asset_totals(book: ValuedBook) -> dict[str, object] | None:
@@ -44,6 +44,6 @@ def asset_detail(user: User, asset: Asset, as_of: datetime) -> dict[str, object]
         "prices": prices,
         "holdings": book.rows or None,
         "totals": _asset_totals(book),
-        "recent_transactions": transaction_rows(user, asset=asset)[:10],
+        "recent_transactions": recent_asset_transactions(user, asset),
         "annualized_return": book.annualized_return,
     }

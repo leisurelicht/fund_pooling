@@ -9,7 +9,7 @@ FRONTEND := frontend
 envval = $$(sed -n 's/^$(1)=//p' .env | sed 's/"//g')
 
 .PHONY: help env build up down reload logs ps migrate makemigrations shell superuser \
-	test test-e2e benchmark lint format dev dev-db dev-backend dev-frontend info backup backup-list restore deploy
+	test test-e2e benchmark benchmark-api lint format dev dev-db dev-backend dev-frontend info backup backup-list restore deploy
 
 help: ## 显示所有可用命令
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
@@ -62,6 +62,9 @@ test-e2e: ## 在临时测试库运行多标签页账号切换回归（本机 Chr
 
 benchmark: ## 在隔离测试库测量 30 天和 365 天的历史重算
 	cd $(BACKEND) && POSTGRES_DB=fund_benchmark_$$$$ uv run python manage.py test snapshots.benchmarks
+
+benchmark-api: ## 在隔离测试库测量持仓、资产详情与收益分析接口
+	cd $(BACKEND) && POSTGRES_DB=fund_api_$$$$ uv run python manage.py test portfolio.benchmarks
 
 lint: ## 后端 ruff + mypy，前端类型检查（类型正确性以 mypy 为准）
 	cd $(BACKEND) && uv run ruff check .

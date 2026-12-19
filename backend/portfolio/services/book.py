@@ -44,6 +44,6 @@ def value_book(
 ) -> ValuedBook:
     """只重放一次账本，同一天的界面请求和日结均按上海日期取数。"""
     day = timezone.localdate(as_of, timezone=SHANGHAI)
-    ledger = load_ledger(user, day, asset=asset)
+    ledger = load_ledger(user, day, asset=asset, share_relations=True)
     rows, totals = value_ledger(ledger, group=group, include_zero=include_zero, as_of=as_of)
     return ValuedBook(ledger, rows, totals)

@@ -11,8 +11,11 @@ from django.utils import timezone
 
 from channels.models import UserChannel
 from core.tests.clients import open_page
-from market_data.models import Asset, AssetPrice, FxRate
+from market_data.models import Asset, AssetPrice, AssetRule, FxRate
+from transactions.domain.ledger import load_ledger
 from transactions.models import Transaction
+from transactions.queries import recent_asset_transactions
+from transactions.serializers.listing import RecentTransactionSerializer
 from transactions.tests.factories import create_entry, post_receipt
 
 
@@ -218,6 +221,46 @@ class AssetDetailTests(TestCase):
             self.assertEqual(totals["total_gain"], "340.00" if expected else None)
             self.assertEqual(totals["cumulative_gain_pct"], "28.33" if expected else None)
             self.assertEqual([p["date"] for p in detail["prices"]["nav"]], ["2026-11-20"])
+
+    def test_shared_ledger_relations_and_selective_receipts(self) -> None:
+        """Load each asset and channel once and only fetch receipts for redemptions."""
+        for _ in range(12):
+            self.entry()
+        with self.assertNumQueries(3):
+            ledger = load_ledger(self.user, self.day, share_relations=True)
+            self.assertEqual(len(ledger.settlements), 12)
+            first = ledger.settlements[0].order
+            for event in ledger.settlements:
+                self.assertIs(event.order.channel, first.channel)
+                self.assertIs(event.order.asset, first.asset)
+        with self.assertNumQueries(1):
+            rows = recent_asset_transactions(self.user, self.asset)
+            self.assertEqual(len(RecentTransactionSerializer(rows, many=True).data), 10)
+        for _ in range(3):
+            self.entry(type="sell", amount=10, shares=1, trade_date=self.day)
+        with self.assertNumQueries(3):
+            ledger = load_ledger(self.user, self.day, asset=self.asset, share_relations=True)
+            self.assertEqual(len(ledger.settlements), 15)
+            for event in ledger.settlements:
+                self.assertIs(event.order.asset, self.asset)
+                self.assertEqual(event.order.channel.display_name, self.channel.name)
+
+    def test_recent_pending_buys_share_rules(self) -> None:
+        """Pending subscription estimates use one set of rules for the entire recent list."""
+        AssetRule.objects.create(
+            asset=self.asset, effective_from=self.day, announcement="T+2", confirmation_days=2
+        )
+        for _ in range(5):
+            self.entry(
+                status="pending",
+                trade_date=self.day,
+                effective_application_date=self.day,
+                shares=None,
+            )
+        with self.assertNumQueries(2):
+            rows = recent_asset_transactions(self.user, self.asset)
+            data = RecentTransactionSerializer(rows, many=True).data
+        self.assertEqual([row["expected_confirm_date"] for row in data], [date(2026, 11, 27)] * 5)
 
     def test_recent_limit_order_and_split_receipts(self) -> None:
         """The recent ten use the filtered ledger's tie order and actual fill values."""

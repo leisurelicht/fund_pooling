@@ -59,7 +59,14 @@ class AssetPriceRangeView(APIView):
         prices = asset.prices.filter(
             kind=params["kind"], date__range=(params["from"], params["to"])
         ).order_by("date")
-        return Response(PricePointSerializer(prices, many=True).data)
+        # The chart only needs three columns. Stored prices already have four decimal places.
+        points = prices.values_list("date", "price", "source")
+        return Response(
+            [
+                {"date": day.isoformat(), "price": f"{price:.4f}", "source": source}
+                for day, price, source in points
+            ]
+        )
 
     @extend_schema(request=AssetPriceWriteSerializer, responses=PriceSerializer)
     def post(self, request: Request, code: str | None = None) -> Response:

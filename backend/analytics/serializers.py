@@ -4,7 +4,7 @@ from typing import Any
 
 from rest_framework import serializers
 
-from analytics.services import RANGES
+from analytics.services import RANGES, GainPoint
 
 
 class PerformanceQuerySerializer(serializers.Serializer[Any]):
@@ -23,6 +23,20 @@ class GainPointSerializer(serializers.Serializer[Any]):
     missing_price = serializers.IntegerField(min_value=0)
     missing_fx = serializers.IntegerField(min_value=0)
     estimated = serializers.BooleanField()
+
+    def to_representation(self, instance: GainPoint) -> dict[str, Any]:
+        """日结金额已精确到分，长序列无需逐字段重新量化。"""
+        return {
+            "date": instance.date.isoformat(),
+            "total_gain": f"{instance.total_gain:.2f}" if instance.total_gain is not None else None,
+            "holding_gain": (
+                f"{instance.holding_gain:.2f}" if instance.holding_gain is not None else None
+            ),
+            "realized_gain": f"{instance.realized_gain:.2f}",
+            "missing_price": instance.missing_price,
+            "missing_fx": instance.missing_fx,
+            "estimated": instance.estimated,
+        }
 
 
 class MonthGainSerializer(serializers.Serializer[Any]):

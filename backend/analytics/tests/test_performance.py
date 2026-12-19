@@ -9,8 +9,10 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from rest_framework import serializers
 
-from analytics.services import performance
+from analytics.serializers import GainPointSerializer
+from analytics.services import GainPoint, performance
 from channels.models import UserChannel
 from core.tests.clients import open_page
 from market_data.calendar import SHANGHAI
@@ -73,6 +75,26 @@ class PerformanceTests(TestCase):
         self.client.logout()
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(DailySnapshot.objects.count(), 3)
+
+    def test_point_fields_match_serializer_contract(self) -> None:
+        """逐点快速输出仍与声明的日期、金额、缺口及估算标记格式一致。"""
+        serializer = GainPointSerializer()
+        for point in (
+            GainPoint(self.today, None, None, Decimal("-0.01"), 2, 1, False),
+            GainPoint(self.today, Decimal(0), Decimal("-1.20"), Decimal("1.20"), 0, 0, True),
+            GainPoint(
+                self.today,
+                Decimal("1999999999999999999.98"),
+                Decimal("999999999999999999.99"),
+                Decimal("999999999999999999.99"),
+                0,
+                0,
+                False,
+            ),
+        ):
+            with self.subTest(point=point):
+                expected = serializers.Serializer.to_representation(serializer, point)
+                self.assertEqual(serializer.to_representation(point), expected)
 
     def test_period_boundary_and_cents(self) -> None:
         """取区间外的前一天作基准，不展示基准，不把历史已实现收益重复计入。"""

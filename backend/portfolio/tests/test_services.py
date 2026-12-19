@@ -62,15 +62,17 @@ class PortfolioReadTests(TestCase):
         self.enterContext(patch("django.utils.timezone.now", return_value=instant))
         with patch("portfolio.services.book.load_ledger", wraps=load_ledger) as replay:
             summary = self.client.get(reverse("portfolio:summary")).json()
-            replay.assert_called_once_with(self.user, self.day, asset=None)
+            replay.assert_called_once_with(self.user, self.day, asset=None, share_relations=True)
             replay.reset_mock()
             page = self.client.get(reverse("portfolio:position-list"), {"page_size": 1}).json()
-            replay.assert_called_once_with(self.user, self.day, asset=None)
+            replay.assert_called_once_with(self.user, self.day, asset=None, share_relations=True)
             replay.reset_mock()
             detail = self.client.get(
                 reverse("portfolio:asset-detail", args=[self.asset.code])
             ).json()
-            replay.assert_called_once_with(self.user, self.day, asset=self.asset)
+            replay.assert_called_once_with(
+                self.user, self.day, asset=self.asset, share_relations=True
+            )
         self.assertEqual(summary["price_as_of"], str(self.day))
         self.assertEqual(summary["total_market_value"], "220.00")
         self.assertEqual(summary["total_market_value"], page["totals"]["market_value"])

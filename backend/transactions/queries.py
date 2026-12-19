@@ -10,8 +10,10 @@ from django.contrib.auth.models import User
 from django.db import models
 from django.db.models.functions import Least
 
+from market_data.models import Asset
 from transactions.domain.balances import replay_balances
 from transactions.domain.ledger import CENT, ZERO, load_ledger
+from transactions.domain.ledger_orders import prefetch_redemption_receipts
 from transactions.models import RedemptionReceipt, Transaction, TransactionStatusChange
 
 
@@ -46,8 +48,8 @@ def first_posting_dates(through: date, *, user_id: int | None = None) -> dict[in
     return dict(starts.values_list("user_id", "first"))
 
 
-def transaction_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
-    """Read the owner's filtered ledger with platform receipts and stable pagination order."""
+def _ordered_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
+    """Share owner checks and stable ordering across the list and asset detail."""
     order = params.pop("ordering", "-trade_date")
     rows = Transaction.objects.filter(user=user, channel__user=user)
     if params.get("type") == "transfer":
@@ -61,20 +63,34 @@ def transaction_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
     rows = rows.filter(**{dimensions.get(key, key): value for key, value in params.items()})
     field = models.F(order.removeprefix("-"))
     ordering = field.desc(nulls_last=True) if order.startswith("-") else field.asc(nulls_last=True)
-    return (
-        rows.order_by(ordering, "-pk")
-        .select_related("asset", "channel__preset", "remainder_cancellation")
-        .prefetch_related(
-            "asset__rules",
-            "receipts",
-            models.Prefetch(
-                "status_changes",
-                queryset=TransactionStatusChange.objects.select_related("reconciliation").order_by(
-                    "-occurred_at", "-pk"
-                )[:1],
-                to_attr="latest_changes",
-            ),
-        )
+    return rows.order_by(ordering, "-pk").select_related(
+        "asset", "channel__preset", "remainder_cancellation"
+    )
+
+
+def recent_asset_transactions(user: User, asset: Asset) -> list[Transaction]:
+    """The detail page needs settlement figures, but no reversal history."""
+    rows = list(_ordered_rows(user, asset=asset)[:10])
+    prefetch_redemption_receipts(rows)
+    pending = [
+        row for row in rows if row.type == "buy" and row.venue == "otc" and row.status == "pending"
+    ]
+    models.prefetch_related_objects(pending, "asset__rules")
+    return rows
+
+
+def transaction_rows(user: User, **params: Any) -> models.QuerySet[Transaction]:
+    """Read the owner's filtered ledger with platform receipts and stable pagination order."""
+    return _ordered_rows(user, **params).prefetch_related(
+        "asset__rules",
+        "receipts",
+        models.Prefetch(
+            "status_changes",
+            queryset=TransactionStatusChange.objects.select_related("reconciliation").order_by(
+                "-occurred_at", "-pk"
+            )[:1],
+            to_attr="latest_changes",
+        ),
     )
 
 

@@ -194,9 +194,12 @@ def first_posting_date(order: Transaction) -> date | None:
     return order.share_history_start
 
 
-def load_ledger(user: User, day: date, *, asset: Asset | None = None) -> Ledger:
+def load_ledger(
+    user: User, day: date, *, asset: Asset | None = None, share_relations: bool = False
+) -> Ledger:
     """Replay non-void applications and settled receipts through day, in accounting order."""
-    return replay_ledger(load_orders(user, day, asset=asset), day)
+    orders = load_orders(user, day, asset=asset, share_relations=share_relations)
+    return replay_ledger(orders, day)
 
 
 def replay_ledger(orders: list[Transaction], day: date) -> Ledger:
